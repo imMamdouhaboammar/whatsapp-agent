@@ -127,7 +127,7 @@ function SettingsNavigation({ active, navigate, onClose, onOpenKnowledge }: Sett
         <button type="button" className={`wa-ps-nav-link ${active === 'general' ? 'is-selected' : ''}`} onClick={() => navigate('general')} aria-current={active === 'general' ? 'page' : undefined}><Settings2 size={18} />{tr('عام', 'General')}</button>
         <button type="button" className={`wa-ps-nav-link ${active === 'assistant' ? 'is-selected' : ''}`} onClick={() => navigate('assistant')} aria-current={active === 'assistant' ? 'page' : undefined}><Bot size={18} />{tr('المساعد الذكي', 'AI assistant')}</button>
         <button type="button" className={`wa-ps-nav-link ${active === 'models' ? 'is-selected' : ''}`} onClick={() => navigate('models')} aria-current={active === 'models' ? 'page' : undefined}><SlidersHorizontal size={18} />{tr('النماذج ومزودو الخدمة', 'Models & providers')}</button>
-        <button type="button" className="wa-ps-nav-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}><BookOpen size={18} />{tr('المعرفة', 'Knowledge')}<ArrowLeft className="wa-ps-external-arrow" size={14} /></button>
+        <button type="button" className="wa-ps-nav-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}><BookOpen size={18} />{tr('المعرفة', 'Knowledge')}<ArrowRight className="wa-ps-external-arrow" size={14} /></button>
         <button type="button" className={`wa-ps-nav-link ${active === 'data' ? 'is-selected' : ''}`} onClick={() => navigate('data')} aria-current={active === 'data' ? 'page' : undefined}><ShieldCheck size={18} />{tr('البيانات والخصوصية', 'Data & privacy')}</button>
       </div>
     </nav>
@@ -413,7 +413,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
         : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
 
   return (
-    <main className="wa-premium-settings" dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
+    <main className={active === 'models' ? 'wa-premium-settings wa-ps-models' : 'wa-premium-settings'} dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
       <link rel="stylesheet" href={settingsCss} precedence="page" />
       <SettingsNavigation active={active} navigate={navigate} onClose={() => leave(onClose)} onOpenKnowledge={onOpenKnowledge ? () => leave(onOpenKnowledge) : undefined} />
 
@@ -695,9 +695,10 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                     <h2>{tr('الإعدادات المستخدمة الآن', 'Live configuration')}</h2>
                     <p>{tr('القيم المحفوظة فقط تُستخدم عند إرسال الرسائل.', 'Only saved settings are used for outgoing messages.')}</p>
                     <div className="wa-ps-detail-row"><span>{tr('نموذج المحادثة', 'Conversation model')}</span><strong dir="ltr">{savedPersona.model}</strong></div>
-                    <div className="wa-ps-detail-row"><span>{tr('الأصوات المفعلة', 'Active voices')}</span><strong>{savedPersona.voiceProfiles?.filter(profile=>profile.enabled).length || 1}</strong></div>
+                    <div className="wa-ps-detail-row"><span>{tr('الملفات الصوتية المفعلة', 'Active voice profiles')}</span><strong>{savedPersona.voiceProfiles?.filter(profile=>profile.enabled).length ?? 0}</strong></div>
+                    {!savedPersona.voiceProfiles?.length && <div className="wa-ps-detail-row"><span>{tr('الصوت الافتراضي', 'Default voice')}</span><strong dir="ltr">{savedPersona.voiceName || 'kore'}</strong></div>}
                     <p className="wa-ps-context-note">{tr('يُوزع المساعد الأصوات المفعلة بين العملاء مع الحفاظ على صوت ثابت للعميل ما دامت القائمة كما هي.', 'Active voices are distributed across contacts, with a consistent voice for each contact while the pool stays unchanged.')}</p>
-                    <a href="https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/prompting-guide" target="_blank" rel="noreferrer">{tr('دليل Gemini للصوت', 'Gemini voice prompting guide')}</a>
+                    <a className="wa-ps-doc-link" href="https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/prompting-guide" target="_blank" rel="noreferrer">{tr('دليل Gemini للصوت', 'Gemini voice prompting guide')}</a>
                   </section>
                 </>
               ) : (

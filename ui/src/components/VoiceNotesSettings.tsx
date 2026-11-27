@@ -12,6 +12,8 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
   const { tr } = useLocale();
   const [selectedId,setSelectedId] = useState(profiles[0]?.id);
   const selected = profiles.find(profile=>profile.id===selectedId) ?? profiles[0];
+  const presetVoice = voices.find(voice=>voice.toLowerCase()===selected?.voice.toLowerCase());
+  const defaultPreset = voices.find(voice=>voice.toLowerCase()===legacyVoice?.toLowerCase());
   const [sample,setSample] = useState(()=>tr('أهلاً بحضرتك، <short pause> ممكن أساعدك في إيه؟','Hi there, <short pause> how can I help you today?'));
   const [audio,setAudio] = useState('');
   const [error,setError] = useState('');
@@ -63,10 +65,10 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
     <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
-      <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select dir="ltr" value={legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>
+      <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select dir="ltr" value={defaultPreset?.toLowerCase()||legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>
         {voices.map(voice=><option key={voice} value={voice.toLowerCase()}>{voice}</option>)}
         <option value="ar-XA-Chirp3-HD-Fenrir">Chirp 3 HD Fenrir</option>
-        {legacyVoice&&!voices.some(voice=>voice.toLowerCase()===legacyVoice)&&legacyVoice!=='ar-XA-Chirp3-HD-Fenrir'&&<option value={legacyVoice}>{legacyVoice}</option>}
+        {legacyVoice&&!defaultPreset&&legacyVoice!=='ar-XA-Chirp3-HD-Fenrir'&&<option value={legacyVoice}>{legacyVoice}</option>}
       </select></label>
     </div> : <>
       <div className="wa-voice-list" aria-label={tr('الأصوات','Voice profiles')}>
@@ -78,7 +80,11 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
           <label className="wa-ps-field"><span>{tr('اسم الصوت','Profile name')}</span><input dir="auto" maxLength={120} value={selected.name} onChange={event=>edit({name:event.target.value})}/></label>
           <label className="wa-ps-field"><span>{tr('نموذج توليد الصوت','Speech model')}</span><select value={selected.model} onChange={event=>edit({model:event.target.value==='gemini-3.8-flash-lite-tts'?'gemini-3.8-flash-lite-tts':'gemini-3.8-flash-tts'})}><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite TTS</option></select></label>
         </div>
-        <label className="wa-ps-field"><span>{tr('الصوت الأساسي أو معرّف صوت مخصص','Base voice or custom voice ID')}</span><input dir="ltr" list="wa-voice-options" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})}/><datalist id="wa-voice-options">{voices.map(voice=><option key={voice} value={voice}>{voice}</option>)}</datalist><small>{tr('اختر صوتًا جاهزًا أو أدخل معرّف صوت أنشأته في Google Cloud.','Choose a preset or enter a voice ID created in Google Cloud.')}</small></label>
+        <label className="wa-ps-field"><span>{tr('مصدر الصوت','Voice source')}</span><select dir="ltr" value={presetVoice??'custom'} onChange={event=>edit({voice:event.target.value==='custom'?'':event.target.value})}>
+          <optgroup label={tr('الأصوات الجاهزة','Preset voices')}>{voices.map(voice=><option key={voice} value={voice}>{voice}</option>)}</optgroup>
+          <option value="custom">{tr('معرّف صوت مخصص','Custom voice ID')}</option>
+        </select></label>
+        {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
         <details className="wa-voice-design">
           <summary>{tr('تصميم شخصية صوتية أو تعديل صوت موجود','Design or remix a voice')} <small>Preview</small></summary>
           <label className="wa-ps-field"><span>{tr('وصف الشخصية الصوتية','Voice character description')}</span><textarea rows={3} maxLength={1000} dir="auto" value={description} onChange={event=>setDescription(event.target.value)} placeholder={tr('صوت مصري شاب، نبرة دافئة، خامة متوسطة، لهجة قاهرية طبيعية','A young Egyptian Arabic speaker with warm timbre and a natural Cairene accent')}/></label>

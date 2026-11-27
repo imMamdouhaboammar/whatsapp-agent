@@ -236,6 +236,8 @@ await test('Models & providers is directly accessible with existing controls', (
     assert.match(html, /Voice notes/);
     assert.match(html, /Minimum confidence/);
     assert.match(html, /Natural typing delay/);
+    assert.match(html, /Active voice profiles<\/span><strong>0<\/strong>/);
+    assert.match(html, /Default voice<\/span><strong dir="ltr">kore<\/strong>/);
     assert.match(html, /85%/);
     assert.match(html, /gemini-3.1-pro/);
   } finally {
@@ -340,6 +342,13 @@ await test('Voice profiles render the design, remix and preview controls in both
     assert.match(en,/Remix current voice/);
     assert.match(en,/Generate preview/);
     assert.match(en,/voice_test-id/);
+    assert.match(en,/Voice source/);
+    assert.match(en,/Custom voice ID/);
+    assert.match(en,/<option value="custom" selected="">/);
+    assert.doesNotMatch(en,/<datalist/);
+    const preset = render('en',React.createElement(PersonaSettingsPage,{...props,initialPersona:{...persona,voiceProfiles:[{...persona.voiceProfiles[0],voice:'Kore'}]}}));
+    assert.match(preset,/<option value="Kore" selected="">Kore/);
+    assert.doesNotMatch(preset,/aria-label="Custom voice ID"/);
     assert.match(ar,/تصميم صوت جديد/);
     assert.match(ar,/تعديل الصوت الحالي/);
     assert.match(ar,/توليد تجربة/);
