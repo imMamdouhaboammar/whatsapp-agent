@@ -11,7 +11,7 @@ import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
-import { VoiceSynthesizer } from './ai/voice-synthesizer';
+import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
@@ -553,7 +553,7 @@ export async function createFableWhatsAppAgent(options: {
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
     prepareVoice: transportMode === 'baileys' && voiceSynthesizer
-      ? (text) => voiceSynthesizer.synthesizeVoice(text, moderatorAgent.getPersona().voiceName)
+      ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
       : undefined,
     sendVoice: transportMode === 'baileys' && voiceSynthesizer && whatsappClient
       ? (chatId, audio, sendOptions) => whatsappClient.sendVoiceNote(chatId, audio, {
@@ -643,7 +643,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     metaClient,
     voiceSynthesizer,
-    voiceName: () => moderatorAgent.getPersona().voiceName,
+    voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,
     publish: (event, data) => sse.broadcast(event, data),
   });

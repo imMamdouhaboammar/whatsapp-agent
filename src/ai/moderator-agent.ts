@@ -154,7 +154,7 @@ export class ModeratorAgent {
   }
 
   getPersona(): ModeratorPersona {
-    return { ...this.persona, rules:[...this.persona.rules] };
+    return { ...this.persona, rules:[...this.persona.rules], ...(this.persona.voiceProfiles ? {voiceProfiles:this.persona.voiceProfiles.map(profile=>({...profile}))} : {}) };
   }
 
   updatePersona(updates: Partial<ModeratorPersona>) {

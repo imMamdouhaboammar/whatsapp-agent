@@ -1,4 +1,20 @@
 import { isRecord } from './response-validation';
+import type { ModeratorPersona, VoiceProfile } from '../domain/types';
+import { createHash } from 'node:crypto';
+
+export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
+  const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
+  if (!active.length) return persona.voiceName;
+  // Stable pseudo-random distribution: a contact hears the same voice on successive turns.
+  const sorted = active.toSorted((a,b)=>a.id.localeCompare(b.id));
+  const index = createHash('sha256').update(chatId).digest().readUInt32BE(0) % sorted.length;
+  return sorted[index];
+}
+
+class GeminiTtsError extends Error {
+  constructor(readonly status: number) { super('Gemini TTS failed (' + status + ')'); }
+}
+
 
 export interface VoiceSynthesizerOptions {
   languageCode?: string;
@@ -49,6 +65,7 @@ export class VoiceSynthesizer {
         } else {
           const proc = Bun.spawn(['gcloud', 'config', 'get-value', 'project'], { stdout: 'pipe' });
           this.project = (await new Response(proc.stdout).text()).trim();
+          if (await proc.exited !== 0 || this.project === '(unset)') this.project = undefined;
         }
         if (!this.project) {
           throw new Error('Google Cloud Project ID is not configured (set GOOGLE_CLOUD_PROJECT environment variable or configure gcloud)');
@@ -57,6 +74,7 @@ export class VoiceSynthesizer {
 
       const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token'], { stdout: 'pipe' });
       const token = (await new Response(tokenProc.stdout).text()).trim();
+      if (await tokenProc.exited !== 0 || !token) throw new Error('gcloud returned no usable access token');
       this.accessToken = token;
       this.tokenExpiresAt = Date.now() + 50 * 60 * 1000;
 
@@ -73,11 +91,11 @@ export class VoiceSynthesizer {
   private async transcodeWavToOpus(wavBuffer: Buffer): Promise<Buffer> {
     try {
       const ffmpeg = Bun.spawn(
-        ['ffmpeg', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', 'pipe:1'],
+        ['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', 'pipe:1'],
         {
           stdin: wavBuffer,
           stdout: 'pipe',
-          stderr: 'pipe'
+          stderr: 'ignore'
         }
       );
 
@@ -102,38 +120,36 @@ export class VoiceSynthesizer {
     text: string,
     voiceName: string,
     token: string,
-    project: string
+    project: string,
+    profile?: VoiceProfile
   ): Promise<Buffer> {
     // Normalize voice name to standard Gemini voice (kore, puck, fenrir, aoede, charon)
-    const normalizedVoice = voiceName.replace(/^ar-XA-Chirp3-HD-/, '').toLowerCase() || 'kore';
-    const ttsModel = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
+    const strippedVoice = voiceName.replace(/^ar-XA-Chirp3-HD-/, '') || 'Kore';
+    const normalizedVoice = profile ? strippedVoice : strippedVoice.charAt(0).toUpperCase() + strippedVoice.slice(1);
+    const ttsModel = profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
 
     const url = `https://aiplatform.googleapis.com/v1/projects/${project}/locations/global/publishers/google/models/${ttsModel}:generateContent`;
     const res = await this.fetcher(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(60000),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
         'x-goog-api-client': 'vertex-agent-studio-getcode/1'
       },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text }] }],
+        contents: [{ role: 'user', parts: [{ text, ...(profile?.style.trim() ? {speechMetadata:{style:profile.style.trim()}} : {}) }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: normalizedVoice
-              }
-            }
+            voiceConfig: { voice: normalizedVoice }
           }
         }
       })
     });
 
     if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`gemini-3.8-flash-tts failed (${res.status}): ${errText}`);
+      throw new GeminiTtsError(res.status);
     }
 
     const data: unknown = await res.json();
@@ -155,7 +171,7 @@ export class VoiceSynthesizer {
    * Synthesizes Arabic text into native WhatsApp-compatible OGG Opus PTT audio buffer
    * Tries Gemini 3.8 Flash TTS first, and falls back gracefully to Chirp 3 HD if needed.
    */
-  async synthesizeVoice(text: string, voiceNameOverride?: string): Promise<Buffer> {
+  async synthesizeVoice(text: string, voiceNameOverride?: string | VoiceProfile): Promise<Buffer> {
     const { token, project } = await this.getAuth();
 
     // Clean text of emojis or markdown markers that shouldn't be pronounced literally
@@ -168,13 +184,15 @@ export class VoiceSynthesizer {
       throw new Error('No synthesizable text after cleaning');
     }
 
-    const requestedVoice = voiceNameOverride || this.voiceName || 'kore';
+    const profile = typeof voiceNameOverride === 'object' ? voiceNameOverride : undefined;
+    const requestedVoice = (typeof voiceNameOverride === 'string' ? voiceNameOverride : profile?.voice) || this.voiceName || 'Kore';
 
     // 1. Primary: Try Gemini 3.8 Flash TTS
     try {
-      console.log(`🎙️ [VoiceSynthesizer] Synthesizing via gemini-3.8-flash-tts (voice: ${requestedVoice})...`);
-      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, token, project);
+      console.log(`🎙️ [VoiceSynthesizer] Synthesizing via ${profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts'}...`);
+      return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, token, project, profile);
     } catch (err: unknown) {
+      if (profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`⚠️ [VoiceSynthesizer] gemini-3.8-flash-tts attempt failed (${msg}). Falling back to Chirp3-HD...`);
     }
@@ -196,6 +214,7 @@ export class VoiceSynthesizer {
 
     const response = await this.fetcher('https://texttospeech.googleapis.com/v1/text:synthesize', {
       method: 'POST',
+      signal: AbortSignal.timeout(60000),
       headers: {
         'Authorization': `Bearer ${token}`,
         'X-Goog-User-Project': project,

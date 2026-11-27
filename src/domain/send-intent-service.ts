@@ -52,7 +52,7 @@ export class SendIntentService {
     memoryStore: MemoryStore;
     diagnostics?: DiagnosticsCore;
     sendText: SendText;
-    prepareVoice?: (text: string) => Promise<Buffer | Uint8Array>;
+    prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
     sendSticker?: SendVoice;
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
@@ -273,7 +273,7 @@ export class SendIntentService {
         if (!this.options.prepareVoice || !this.options.sendVoice) {
           throw new Error('Voice adapter is not configured');
         }
-        const audio = await this.options.prepareVoice(intent.text);
+        const audio = await this.options.prepareVoice(intent.text, intent.chatId);
         const destination = this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));

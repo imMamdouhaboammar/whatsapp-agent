@@ -1,3 +1,4 @@
+import type { VoiceProfile } from './types';
 import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -285,6 +286,18 @@ export const api = {
   async rejectDraft(draftId: string): Promise<{ success: boolean }> {
     const res = await fetch(`${BASE_URL}/drafts/${draftId}/reject`, { method: 'POST' });
     return handleResponse(res, 'Failed to reject draft', responseContracts.success);
+  },
+
+  async previewVoice(profile: VoiceProfile, text: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(BASE_URL + '/persona/voice-preview', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({profile,text}), signal
+    });
+    if (!res.ok) {
+      const body:unknown = await res.json().catch(()=>null);
+      throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice preview failed',res.status);
+    }
+    if (!res.headers.get('Content-Type')?.startsWith('audio/ogg')) throw new ApiError('Unexpected voice preview format');
+    return res.blob();
   },
 
   async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig }> {

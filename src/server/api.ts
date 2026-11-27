@@ -1,4 +1,4 @@
-import { decodeAssistantSettings } from '../domain/assistant-settings';
+import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { streamSSE } from 'hono/streaming';
 import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
-import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
+import { selectVoiceProfile, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
 import { SendIntentService } from '../domain/send-intent-service';
 import type { ChatMessage } from '../domain/types';
@@ -84,9 +84,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
         }
       : undefined,
     prepareVoice: deps.voiceSynthesizer
-      ? (text) => {
+      ? (text, chatId) => {
           if (!deps.voiceSynthesizer) throw new Error('Voice synthesizer unavailable');
-          return deps.voiceSynthesizer.synthesizeVoice(text, deps.moderatorAgent.getPersona().voiceName);
+          return deps.voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId));
         }
       : undefined,
     sendVoice: deps.voiceSynthesizer && deps.whatsappClient
@@ -742,6 +742,25 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
+  let voicePreviewPending = false;
+  app.post('/api/persona/voice-preview', async (c) => {
+    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    let body: unknown;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
+    catch (err) { return c.json({error:'Invalid preview request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('text' in body) || !('profile' in body) ||
+      typeof body.text !== 'string' || !body.text.trim() || body.text.length > 500 ||
+      !isVoiceProfile(body.profile)) return c.json({error:'Invalid voice preview'},400);
+    if (voicePreviewPending) return c.json({error:'A voice preview is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const audio = await deps.voiceSynthesizer.synthesizeVoice(body.text, body.profile);
+      return c.body(new Uint8Array(audio),200,{'Content-Type':'audio/ogg','Cache-Control':'no-store'});
+    } catch {
+      return c.json({error:'Could not generate voice preview. Check Google Cloud access and audio tools.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
   app.put('/api/persona', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const updates = decodeAssistantSettings(body);
@@ -1287,7 +1306,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       composer: new BroadcastComposer(),
       whatsappClient: deps.whatsappClient,
       voiceSynthesizer: deps.voiceSynthesizer,
-      voiceName: () => deps.moderatorAgent.getPersona().voiceName,
+      voiceName: (chatId) => selectVoiceProfile(deps.moderatorAgent.getPersona(), chatId),
       defaultTransport: deps.transportMode,
       publish: (event, data) => deps.sse.broadcast(event, data),
     });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, expect, test } from 'bun:test';
+import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -144,4 +145,25 @@ test('persona settings survive recreation of the moderator', async () => {
   expect(res.status).toBe(200);
   const recreated = new ModeratorAgent(new GeminiClient({apiKey:'test-key'}),deps.memoryStore);
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
+});
+
+test('voice preview validates input and returns audio without changing the persona', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  let calls = 0;
+  const audio = Buffer.from(await Bun.file(new URL('./fixtures/valid-silence-opus.ogg',import.meta.url)).arrayBuffer());
+  synth.synthesizeVoice = async () => { calls++; return audio; };
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const before = deps.moderatorAgent.getPersona();
+  const profile = {id:'preview',name:'Preview',voice:'Kore',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
+  const request = (body: unknown) => app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  expect((await request({text:'',profile})).status).toBe(400);
+  expect((await request({text:'x'.repeat(10000),profile})).status).toBe(413);
+  expect(calls).toBe(0);
+  const result = await request({text:'Hello',profile});
+  expect(result.status).toBe(200);
+  expect(result.headers.get('Content-Type')).toBe('audio/ogg');
+  expect(Buffer.from(await result.arrayBuffer())).toEqual(audio);
+  expect(calls).toBe(1);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });

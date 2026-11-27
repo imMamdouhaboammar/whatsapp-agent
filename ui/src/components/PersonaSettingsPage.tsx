@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Brush, AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Bot, CheckCircle2, ChevronDown, HardDrive, Headphones, LockKeyhole, LogOut, MessageCircle, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Brush, AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Bot, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, MessageCircle, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
 import { SUPPORTED_GEMINI_MODELS } from '../api/types';
 import { api } from '../api/client';
@@ -8,6 +8,7 @@ import { AgentAvatar } from '@lobehub/ui';
 import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
 import settingsCss from './persona-settings.css?url';
+import { VoiceNotesSettings } from './VoiceNotesSettings';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'data';
 
@@ -193,6 +194,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const [persona, setPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
   const [ruleKeys,setRuleKeys] = useState(()=>initialPersona.rules.map(()=>crypto.randomUUID()));
   const [saving, setSaving] = useState(false);
+  const [voiceReset, setVoiceReset] = useState(0);
   const saveLock = useRef(false);
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
@@ -208,7 +210,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const [factoryConfirmText, setFactoryConfirmText] = useState('');
   const dirty = JSON.stringify(persona) !== JSON.stringify(savedPersona);
   const connected = connectionState === 'connected';
-  const valid = [persona.name,persona.language,persona.tone,persona.systemPrompt].every(value=>value.trim().length>0) && persona.rules.every(rule=>rule.trim().length>0);
+  const valid = [persona.name,persona.language,persona.tone,persona.systemPrompt].every(value=>value.trim().length>0) && persona.rules.every(rule=>rule.trim().length>0) && (!persona.voiceProfiles?.length || (persona.voiceProfiles.some(profile=>profile.enabled) && persona.voiceProfiles.every(profile=>profile.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(profile.voice))));
 
   useEffect(() => {
     const dialog = factoryDialogRef.current;
@@ -370,7 +372,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
     return () => window.removeEventListener('beforeunload', preventLoss);
   },[dirty,saving]);
 
-  const reset = () => { setRuleKeys(savedPersona.rules.map(()=>crypto.randomUUID())); setPersona({ ...savedPersona, rules: [...savedPersona.rules] }); setError(''); setSavedNotice(false); };
+  const reset = () => { setVoiceReset(n=>n+1); setRuleKeys(savedPersona.rules.map(()=>crypto.randomUUID())); setPersona({ ...savedPersona, rules: [...savedPersona.rules] }); setError(''); setSavedNotice(false); };
 
   const save = async () => {
     if (saveLock.current || !dirty || !valid) return;
@@ -431,7 +433,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
         </header>
 
         {error && <p className="wa-ps-error" role="alert">{error}</p>}
-        {!valid && <output className="wa-ps-error">{tr('أكمل الاسم واللغة والنبرة والتعليمات والقواعد قبل الحفظ','Complete name, language, tone, instructions and rules before saving')}</output>}
+        {!valid && <output className="wa-ps-error">{tr('أكمل حقول المساعد والأصوات المطلوبة قبل الحفظ','Complete required assistant and voice profile fields before saving')}</output>}
         <div className="wa-ps-scroll-area" key={active}>
           <div className="wa-ps-columns">
             <fieldset className="wa-ps-primary-column" disabled={saving} aria-busy={saving}>
@@ -477,7 +479,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
               ) : active === 'models' ? (
                 <>
                   <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج المستخدم لفهم الرسائل واتخاذ قرار الرد', 'Select the Gemini model used for conversation decisions')}</p></div></div>
+                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات العادية. قد يختار التوجيه الذكي نموذجًا آخر حسب الرسالة', 'Default for standard conversations. Intelligent routing may choose another model for specific messages')}</p></div></div>
                     <label className="wa-ps-field">
                       <span>{tr('نموذج Gemini', 'Gemini model')}</span>
                       <select dir="ltr" value={persona.model} onChange={(event) => setField('model', event.target.value)}>
@@ -489,10 +491,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                     </label>
                     <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5"><Google.Color size={16} /><span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> Google Gemini</strong></div>
                   </section>
-                  <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2>{tr('الرسائل الصوتية', 'Voice notes')}</h2><p>{tr('اختار الصوت المستخدم في ردود المساعد الصوتية', 'Choose the voice used in audio replies')}</p></div><Headphones size={22} className="wa-ps-muted-icon" /></div>
-                    <label className="wa-ps-field"><span>{tr('الصوت', 'Voice')}</span><select dir="ltr" value={persona.voiceName || 'kore'} onChange={(event) => setField('voiceName', event.target.value)}><option value="kore">Kore</option><option value="fenrir">Fenrir</option><option value="puck">Puck</option><option value="aoede">Aoede</option><option value="charon">Charon</option><option value="ar-XA-Chirp3-HD-Fenrir">Chirp 3 HD Fenrir</option></select></label>
-                  </section>
+                  <VoiceNotesSettings key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>
@@ -692,8 +691,14 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                 </>
               ) : active === 'models' ? (
                 <>
-                  <section className="wa-ps-card wa-ps-explainer"><h2>{tr('كيف تُستخدم الإعدادات؟', 'How these settings work')}</h2><ol><li><strong>{tr('رسالة واردة', 'Incoming message')}</strong><p>{tr('العميل يبعت رسالة على واتساب', 'A customer sends a WhatsApp message')}</p></li><li><strong>{tr('فهم السياق', 'Model evaluates context')}</strong><p>{tr('النموذج يراجع التعليمات والمعلومات المتاحة', 'The model checks instructions and available context')}</p></li><li><strong>{tr('اختيار الرد', 'Agent responds')}</strong><p>{tr('المساعد يحدد الرد المناسب حسب إعداداتك', 'The agent chooses a response using your settings')}</p></li></ol></section>
-                  <section className="wa-ps-card"><h2>{tr('التكوين الحالي', 'Current configuration')}</h2><div className="wa-ps-detail-row"><span>{tr('المزود', 'Provider')}</span><strong>Google Gemini</strong></div><div className="wa-ps-detail-row"><span>{tr('النموذج', 'Model')}</span><strong dir="ltr">{persona.model}</strong></div><div className="wa-ps-detail-row"><span>{tr('الصوت', 'Voice')}</span><strong dir="ltr">{persona.voiceName || 'kore'}</strong></div></section>
+                  <section className="wa-ps-card">
+                    <h2>{tr('الإعدادات المستخدمة الآن', 'Live configuration')}</h2>
+                    <p>{tr('القيم المحفوظة فقط تُستخدم عند إرسال الرسائل.', 'Only saved settings are used for outgoing messages.')}</p>
+                    <div className="wa-ps-detail-row"><span>{tr('نموذج المحادثة', 'Conversation model')}</span><strong dir="ltr">{savedPersona.model}</strong></div>
+                    <div className="wa-ps-detail-row"><span>{tr('الأصوات المفعلة', 'Active voices')}</span><strong>{savedPersona.voiceProfiles?.filter(profile=>profile.enabled).length || 1}</strong></div>
+                    <p className="wa-ps-context-note">{tr('يُوزع المساعد الأصوات المفعلة بين العملاء مع الحفاظ على صوت ثابت للعميل ما دامت القائمة كما هي.', 'Active voices are distributed across contacts, with a consistent voice for each contact while the pool stays unchanged.')}</p>
+                    <a href="https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/prompting-guide" target="_blank" rel="noreferrer">{tr('دليل Gemini للصوت', 'Gemini voice prompting guide')}</a>
+                  </section>
                 </>
               ) : (
                 <>
