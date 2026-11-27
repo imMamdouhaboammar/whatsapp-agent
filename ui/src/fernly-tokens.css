@@ -1,5 +1,5 @@
 /* Source: codeandchill/fernly-project-dashboard, 21st.dev demo 47685.
- * Reference color values and mixing formulas are retained. The wa/ps aliases
+ * Reference accent and surface values are retained; typography and secondary contrast are adapted for extended reading. The wa/ps aliases
  * adapt the reference to existing WhatsApp Agent components without demo data.
  */
 :root {
@@ -15,9 +15,9 @@
   --card: #fdfdfc;
   --card-foreground: #131a15;
   --foreground: #131a15;
-  --muted-foreground: #646d67;
+  --muted-foreground: #525b55;
   /* Accessible secondary text on tinted and canvas surfaces. */
-  --fy-readable-muted: #59625c;
+  --fy-readable-muted: #525b55;
   --border: #e3e7e4;
   --ring: var(--fy-600);
   --fy-faint: #6c756f;
@@ -35,9 +35,13 @@
   --fy-shadow: 0 1px 2px rgb(19 26 21 / .04), 0 8px 24px -12px rgb(19 26 21 / .10);
   --fy-pop: 0 0 0 1px var(--border), 0 24px 60px -20px rgb(19 26 21 / .35);
   --fy-on-primary: #f2f8f4;
-  --fy-font: "Plus Jakarta Sans Variable", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --fy-font: "Inter Variable", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --fy-font-heading: "Geist Variable", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --fy-font-size: 15px;
-  --fy-line-height: 1.45;
+  --fy-line-height: 1.5;
+  --fy-line-height-ar: 1.6;
+  --fy-field-surface: #f5f7f5;
+  --fy-field-border: #849188;
   --fy-card-radius: 20px;
   --fy-dialog-radius: 22px;
   --fy-control-radius: 14px;
@@ -58,7 +62,7 @@
  * component markup and interaction states stay intact. */
 [data-astryx-theme="neutral"] {
   --font-family-body: var(--fy-font);
-  --font-family-heading: var(--fy-font);
+  --font-family-heading: var(--fy-font-heading);
   --color-accent: var(--fy-700);
   --color-accent-muted: var(--fy-soft);
   --color-text-primary: var(--foreground);
