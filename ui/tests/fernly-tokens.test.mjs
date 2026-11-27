@@ -1,0 +1,40 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+test('Fernly design tokens preserve the reference palette, typography and accent relationships', () => {
+  const css = read('src/fernly-tokens.css');
+  const expected = {
+    '--fy-a': '#1d7347', '--background': '#e9ebe9', '--muted': '#f5f6f5',
+    '--card': '#fdfdfc', '--foreground': '#131a15', '--muted-foreground': '#646d67',
+    '--border': '#e3e7e4', '--fy-amber': '#b06d0a', '--fy-rose': '#c23b3b',
+    '--fy-mark-bg': '#cdeedb',
+  };
+  for (const [token, value] of Object.entries(expected)) {
+    assert.ok(css.includes(token + ': ' + value + ';'), token);
+  }
+  assert.match(css, /--fy-950:\s*color-mix\(in srgb,\s*var\(--fy-a\) 46%,\s*#000\)/);
+  assert.match(css, /--fy-100:\s*color-mix\(in oklab,\s*var\(--fy-a\) 13%,\s*#fff\)/);
+  assert.match(css, /--fy-font:.*Plus Jakarta Sans Variable.*IBM Plex Sans Arabic/);
+  assert.match(css, /--fy-card-radius: 20px/);
+  assert.match(css, /--fy-line-height: 1\.45/);
+});
+
+test('dashboard, settings and public authentication use the shared visual identity', () => {
+  const css = read('src/index.css');
+  assert.match(css, /@import ["']\.\/fernly-tokens\.css["']/);
+  assert.match(css, /@import ["']@fontsource-variable\/plus-jakarta-sans/);
+  assert.match(css, /@import ["']@fontsource\/ibm-plex-sans-arabic/);
+  assert.match(css, /--wa-green:\s*var\(--fy-700\)/);
+  assert.match(css, /--wa-shell:\s*var\(--background\)/);
+  assert.match(css, /--wa-surface:\s*var\(--card\)/);
+  assert.match(css, /font-family:\s*var\(--fy-font\)/);
+  assert.match(read('src/components/persona-settings.css'), /--ps-background:\s*var\(--background\)/);
+  assert.match(read('src/components/persona-settings.css'), /--ps-green:\s*var\(--fy-700\)/);
+  assert.match(read('src/components/owner-access.css'), /background:\s*var\(--background\)/);
+  for (const path of ['src/index.css', 'src/components/persona-settings.css', 'src/components/owner-access.css', 'src/components/funnel-page.css', 'src/components/broadcast-studio.css', 'src/brand-brain.css']) {
+    assert.doesNotMatch(read(path), /#(?:008069|006b57|00a884|111b21|54656f)\b/i, path);
+  }
+});

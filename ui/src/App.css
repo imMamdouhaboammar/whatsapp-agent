@@ -193,13 +193,13 @@
   padding: 8px 16px;
   font-size: 13px;
   color: var(--text, inherit);
-  background: color-mix(in srgb, #b45309 14%, transparent);
+  background: color-mix(in srgb, var(--fy-amber) 14%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
 .wa-sync-banner.is-error,
 .wa-sync-banner.is-unauthenticated {
-  background: color-mix(in srgb, #b91c1c 14%, transparent);
+  background: color-mix(in srgb, var(--fy-danger-text) 14%, transparent);
 }
 
 .wa-sync-retry {

@@ -772,7 +772,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
             >
               <div className="wa-modal-header">
                 <div className="wa-modal-heading">
-                  <span className="wa-modal-icon" style={{ background: '#fef2f2', color: '#b91c1c' }}>
+                  <span className="wa-modal-icon" style={{ background: 'var(--fy-rose-bg)', color: 'var(--fy-danger-text)' }}>
                     <AlertTriangle size={20} />
                   </span>
                   <div>

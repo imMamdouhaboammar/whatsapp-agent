@@ -282,7 +282,7 @@ export function ModeratorDrawer({
             <div className="wa-agent-section-heading"><h3><Lightbulb size={17} /> {tr('آخر قرار للمساعد', 'Latest AI decision')}</h3></div>
             <p dir="auto">{thought.reasoning}</p>
             {thought.modelRouting && (
-              <div className="wa-thought-routing" style={{ fontSize: '11px', color: 'var(--wa-text-subtle, #5a7177)', marginTop: '4px', display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <div className="wa-thought-routing" style={{ fontSize: '11px', color: 'var(--wa-muted)', marginTop: '4px', display: 'flex', gap: '4px', alignItems: 'center' }}>
                 <Zap size={12} />
                 <span>Jev:</span>
                 <b dir="ltr">{thought.modelRouting.tier} &rarr; {thought.modelRouting.selectedModel}</b>

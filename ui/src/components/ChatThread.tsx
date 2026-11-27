@@ -169,8 +169,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
                 gap: '4px',
                 padding: '4px 8px',
                 borderRadius: '12px',
-                background: contextStatus.compressionRatio > 0 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(0, 0, 0, 0.05)',
-                color: contextStatus.compressionRatio > 0 ? '#059669' : 'inherit',
+                background: contextStatus.compressionRatio > 0 ? 'var(--fy-soft)' : 'rgba(0, 0, 0, 0.05)',
+                color: contextStatus.compressionRatio > 0 ? 'var(--fy-text)' : 'inherit',
                 fontSize: '11px',
                 fontWeight: 600
               }}
@@ -344,7 +344,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
           >
             <div className="wa-modal-header">
               <div className="wa-modal-heading">
-                <span className="wa-modal-icon" style={{ background: '#fef2f2', color: '#b91c1c' }}>
+                <span className="wa-modal-icon" style={{ background: 'var(--fy-rose-bg)', color: 'var(--fy-danger-text)' }}>
                   <Trash2 size={20} />
                 </span>
                 <div>
@@ -362,7 +362,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
               </button>
             </div>
             <div className="wa-modal-content">
-              <p style={{ fontSize: '12px', color: 'var(--wa-muted, #64746f)', margin: '0 0 16px', lineHeight: '1.6' }}>
+              <p style={{ fontSize: '12px', color: 'var(--wa-muted)', margin: '0 0 16px', lineHeight: '1.6' }}>
                 {tr(
                   'يمكنك مسح سجل الرسائل فقط للبدء من جديد مع بقاء جهة الاتصال والذاكرة، أو حذف المحادثة بالكامل من قاعدة البيانات.',
                   'You can clear messages to start fresh while preserving the contact, or delete the conversation thread completely.'
