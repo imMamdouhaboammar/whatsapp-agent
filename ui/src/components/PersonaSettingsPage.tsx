@@ -195,6 +195,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const [ruleKeys,setRuleKeys] = useState(()=>initialPersona.rules.map(()=>crypto.randomUUID()));
   const [saving, setSaving] = useState(false);
   const [voiceReset, setVoiceReset] = useState(0);
+  const [voiceDesignBusy,setVoiceDesignBusy] = useState(false);
   const saveLock = useRef(false);
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
@@ -342,7 +343,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   };
 
   const navigate = (section: SettingsSection) => {
-    if (section === active) return;
+    if (section === active || voiceDesignBusy) return;
     onNavigate(section);
     if(section==='data')setStatsLoading(true);
     setError('');
@@ -350,7 +351,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   };
 
   const leave = useCallback((target: () => void) => {
-    if (saveLock.current) return;
+    if (saveLock.current || voiceDesignBusy) return;
     if (!dirty) { target(); return; }
     setConfirmation({
       title: tr('تغييرات غير محفوظة', 'Unsaved changes'),
@@ -358,7 +359,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
       confirmLabel: tr('مغادرة دون حفظ', 'Leave without saving'),
       run: target
     });
-  }, [dirty, tr]);
+  }, [dirty, tr, voiceDesignBusy]);
 
   useEffect(() => {
     registerLeaveGuard?.(leave);
@@ -366,16 +367,16 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   }, [registerLeaveGuard, leave]);
 
   useEffect(() => {
-    if (!dirty && !saving) return undefined;
+    if (!dirty && !saving && !voiceDesignBusy) return undefined;
     const preventLoss = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', preventLoss);
     return () => window.removeEventListener('beforeunload', preventLoss);
-  },[dirty,saving]);
+  },[dirty,saving,voiceDesignBusy]);
 
   const reset = () => { setVoiceReset(n=>n+1); setRuleKeys(savedPersona.rules.map(()=>crypto.randomUUID())); setPersona({ ...savedPersona, rules: [...savedPersona.rules] }); setError(''); setSavedNotice(false); };
 
   const save = async () => {
-    if (saveLock.current || !dirty || !valid) return;
+    if (saveLock.current || voiceDesignBusy || !dirty || !valid) return;
     saveLock.current = true;
     setSaving(true);
     setError('');
@@ -427,8 +428,8 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
           </div>
           <div className="wa-ps-header-actions">
             <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
-            <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
-            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
           </div>
         </header>
 
@@ -491,7 +492,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                     </label>
                     <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5"><Google.Color size={16} /><span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> Google Gemini</strong></div>
                   </section>
-                  <VoiceNotesSettings key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
+                  <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>

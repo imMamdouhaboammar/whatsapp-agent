@@ -6,9 +6,9 @@ import type { VoiceProfile } from '../api/types';
 
 const voices = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
 const tags = ['short pause','long pause','breath','chuckle','sigh','laugh'];
-type Props = {profiles: VoiceProfile[]; legacyVoice?: string; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void};
+type Props = {profiles: VoiceProfile[]; legacyVoice?: string; onChange: (profiles:VoiceProfile[])=>void; onLegacyChange:(voice:string)=>void; onDesignBusy:(busy:boolean)=>void};
 
-export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange}:Props) {
+export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange,onDesignBusy}:Props) {
   const { tr } = useLocale();
   const [selectedId,setSelectedId] = useState(profiles[0]?.id);
   const selected = profiles.find(profile=>profile.id===selectedId) ?? profiles[0];
@@ -19,6 +19,10 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
   const [error,setError] = useState('');
   const [pending,setPending] = useState(false);
   const [description,setDescription] = useState('');
+  const [aiBrief,setAiBrief] = useState('');
+  const [aiNotice,setAiNotice] = useState('');
+  const [aiError,setAiError] = useState('');
+  const [aiPending,setAiPending] = useState(false);
   const [designPending,setDesignPending] = useState(false);
   const [designError,setDesignError] = useState('');
   const [designNotice,setDesignNotice] = useState('');
@@ -48,7 +52,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
   };
   const design = async (remix: boolean) => {
     if (!selected || designPending || !selected.name.trim() || !description.trim()) return;
-    invalidate();setDesignPending(true);setDesignError('');setDesignNotice('');
+    invalidate();onDesignBusy(true);setDesignPending(true);setDesignError('');setDesignNotice('');
     try {
       const voice = await api.designVoice(selected.name,description,remix?selected.voice:undefined);
       if (!mounted.current) return;
@@ -57,24 +61,47 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
       setDescription('');
     } catch (e) {
       if (mounted.current) setDesignError(e instanceof Error?e.message:tr('تعذر تأكيد إنشاء الصوت','Voice creation could not be confirmed'));
-    } finally { if (mounted.current) setDesignPending(false); }
+    } finally { onDesignBusy(false);if (mounted.current) setDesignPending(false); }
+  };
+  const designWithAI = async () => {
+    if (designPending || aiPending || pending || profiles.length>=20 || !aiBrief.trim()) return;
+    invalidate();onDesignBusy(true);setAiPending(true);setAiNotice('');setAiError('');
+    try {
+      const result=await api.designVoiceWithAI(aiBrief.trim());
+      if (!mounted.current) return;
+      const profile:VoiceProfile={id:crypto.randomUUID(),name:result.name,voice:result.voiceId,model:'gemini-3.8-flash-tts',style:result.style,enabled:true};
+      onChange([...profiles,profile]);setSelectedId(profile.id);setAiBrief('');
+      setAiNotice(tr('حُفظت البصمة في Google Cloud. جرّب الصوت ثم احفظ الإعدادات لتفعيله.','Voice stored in Google Cloud. Preview it, then save changes to activate it.'));
+    } catch (e) {
+      if(mounted.current)setAiError(e instanceof Error?e.message:tr('تعذر إنشاء الصوت','Could not create voice'));
+    } finally {onDesignBusy(false);if(mounted.current)setAiPending(false);}
   };
   const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice));
   return <section className="wa-ps-card wa-voice-studio">
     <div className="wa-ps-card-head"><div><h2>{tr('الرسائل الصوتية','Voice notes')}</h2><p>{tr('أنشئ أصواتًا باسمها وأسلوبها، واستمع إليها قبل الحفظ.','Create named voice profiles and listen before saving.')}</p></div><Headphones size={20}/></div>
-    <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
+    <div className="wa-ai-voice-design">
+      <h3>{tr('صمّم بصمة صوتية بالذكاء الاصطناعي','Let AI design the voiceprint')}</h3>
+      <label className="wa-ps-field"><span>{tr('صف الصوت الذي تريده','Describe your ideal voice')}</span>
+        <textarea rows={3} dir="auto" maxLength={1000} value={aiBrief} disabled={aiPending||designPending||profiles.length>=20} onChange={event=>setAiBrief(event.target.value)} placeholder={tr('مثلاً: شاب مصري، لهجة قاهرية، نبرة هادئة وواثقة، صوت دافئ وطبيعي','e.g. A young Egyptian Arabic speaker, natural Cairene accent, warm and calm, confident without sounding scripted')}/>
+      </label>
+      <p className="wa-ps-context-note">{tr('يختار Gemini المواصفات وينشئ صوتًا مخصصًا محفوظًا في Google Cloud. قد تُحتسب تكلفة الإنشاء.','Gemini selects the vocal characteristics and creates a stored custom voice in Google Cloud. Creation may incur charges.')}</p>
+      <button type="button" className="wa-ps-button wa-ps-button-primary" disabled={!aiBrief.trim()||aiPending||designPending||pending||profiles.length>=20} onClick={()=>void designWithAI()}>{aiPending?tr('جارٍ تصميم البصمة…','Designing voiceprint…'):tr('صمّم واحفظ البصمة','Design & store voiceprint')}</button>
+      {aiNotice&&<output className="wa-ps-context-note">{aiNotice}</output>}
+      {aiError&&<p className="wa-ps-error" role="alert">{aiError}</p>}
+    </div>
+    <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending||aiPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
-      <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select dir="ltr" value={defaultPreset?.toLowerCase()||legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>
+      <label className="wa-ps-field"><span>{tr('الصوت الافتراضي','Default voice')}</span><select disabled={aiPending} dir="ltr" value={defaultPreset?.toLowerCase()||legacyVoice||'kore'} onChange={event=>onLegacyChange(event.target.value)}>
         {voices.map(voice=><option key={voice} value={voice.toLowerCase()}>{voice}</option>)}
         <option value="ar-XA-Chirp3-HD-Fenrir">Chirp 3 HD Fenrir</option>
         {legacyVoice&&!defaultPreset&&legacyVoice!=='ar-XA-Chirp3-HD-Fenrir'&&<option value={legacyVoice}>{legacyVoice}</option>}
       </select></label>
     </div> : <>
       <div className="wa-voice-list" aria-label={tr('الأصوات','Voice profiles')}>
-        {profiles.map(profile=><button type="button" key={profile.id} aria-pressed={selected?.id===profile.id} disabled={designPending} onClick={()=>{invalidate();setDescription('');setDesignError('');setDesignNotice('');setSelectedId(profile.id);}}><span className="wa-voice-name">{profile.name||tr('بدون اسم','Untitled')}</span><small>{profile.enabled?tr('مفعّل','Active'):tr('غير مفعّل','Inactive')}</small></button>)}
+        {profiles.map(profile=><button type="button" key={profile.id} aria-pressed={selected?.id===profile.id} disabled={designPending||aiPending} onClick={()=>{invalidate();setDescription('');setDesignError('');setDesignNotice('');setSelectedId(profile.id);}}><span className="wa-voice-name">{profile.name||tr('بدون اسم','Untitled')}</span><small>{profile.enabled?tr('مفعّل','Active'):tr('غير مفعّل','Inactive')}</small></button>)}
       </div>
-      {selected&&<fieldset className="wa-voice-editor" aria-label={tr('تعديل الصوت','Edit voice')} disabled={designPending}>
+      {selected&&<fieldset className="wa-voice-editor" aria-label={tr('تعديل الصوت','Edit voice')} disabled={designPending||aiPending}>
         <div className="wa-voice-toolbar"><h3>{tr('تعديل الصوت','Edit voice')}</h3><button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={()=>{invalidate();onChange(profiles.filter(profile=>profile.id!==selected.id));}}><Trash2 size={15}/>{tr('حذف','Remove')}</button></div>
         <div className="wa-ps-field-grid">
           <label className="wa-ps-field"><span>{tr('اسم الصوت','Profile name')}</span><input dir="auto" maxLength={120} value={selected.name} onChange={event=>edit({name:event.target.value})}/></label>

@@ -439,3 +439,9 @@
 .wa-voice-design textarea { min-height: 88px; }
 .wa-voice-design > p.wa-ps-context-note { max-inline-size: 44ch; }
 .wa-voice-design-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
+
+.wa-ai-voice-design { max-inline-size: 600px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-block: 12px 18px; margin-block-end: 12px; border-block-end: 1px solid var(--border); }
+.wa-ai-voice-design > .wa-ps-field { width: 100%; margin: 0; }
+.wa-ai-voice-design textarea { min-height: 100px; }
+.wa-ai-voice-design > .wa-ps-context-note { max-inline-size: 44ch; padding: 0; }
+.wa-ai-voice-design > .wa-ps-error { margin: 0; }

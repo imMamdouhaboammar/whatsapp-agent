@@ -8,6 +8,7 @@ import { streamSSE } from 'hono/streaming';
 import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, readRequestBodyTextWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
+import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
 import { SendIntentService } from '../domain/send-intent-service';
@@ -49,6 +50,7 @@ export interface ApiDependencies {
   sse: SSEBroadcaster;
   audioTranscriber?: AudioTranscriber;
   voiceSynthesizer?: VoiceSynthesizer;
+  voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
   sseHeartbeatMs?: number;
@@ -782,6 +784,26 @@ export function createApiServer(deps: ApiDependencies): Hono {
       return c.json({voiceId},201);
     } catch {
       return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
+  app.post('/api/persona/voice-design/ai', async (c) => {
+    if (!deps.voiceSynthesizer || !deps.voiceDesignPlanner) return c.json({error:'AI voice design unavailable'},503);
+    let body: unknown;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw,8192)); }
+    catch (err) { return c.json({error:'Invalid voice brief'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('description' in body) ||
+      typeof body.description !== 'string' || !body.description.trim() || body.description.length > 1000) {
+      return c.json({error:'Invalid voice brief'},400);
+    }
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const plan = await deps.voiceDesignPlanner(body.description.trim());
+      const voiceId = await deps.voiceSynthesizer.createDesignedVoice(plan.name,plan.description);
+      return c.json({voiceId,name:plan.name,style:plan.style},201);
+    } catch {
+      return c.json({error:'AI voice creation could not be confirmed. Check Google Cloud stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
   });
 

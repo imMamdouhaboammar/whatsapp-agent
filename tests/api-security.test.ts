@@ -185,3 +185,19 @@ test('voice design returns a stored ID without applying unsaved persona changes'
   expect(calls).toEqual([['Ahmed','Egyptian accent','Kore']]);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });
+
+test('AI voiceprint creates one stored voice from a planned design without silently activating it', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  const calls:unknown[] = [];
+  synth.createDesignedVoice = async (...args) => {calls.push(args);return 'voice_ai-test';};
+  const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Cairo advisor',description:'Warm Cairene voice',style:'Measured pace'})});
+  const before=deps.moderatorAgent.getPersona();
+  const request=(description:string)=>app.request('/api/persona/voice-design/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})});
+  expect((await request('')).status).toBe(400);
+  const res=await request('عايز صوت مصري هادي');
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({voiceId:'voice_ai-test',name:'Cairo advisor',style:'Measured pace'});
+  expect(calls).toEqual([['Cairo advisor','Warm Cairene voice']]);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});

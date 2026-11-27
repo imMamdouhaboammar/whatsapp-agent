@@ -22,6 +22,7 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer } from './server/api';
+import { planVoiceDesign } from './ai/voice-design-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
@@ -670,6 +671,7 @@ export async function createFableWhatsAppAgent(options: {
     sse,
     audioTranscriber,
     voiceSynthesizer,
+    voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
     funnelEngine,
     dashboardToken: options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '',
     dualMemoryManager,
