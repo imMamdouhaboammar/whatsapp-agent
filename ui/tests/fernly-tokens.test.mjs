@@ -66,3 +66,14 @@ test('Brand Brain uses accessible muted text and bounds prose measures without n
   assert.match(css, /\.bb-heading p,\.bb-section-head p\s*\{[^}]*max-inline-size:\s*48ch/);
   assert.match(css, /p\.bb-muted\s*\{[^}]*max-inline-size:\s*38ch/);
 });
+
+test('selected conversations and inspector body copy preserve readability', () => {
+  const css = read('src/index.css');
+  assert.match(css, /\.wa-chat-item\.is-selected \.wa-chat-primary time\s*\{[^}]*color:\s*var\(--fy-readable-muted\)/);
+  assert.match(css, /\.wa-chat-item\.is-selected \.wa-chat-preview\s*\{[^}]*color:\s*var\(--fy-readable-muted\)/);
+  for (const selector of [/\.wa-agent-empty p/, /\.wa-agent-hint/, /\.wa-memory-item/, /\.wa-incoming-context p/, /\.wa-reason-details p/]) {
+    const rule = new RegExp(selector.source + '\\s*\\{([^}]*)\\}').exec(css)?.[1];
+    assert.ok(rule, selector.source);
+    assert.match(rule, /font-size:\s*13px/);
+  }
+});
