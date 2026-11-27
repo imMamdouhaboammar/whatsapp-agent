@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, Network, Play, Refres
 import { api, ApiError, type FunnelMethodMeta, type CircuitBreakerStatus, type FunnelDispatchResult, type FunnelMode } from '../api/client';
 import { useLocale } from '../locale-context';
 import { parseFunnelRequest } from './funnel-request';
-import styles from './funnel-page.css?url';
 
 const modeLabels: Record<FunnelMode, [string, string]> = {
   ALL_SETTLED: ['انتظار كل النتائج', 'All settled'],
@@ -141,7 +140,7 @@ export function FunnelPage({ onClose }: { onClose: () => void }) {
     } finally { setResetting(false); }
   };
   return <main className="wa-funnel-page" dir={direction}>
-    <link rel="stylesheet" href={styles} precedence="app"/>
+
     <div className="wa-funnel-inner">
       <header className="wa-funnel-header"><div><button type="button" className="wa-funnel-back" onClick={onClose}>{direction === 'rtl' ? <ArrowRight size={17}/> : <ArrowLeft size={17}/>} {tr('المحادثات', 'Chats')}</button>
         <h1>{tr('التوزيع المتوازي للطلبات', 'Scatter-Gather Funnel Engine')}</h1><p>{tr('نفّذ طلبًا عبر عدة أهداف، وافحص النتائج وحالة قواطع الدائرة.', 'Dispatch requests across multiple targets, inspect responses and manage circuit breakers.')}</p></div>

@@ -2,7 +2,6 @@ import { useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, BookOpen, Link2, MessageSquare, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { ApiError, brandBrainApi, type BrandScope, type BrandSourceInput } from '../api/client';
 import { useLocale } from '../locale-context';
-import brandBrainCss from '../brand-brain.css?url';
 
 type Snapshot = Awaited<ReturnType<typeof brandBrainApi.load>>;
 type Source = Snapshot['sources'][number];
@@ -170,7 +169,7 @@ export function BrandBrainPage({onClose}:{onClose:()=>void}) {
     finally{lock.current=false;setLoading(false);}
   };
   return <main className="bb-page" dir={direction}>
-    <link rel="stylesheet" href={brandBrainCss} precedence="page"/>
+
     <div className="bb-inner">
       <header className="bb-heading"><button className="bb-back" onClick={onClose} type="button"><ArrowLeft size={18}/>{tr('العودة للمحادثات','Back to chats')}</button><h1>Brand Brain</h1><p>{tr('إدارة مصادر المعرفة والتكاملات واختبار ردود الوكيل.','Manage knowledge sources, integrations and test agent replies.')}</p></header>
       {session ? <BrandWorkspace key={session.scope.brandId} scope={session.scope} initial={session.snapshot} onSwitch={()=>{setSession(null);setToken('');setError('');}}/> :

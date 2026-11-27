@@ -7,7 +7,6 @@ import { Gemini, Google, ModelIcon } from '@lobehub/icons';
 import { AgentAvatar } from '@lobehub/ui';
 import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
-import settingsCss from './persona-settings.css?url';
 import { VoiceNotesSettings } from './VoiceNotesSettings';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'data';
@@ -88,7 +87,7 @@ export function PersonaSettingsPage(props: PersonaSettingsPageProps) {
       <PersonaEditor key="persona-editor" {...props} initialPersona={props.initialPersona} active={active} onNavigate={navigate} registerLeaveGuard={registerGuard} />
     ) : active !== 'general' && (
       <main className="wa-premium-settings wa-premium-settings-loading" dir={direction} aria-busy={!props.error}>
-        <link rel="stylesheet" href={settingsCss} precedence="page" />
+
         <section className="wa-ps-loading-panel" role={props.error ? 'alert' : 'status'}>
           <Settings2 size={26} />
           <h1>{tr('إعدادات المساعد', 'Assistant settings')}</h1>
@@ -146,7 +145,7 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
     disabled: tr('الربط غير متاح', 'Pairing unavailable'),
   };
   return <main className="wa-premium-settings wa-ps-general" dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
-    <link rel="stylesheet" href={settingsCss} precedence="page" />
+
     <SettingsNavigation {...navigation} active="general" />
     <section className="wa-ps-main" aria-labelledby="wa-ps-title">
       <header className="wa-ps-page-header">
@@ -415,7 +414,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
 
   return (
     <main className={active === 'models' ? 'wa-premium-settings wa-ps-models' : 'wa-premium-settings'} dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
-      <link rel="stylesheet" href={settingsCss} precedence="page" />
+
       <SettingsNavigation active={active} navigate={navigate} onClose={() => leave(onClose)} onOpenKnowledge={onOpenKnowledge ? () => leave(onOpenKnowledge) : undefined} />
 
       <section className="wa-ps-main" aria-labelledby="wa-ps-title">

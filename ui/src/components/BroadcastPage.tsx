@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import type { BroadcastAudienceFilter, BroadcastCampaignSummary, BroadcastRecipient, BroadcastRichKind, EligibleBroadcastContact } from '../api/types';
 import { ConfirmAction } from './ToolDialog';
 import { useLocale } from '../locale-context';
-import studioCss from './broadcast-studio.css?url';
 
 type Detail = Awaited<ReturnType<typeof api.getBroadcast>>;
 type Step = 1 | 2 | 3 | 4;
@@ -149,7 +148,7 @@ export function BroadcastPage({onClose}: {onClose: () => void}) {
   const canLaunch=Boolean(campaign&&['draft','paused'].includes(campaign.status)&&!drafts&&approved>0&&!hasEdits);
   const steps=[tr('موجز الحملة','Campaign brief'),tr('اختيار الجمهور','Audience'),tr('مراجعة الرسائل','Review drafts'),tr('الإطلاق والمتابعة','Launch & monitor')];
   return <main className="wa-broadcast-page bs-page" dir={direction}>
-    <link rel="stylesheet" href={studioCss} precedence="page"/>
+
     <div className="bs-inner">
       <header className="wa-broadcast-header"><div><button className="wa-broadcast-back" type="button" onClick={onClose}>{direction==='rtl'?<ArrowRight size={17}/>:<ArrowLeft size={17}/>} {tr('المحادثات','Back to chats')}</button><h1>{tr('استوديو الحملات','Campaign Studio')}</h1><p>{tr('موجز واحد، ورسالة مختلفة لكل عميل سبق له التواصل معك.','One brief, individual messages for customers who have contacted you before.')}</p></div><button className="wa-tool-button" type="button" disabled={busy} onClick={()=>void run(()=>refresh(detailId))}><RefreshCw size={16}/>{tr('تحديث','Refresh')}</button></header>
       {error&&<p className="wa-tool-error" role="alert">{error}</p>}
