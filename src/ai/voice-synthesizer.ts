@@ -85,6 +85,27 @@ export class VoiceSynthesizer {
     }
   }
 
+  /** Creates a persistent Google Cloud voice; never retries a billable create request. */
+  async createDesignedVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+    const { token, project } = await this.getAuth();
+    const response = await this.fetcher(
+      'https://aiplatform.googleapis.com/v1beta1/projects/' + encodeURIComponent(project) + '/locations/global/voices',
+      {
+        method:'POST', signal:AbortSignal.timeout(60000),
+        headers:{'Authorization':'Bearer ' + token,'Content-Type':'application/json'},
+        body:JSON.stringify({store:true,voice:{type:'VOICE_TYPE_PROMPTED',displayName:name,prompted:{
+          input:description,...(baseVoice ? {baseVoice} : {})
+        }}})
+      }
+    );
+    if (!response.ok) throw new GeminiTtsError(response.status);
+    const result:unknown = await response.json();
+    if (!isRecord(result) || typeof result.id !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(result.id)) {
+      throw new Error('Voice creation returned no valid stored voice ID');
+    }
+    return result.id;
+  }
+
   /**
    * Transcodes a WAV buffer into OGG Opus format using ffmpeg for WhatsApp Voice Notes (PTT)
    */

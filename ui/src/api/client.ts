@@ -300,6 +300,16 @@ export const api = {
     return res.blob();
   },
 
+  async designVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+    const res = await fetch(BASE_URL + '/persona/voice-design', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice creation could not be confirmed',res.status);
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId)) throw new ApiError('Voice creation returned an invalid ID');
+    return body.voiceId;
+  },
+
   async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig }> {
     const res = await fetch(`${BASE_URL}/persona`);
     return handleResponse(res, 'Failed to fetch persona', responseContracts.persona);

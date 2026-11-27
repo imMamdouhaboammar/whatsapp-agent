@@ -139,3 +139,20 @@ it('never falls back on Gemini authentication rejection', async () => {
   await rejects(synth.synthesizeVoice('Hello'), /401/);
   expect(calls).toBe(1);
 });
+
+it('creates a stored designed or remixed voice using the documented Voices API and does not retry failures', async () => {
+  const requests: {url:string;body:unknown}[] = [];
+  const synth = new VoiceSynthesizer({
+    authProvider:async()=>({token:'test-token',project:'test-project'}),
+    fetcher:async(url,init)=>{
+      requests.push({url,body:JSON.parse(String(init?.body))});
+      return requests.length < 3 ? Response.json({id:'voice_test-id'}) : new Response(null,{status:503});
+    }
+  });
+  expect(await synth.createDesignedVoice('Ahmed','An Egyptian Arabic voice')).toBe('voice_test-id');
+  expect(await synth.createDesignedVoice('Ahmed','Lower pitch','Kore')).toBe('voice_test-id');
+  await rejects(synth.createDesignedVoice('Ahmed','Calm'),/503/);
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toEqual({url:'https://aiplatform.googleapis.com/v1beta1/projects/test-project/locations/global/voices',body:{store:true,voice:{type:'VOICE_TYPE_PROMPTED',displayName:'Ahmed',prompted:{input:'An Egyptian Arabic voice'}}}});
+  expect(requests[1]?.body).toMatchObject({voice:{prompted:{input:'Lower pitch',baseVoice:'Kore'}}});
+});

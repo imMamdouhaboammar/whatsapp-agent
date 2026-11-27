@@ -761,6 +761,30 @@ export function createApiServer(deps: ApiDependencies): Hono {
     } finally { voicePreviewPending = false; }
   });
 
+  app.post('/api/persona/voice-design', async (c) => {
+    if (!deps.voiceSynthesizer) return c.json({error:'Voice synthesis unavailable'},503);
+    let body: unknown;
+    try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, 8192)); }
+    catch (err) { return c.json({error:'Invalid voice design request'},err instanceof MediaTooLargeError ? 413 : 400); }
+    if (!body || typeof body !== 'object' || !('name' in body) || !('description' in body) ||
+      typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120 ||
+      typeof body.description !== 'string' || !body.description.trim() || body.description.length > 1000) {
+      return c.json({error:'Invalid voice design'},400);
+    }
+    const baseVoice = 'baseVoice' in body ? body.baseVoice : undefined;
+    if (baseVoice !== undefined && (typeof baseVoice !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(baseVoice))) {
+      return c.json({error:'Invalid base voice'},400);
+    }
+    if (voicePreviewPending) return c.json({error:'A voice operation is already running'},429);
+    voicePreviewPending = true;
+    try {
+      const voiceId = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice);
+      return c.json({voiceId},201);
+    } catch {
+      return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
+    } finally { voicePreviewPending = false; }
+  });
+
   app.put('/api/persona', async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const updates = decodeAssistantSettings(body);

@@ -322,3 +322,26 @@ await test('General settings opens directly without loading assistant persona an
     globalThis.window = previousWindow;
   }
 });
+
+await test('Voice profiles render the design, remix and preview controls in both locales', () => {
+  const persona = {
+    name:'Assistant',language:'ar-EG',tone:'Natural',systemPrompt:'Help',rules:[],
+    model:'gemini-3.8-flash',temperature:0.5,minConfidence:0.8,
+    simulateTypingDelay:false,minTypingDelayMs:200,maxTypingDelayMs:600,
+    voiceProfiles:[{id:'a',name:'Ahmed',voice:'voice_test-id',model:'gemini-3.8-flash-tts',style:'warm',enabled:true}]
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = {location:{pathname:'/settings/models'}};
+  try {
+    const props = {initialPersona:persona,onClose:()=>{},onSave:noop};
+    const en = render('en',React.createElement(PersonaSettingsPage,props));
+    const ar = render('ar',React.createElement(PersonaSettingsPage,props));
+    assert.match(en,/Design new voice/);
+    assert.match(en,/Remix current voice/);
+    assert.match(en,/Generate preview/);
+    assert.match(en,/voice_test-id/);
+    assert.match(ar,/تصميم صوت جديد/);
+    assert.match(ar,/تعديل الصوت الحالي/);
+    assert.match(ar,/توليد تجربة/);
+  } finally {globalThis.window=previousWindow;}
+});

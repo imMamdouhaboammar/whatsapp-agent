@@ -167,3 +167,21 @@ test('voice preview validates input and returns audio without changing the perso
   expect(calls).toBe(1);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });
+
+test('voice design returns a stored ID without applying unsaved persona changes', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  const calls:unknown[] = [];
+  synth.createDesignedVoice = async (...args) => { calls.push(args); return 'voice_test-id'; };
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const before = deps.moderatorAgent.getPersona();
+  const request = (body: unknown) => app.request('/api/persona/voice-design',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  expect((await request({name:'Ahmed',description:''})).status).toBe(400);
+  expect((await request({name:'Ahmed',description:'Warm',baseVoice:'https://bad.test'})).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'});
+  expect(result.status).toBe(201);
+  expect(await result.json()).toEqual({voiceId:'voice_test-id'});
+  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore']]);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});

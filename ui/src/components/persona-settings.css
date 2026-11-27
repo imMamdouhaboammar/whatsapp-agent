@@ -419,3 +419,10 @@
 .wa-voice-studio button:focus-visible { outline: 2px solid #006b57; outline-offset: 2px; }
 .wa-voice-studio button:disabled { cursor: not-allowed; opacity: .6; }
 .wa-voice-preview audio { display: block; width: 100%; margin-block-start: 12px; }
+
+.wa-voice-editor { border: 0; border-block-start: 1px solid #dce5df; min-inline-size: 0; margin: 0; padding-inline: 0; }
+.wa-voice-design { border: 1px solid #dce5df; border-radius: 8px; padding: 12px; margin-block: 12px; }
+.wa-voice-design summary { cursor: pointer; font-weight: 600; margin-block-end: 8px; }
+.wa-voice-design summary small { color: var(--ps-muted); font-weight: 400; margin-inline-start: 6px; }
+.wa-voice-design textarea { min-height: 88px; }
+.wa-voice-design-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
