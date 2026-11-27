@@ -1,13 +1,13 @@
 {
   "schemaVersion": 3,
-  "stateRevision": 166,
+  "stateRevision": 168,
   "workspaceId": "e6e371de2623bf032ba0feec",
   "phase": "complete",
   "currentSkill": null,
   "failureStreak": 0,
   "substantial": true,
-  "mutationGeneration": 34,
-  "verifiedGeneration": 34,
+  "mutationGeneration": 35,
+  "verifiedGeneration": 35,
   "activeCard": null,
   "lastDecision": null,
   "evidence": [
@@ -766,7 +766,19 @@
       "generation": 34,
       "timestamp": "2026-11-26T09:06:14.164Z",
       "workspaceId": "e6e371de2623bf032ba0feec"
+    },
+    {
+      "kind": "test",
+      "source": "bun test; cd ui && bun test:ui && bun run build; bun run lint:ts; isolated Chrome Playwright",
+      "result": "pass",
+      "detail": "948 backend passed, 1 live TTS skipped, 47 UI passed, production build and lint passed, Chrome general settings navigation, EN/AR persistence, 390px overflow, mocked QR, draft protection and persona failure isolation passed",
+      "repositoryRevision": "efac82340d15dd73f870754fb0ca54a9a1999727",
+      "commandCategory": "test",
+      "scope": "workspace",
+      "generation": 35,
+      "timestamp": "2026-11-27T11:15:54.993Z",
+      "workspaceId": "e6e371de2623bf032ba0feec"
     }
   ],
-  "updatedAt": "2026-11-26T09:06:14.164Z"
+  "updatedAt": "2026-11-27T11:15:54.993Z"
 }
