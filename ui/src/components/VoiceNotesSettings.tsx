@@ -69,9 +69,9 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
     try {
       const result=await api.designVoiceWithAI(aiBrief.trim());
       if (!mounted.current) return;
-      const profile:VoiceProfile={id:crypto.randomUUID(),name:result.name,voice:result.voiceId,model:'gemini-3.8-flash-tts',style:result.style,enabled:true};
+      const profile:VoiceProfile={id:crypto.randomUUID(),name:result.name,voice:result.voice,model:'gemini-3.8-flash-tts',style:result.style,enabled:true};
       onChange([...profiles,profile]);setSelectedId(profile.id);setAiBrief('');
-      setAiNotice(tr('حُفظت البصمة في Google Cloud. جرّب الصوت ثم احفظ الإعدادات لتفعيله.','Voice stored in Google Cloud. Preview it, then save changes to activate it.'));
+      setAiNotice(tr('تم تصميم تعليمات الصوت واختيار الصوت الأساسي. جرّبه ثم احفظ الإعدادات.','Voice prompt and base voice generated. Preview, then save changes to activate.'));
     } catch (e) {
       if(mounted.current)setAiError(e instanceof Error?e.message:tr('تعذر إنشاء الصوت','Could not create voice'));
     } finally {onDesignBusy(false);if(mounted.current)setAiPending(false);}
@@ -84,8 +84,8 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
       <label className="wa-ps-field"><span>{tr('صف الصوت الذي تريده','Describe your ideal voice')}</span>
         <textarea rows={3} dir="auto" maxLength={1000} value={aiBrief} disabled={aiPending||designPending||profiles.length>=20} onChange={event=>setAiBrief(event.target.value)} placeholder={tr('مثلاً: شاب مصري، لهجة قاهرية، نبرة هادئة وواثقة، صوت دافئ وطبيعي','e.g. A young Egyptian Arabic speaker, natural Cairene accent, warm and calm, confident without sounding scripted')}/>
       </label>
-      <p className="wa-ps-context-note">{tr('يختار Gemini المواصفات وينشئ صوتًا مخصصًا محفوظًا في Google Cloud. قد تُحتسب تكلفة الإنشاء.','Gemini selects the vocal characteristics and creates a stored custom voice in Google Cloud. Creation may incur charges.')}</p>
-      <button type="button" className="wa-ps-button wa-ps-button-primary" disabled={!aiBrief.trim()||aiPending||designPending||pending||profiles.length>=20} onClick={()=>void designWithAI()}>{aiPending?tr('جارٍ تصميم البصمة…','Designing voiceprint…'):tr('صمّم واحفظ البصمة','Design & store voiceprint')}</button>
+      <p className="wa-ps-context-note">{tr('يختار Gemini صوتًا جاهزًا ويكتب تعليمات الإلقاء واللهجة والنبرة. لا ينشئ صوتًا مخصصًا في Google Cloud.','Gemini chooses an existing voice and writes its reusable delivery prompt. No custom cloud voice is created.')}</p>
+      <button type="button" className="wa-ps-button wa-ps-button-primary" disabled={!aiBrief.trim()||aiPending||designPending||pending||profiles.length>=20} onClick={()=>void designWithAI()}>{aiPending?tr('جارٍ تصميم البصمة…','Designing voiceprint…'):tr('صمّم البصمة الصوتية','Design voice prompt')}</button>
       {aiNotice&&<output className="wa-ps-context-note">{aiNotice}</output>}
       {aiError&&<p className="wa-ps-error" role="alert">{aiError}</p>}
     </div>
@@ -113,7 +113,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
         </select></label>
         {!presetVoice&&<label className="wa-ps-field"><span>{tr('معرّف صوت مخصص','Custom voice ID')}</span><input aria-label={tr('معرّف صوت مخصص','Custom voice ID')} dir="ltr" maxLength={160} value={selected.voice} onChange={event=>edit({voice:event.target.value})} placeholder="voice_…"/><small>{tr('أدخل معرّف الصوت من Google Cloud أو أنشئ صوتًا أدناه.','Enter a Google Cloud voice ID or create a voice below.')}</small></label>}
         <details className="wa-voice-design">
-          <summary>{tr('تصميم شخصية صوتية أو تعديل صوت موجود','Design or remix a voice')} <small>Preview</small></summary>
+          <summary>{tr('اختياري: إنشاء صوت سحابي مخصص','Optional: create or remix a custom cloud voice')} <small>Preview</small></summary>
           <label className="wa-ps-field"><span>{tr('وصف الشخصية الصوتية','Voice character description')}</span><textarea rows={3} maxLength={1000} dir="auto" value={description} onChange={event=>setDescription(event.target.value)} placeholder={tr('صوت مصري شاب، نبرة دافئة، خامة متوسطة، لهجة قاهرية طبيعية','A young Egyptian Arabic speaker with warm timbre and a natural Cairene accent')}/></label>
           <p className="wa-ps-context-note">{tr('يُحفظ الصوت في مشروع Google Cloud. قد تُحتسب تكلفة الإنشاء حتى لو لم تحفظ إعدادات التطبيق.','The voice is stored in your Google Cloud project. Charges may apply even if you discard app settings.')}</p>
           <div className="wa-voice-design-actions">
@@ -123,7 +123,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
           {designError&&<p role="alert" className="wa-ps-error">{designError}</p>}
           {designNotice&&<output className="wa-ps-context-note">{designNotice}</output>}
         </details>
-        <label className="wa-ps-field"><span>{tr('أسلوب الإلقاء','Delivery style')}</span><input dir="auto" maxLength={240} value={selected.style} onChange={event=>edit({style:event.target.value})} placeholder="warm, conversational, measured pace"/><small>{tr('اكتب وصفًا قصيرًا للنبرة والإيقاع. للهجة الثابتة استخدم صوتًا إقليميًا أو مخصصًا.','Keep tone and pacing directions short. Use a regional or custom voice for a permanent accent.')}</small></label>
+        <label className="wa-ps-field"><span>{tr('تعليمات الصوت','Voice prompt')}</span><textarea rows={3} dir="auto" maxLength={240} value={selected.style} onChange={event=>edit({style:event.target.value})} placeholder="warm, conversational, measured pace"/><small>{tr('تُستخدم هذه التعليمات مع كل رسالة صوتية. يمكنك تعديلها وتجربتها قبل الحفظ.','Applied to every voice note. Edit and preview the prompt before saving.')}</small></label>
         <label className="wa-ps-switch-row" aria-label={tr('إتاحة الصوت للعملاء','Include in voice rotation')}><span><strong>{tr('إتاحة الصوت للعملاء','Include in voice rotation')}</strong><small>{tr('يُستخدم فقط بعد حفظ الإعدادات.','Used after you save changes.')}</small></span><input type="checkbox" role="switch" aria-checked={selected.enabled} checked={selected.enabled} onChange={event=>edit({enabled:event.target.checked})}/></label>
         {!profiles.some(profile=>profile.enabled)&&<p role="alert" className="wa-ps-error">{tr('فعّل صوتًا واحدًا على الأقل أو احذف الملفات الصوتية.','Enable at least one voice or remove the profiles.')}</p>}
         <div className="wa-voice-preview">

@@ -235,7 +235,7 @@ await test('Models & providers is directly accessible with existing controls', (
     assert.match(html, /Primary AI model/);
     assert.match(html, /Voice notes/);
     assert.match(html, /Let AI design the voiceprint/);
-    assert.match(html, /Design &amp; store voiceprint/);
+    assert.match(html, /Design voice prompt/);
     assert.match(html, /Minimum confidence/);
     assert.match(html, /Natural typing delay/);
     assert.match(html, /Active voice profiles<\/span><strong>0<\/strong>/);

@@ -791,7 +791,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
 
   app.post('/api/persona/voice-design/ai', async (c) => {
-    if (!deps.voiceSynthesizer || !deps.voiceDesignPlanner) return c.json({error:'AI voice design unavailable'},503);
+    if (!deps.voiceDesignPlanner) return c.json({error:'AI voice design unavailable'},503);
     let body: unknown;
     try { body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw,8192)); }
     catch (err) { return c.json({error:'Invalid voice brief'},err instanceof MediaTooLargeError ? 413 : 400); }
@@ -803,13 +803,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     voicePreviewPending = true;
     try {
       const plan = await deps.voiceDesignPlanner(body.description.trim());
-      const voiceId = await deps.voiceSynthesizer.createDesignedVoice(plan.name,plan.description);
-      return c.json({voiceId,name:plan.name,style:plan.style},201);
-    } catch (error) {
-      if (error instanceof VoiceCreationError && error.status === 429) {
-        return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
-      }
-      return c.json({error:'AI voice creation could not be confirmed. Check Google Cloud stored voices before retrying.'},502);
+      return c.json(plan);
+    } catch {
+      return c.json({error:'Could not generate the voice prompt. Check Vertex AI access and try again.'},502);
     } finally { voicePreviewPending = false; }
   });
 

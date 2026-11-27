@@ -310,17 +310,17 @@ export const api = {
     return body.voiceId;
   },
 
-  async designVoiceWithAI(description: string): Promise<{voiceId:string;name:string;style:string}> {
+  async designVoiceWithAI(description: string): Promise<{voice:string;name:string;style:string}> {
     const res = await fetch(BASE_URL + '/persona/voice-design/ai', {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})
     });
     const body:unknown = await res.json().catch(()=>null);
     if (!res.ok) throw new ApiError(record(body) && typeof body.error==='string' ? body.error : 'AI voice creation failed',res.status);
-    if (!record(body) || typeof body.voiceId!=='string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId) ||
+    if (!record(body) || typeof body.voice!=='string' || !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(body.voice) ||
         typeof body.name!=='string' || !body.name.trim() || body.name.length>120 || typeof body.style!=='string' || body.style.length>240) {
       throw new ApiError('Invalid AI voice design response');
     }
-    return {voiceId:body.voiceId,name:body.name,style:body.style};
+    return {voice:body.voice,name:body.name,style:body.style};
   },
 
   async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig }> {
