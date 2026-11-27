@@ -59,3 +59,10 @@ test('settings helper copy has readable line measures and AA contrast on Fernly 
   assert.match(css, /\.wa-voice-design > p\.wa-ps-context-note\s*\{[^}]*max-inline-size:\s*44ch/);
   assert.match(css, /\.wa-voice-list small\s*\{[^}]*color:\s*var\(--ps-muted\)/);
 });
+
+test('Brand Brain uses accessible muted text and bounds prose measures without narrowing forms', () => {
+  const css = read('src/brand-brain.css');
+  assert.match(css, /\.bb-page\s*\{[^}]*--wa-muted:\s*var\(--fy-readable-muted\)/);
+  assert.match(css, /\.bb-heading p,\.bb-section-head p\s*\{[^}]*max-inline-size:\s*48ch/);
+  assert.match(css, /p\.bb-muted\s*\{[^}]*max-inline-size:\s*38ch/);
+});
