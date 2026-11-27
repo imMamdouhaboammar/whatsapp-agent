@@ -9,7 +9,7 @@ import { MEDIA_LIMITS, sniffImageMime, sharedMediaLimiter, decodeStickerBase64, 
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
-import { selectVoiceProfile, type VoiceSynthesizer } from '../ai/voice-synthesizer';
+import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
 import { SendIntentService } from '../domain/send-intent-service';
 import type { ChatMessage } from '../domain/types';
@@ -782,7 +782,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     try {
       const voiceId = await deps.voiceSynthesizer.createDesignedVoice(body.name.trim(),body.description.trim(),baseVoice);
       return c.json({voiceId},201);
-    } catch {
+    } catch (error) {
+      if (error instanceof VoiceCreationError && error.status === 429) {
+        return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
+      }
       return c.json({error:'Voice creation could not be confirmed. Check Google Cloud access and stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
   });
@@ -802,7 +805,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
       const plan = await deps.voiceDesignPlanner(body.description.trim());
       const voiceId = await deps.voiceSynthesizer.createDesignedVoice(plan.name,plan.description);
       return c.json({voiceId,name:plan.name,style:plan.style},201);
-    } catch {
+    } catch (error) {
+      if (error instanceof VoiceCreationError && error.status === 429) {
+        return c.json({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'},429);
+      }
       return c.json({error:'AI voice creation could not be confirmed. Check Google Cloud stored voices before retrying.'},502);
     } finally { voicePreviewPending = false; }
   });

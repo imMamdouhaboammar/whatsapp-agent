@@ -11,6 +11,10 @@ export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): V
   return sorted[index];
 }
 
+export class VoiceCreationError extends Error {
+  constructor(readonly status: number) { super('Google Cloud voice creation failed (' + status + ')'); }
+}
+
 class GeminiTtsError extends Error {
   constructor(readonly status: number) { super('Gemini TTS failed (' + status + ')'); }
 }
@@ -21,6 +25,7 @@ export interface VoiceSynthesizerOptions {
   voiceName?: string;
   ssmlGender?: 'MALE' | 'FEMALE';
   speakingRate?: number;
+  vertexOnly?: boolean;
   /** Server-side test seam; production keeps Google Cloud credentials and global fetch. */
   authProvider?: () => Promise<{ token: string; project: string }>;
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
@@ -31,6 +36,7 @@ export class VoiceSynthesizer {
   private voiceName?: string;
   private ssmlGender: 'MALE' | 'FEMALE';
   private speakingRate: number;
+  private readonly vertexOnly: boolean;
   private accessToken?: string;
   private tokenExpiresAt = 0;
   private project?: string;
@@ -42,6 +48,7 @@ export class VoiceSynthesizer {
     this.voiceName = options.voiceName ?? 'kore'; // Default to Gemini 3.8 Flash TTS 'kore'
     this.ssmlGender = options.ssmlGender ?? 'MALE';
     this.speakingRate = options.speakingRate ?? 1.0;
+    this.vertexOnly = options.vertexOnly ?? process.env.GEMINI_PROVIDER === 'vertex';
     this.authProvider = options.authProvider;
     this.fetcher = options.fetcher ?? fetch;
   }
@@ -63,7 +70,7 @@ export class VoiceSynthesizer {
         if (envProject?.trim()) {
           this.project = envProject.trim();
         } else {
-          const proc = Bun.spawn(['gcloud', 'config', 'get-value', 'project'], { stdout: 'pipe' });
+          const proc = Bun.spawn(['gcloud', 'config', 'get-value', 'project'], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL' });
           this.project = (await new Response(proc.stdout).text()).trim();
           if (await proc.exited !== 0 || this.project === '(unset)') this.project = undefined;
         }
@@ -72,7 +79,8 @@ export class VoiceSynthesizer {
         }
       }
 
-      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token'], { stdout: 'pipe' });
+      const account = process.env.GOOGLE_CLOUD_ACCOUNT?.trim();
+      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token', ...(account ? ['--account',account] : [])], { stdout: 'pipe', stderr:'ignore', timeout:15000, killSignal:'SIGKILL' });
       const token = (await new Response(tokenProc.stdout).text()).trim();
       if (await tokenProc.exited !== 0 || !token) throw new Error('gcloud returned no usable access token');
       this.accessToken = token;
@@ -98,7 +106,7 @@ export class VoiceSynthesizer {
         }}})
       }
     );
-    if (!response.ok) throw new GeminiTtsError(response.status);
+    if (!response.ok) throw new VoiceCreationError(response.status);
     const result:unknown = await response.json();
     if (!isRecord(result) || typeof result.id !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(result.id)) {
       throw new Error('Voice creation returned no valid stored voice ID');
@@ -213,7 +221,7 @@ export class VoiceSynthesizer {
       console.log(`🎙️ [VoiceSynthesizer] Synthesizing via ${profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts'}...`);
       return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, token, project, profile);
     } catch (err: unknown) {
-      if (profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
+      if (this.vertexOnly || profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`⚠️ [VoiceSynthesizer] gemini-3.8-flash-tts attempt failed (${msg}). Falling back to Chirp3-HD...`);
     }

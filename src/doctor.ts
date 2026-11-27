@@ -108,7 +108,7 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     : { id: 'ui', section: 'preflight', level: 'warn', label: 'Web cockpit not built', detail: 'Run `bun run build` to serve the dashboard.' });
 
   if (!options.preflightOnly) {
-    const hasKey = Boolean(probes.env.GEMINI_API_KEY);
+    const hasKey = probes.env.GEMINI_PROVIDER !== 'vertex' && Boolean(probes.env.GEMINI_API_KEY);
     if (hasKey && probes.verifyModelKey) {
       // WA-011: key presence is not validity — verify against the model API.
       let keyValid = false;

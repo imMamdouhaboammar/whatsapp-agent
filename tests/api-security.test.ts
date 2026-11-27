@@ -201,3 +201,21 @@ test('AI voiceprint creates one stored voice from a planned design without silen
   expect(calls).toEqual([['Cairo advisor','Warm Cairene voice']]);
   expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });
+
+test('voice creation reports provider quota rejection distinctly without retry or activation', async () => {
+  const deps=createTestDeps();
+  let calls=0;
+  const synth=new VoiceSynthesizer({
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    fetcher:async()=>{calls++;return Response.json({error:{code:429,status:'RESOURCE_EXHAUSTED',message:'Private project details'}},{status:429});}
+  });
+  const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Advisor',description:'Warm',style:'Friendly'})});
+  const before=deps.moderatorAgent.getPersona();
+  for(const [path,body] of [['/api/persona/voice-design/ai',{description:'Warm'}],['/api/persona/voice-design',{name:'Advisor',description:'Warm'}]] as const) {
+    const response=await app.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'});
+  }
+  expect(calls).toBe(2);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});

@@ -17,3 +17,14 @@ test('invalid AI plans never become voice creation instructions', async () => {
     await expect(planVoiceDesign({generateContent:async()=>({text:JSON.stringify(payload)})},'Warm')).rejects.toThrow();
   }
 });
+
+test('production Vertex client never falls back to a developer API key when gcloud fails', async () => {
+  const { GeminiClient } = await import('../src/ai/gemini-client');
+  const client = new GeminiClient({provider:'vertex',apiKey:'fixture',project:'fixture'});
+  // Stub the executable lookup rather than accessing the real account.
+  const original=Bun.spawn;
+  try {
+    Reflect.set(Bun,'spawn',()=>{throw new Error('gcloud unavailable');});
+    await expect(client.generateContent([{role:'user',parts:[{text:'fixture'}]}])).rejects.toThrow(/Vertex AI authentication/);
+  } finally { Reflect.set(Bun,'spawn',original); }
+});

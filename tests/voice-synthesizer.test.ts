@@ -156,3 +156,15 @@ it('creates a stored designed or remixed voice using the documented Voices API a
   expect(requests[0]).toEqual({url:'https://aiplatform.googleapis.com/v1beta1/projects/test-project/locations/global/voices',body:{store:true,voice:{type:'VOICE_TYPE_PROMPTED',displayName:'Ahmed',prompted:{input:'An Egyptian Arabic voice'}}}});
   expect(requests[1]?.body).toMatchObject({voice:{prompted:{input:'Lower pitch',baseVoice:'Kore'}}});
 });
+
+it('Vertex-only audio never falls back to Cloud Text-to-Speech', async () => {
+  const urls:string[]=[];
+  const synth=new VoiceSynthesizer({
+    vertexOnly:true,
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    fetcher:async(url)=>{urls.push(url);return new Response(null,{status:503});}
+  });
+  await rejects(synth.synthesizeVoice('Hello'),/503/);
+  expect(urls).toHaveLength(1);
+  expect(urls[0]).toContain('aiplatform.googleapis.com');
+});

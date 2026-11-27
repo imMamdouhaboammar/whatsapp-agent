@@ -90,10 +90,10 @@ export async function createFableWhatsAppAgent(options: {
   const sse = new SSEBroadcaster();
   const memoryStore = new MemoryStore({ dataDir, brandId });
   const diagnostics = new DiagnosticsCore();
-  const geminiClient = new GeminiClient();
+  const geminiClient = new GeminiClient({provider:'vertex'});
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient);
   const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer() : undefined;
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly:true}) : undefined;
   const rateLimiter = new HumanRateLimiter({
     minDelayMs: 1500,
     maxDelayMs: 4500

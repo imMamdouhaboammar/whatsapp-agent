@@ -9,7 +9,7 @@ import { resolveRuntimeDatastore } from '../persistence/postgres/runtime-selecti
 async function main() {
   resolveRuntimeDatastore();
   const memoryStore = new MemoryStore();
-  const geminiClient = new GeminiClient();
+  const geminiClient = new GeminiClient({provider:'vertex'});
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore);
 
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
