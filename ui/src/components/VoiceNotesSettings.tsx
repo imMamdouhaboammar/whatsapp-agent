@@ -82,7 +82,7 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
         <details className="wa-voice-design">
           <summary>{tr('تصميم شخصية صوتية أو تعديل صوت موجود','Design or remix a voice')} <small>Preview</small></summary>
           <label className="wa-ps-field"><span>{tr('وصف الشخصية الصوتية','Voice character description')}</span><textarea rows={3} maxLength={1000} dir="auto" value={description} onChange={event=>setDescription(event.target.value)} placeholder={tr('صوت مصري شاب، نبرة دافئة، خامة متوسطة، لهجة قاهرية طبيعية','A young Egyptian Arabic speaker with warm timbre and a natural Cairene accent')}/></label>
-          <p className="wa-ps-context-note">{tr('ينشئ هذا الإجراء صوتًا محفوظًا في مشروع Google Cloud وقد تُحتسب تكلفته حتى لو لم تحفظ إعدادات التطبيق.','This creates a stored voice in your Google Cloud project and may incur charges even if you discard app settings.')}</p>
+          <p className="wa-ps-context-note">{tr('يُحفظ الصوت في مشروع Google Cloud. قد تُحتسب تكلفة الإنشاء حتى لو لم تحفظ إعدادات التطبيق.','The voice is stored in your Google Cloud project. Charges may apply even if you discard app settings.')}</p>
           <div className="wa-voice-design-actions">
             <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!selected.name.trim()||!description.trim()||pending} onClick={()=>void design(false)}>{designPending?tr('جارٍ الإنشاء','Creating voice'):tr('تصميم صوت جديد','Design new voice')}</button>
             <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={!valid||!description.trim()||pending} onClick={()=>void design(true)}>{tr('تعديل الصوت الحالي','Remix current voice')}</button>

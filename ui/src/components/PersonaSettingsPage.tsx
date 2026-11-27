@@ -479,7 +479,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
               ) : active === 'models' ? (
                 <>
                   <section className="wa-ps-card">
-                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات العادية. قد يختار التوجيه الذكي نموذجًا آخر حسب الرسالة', 'Default for standard conversations. Intelligent routing may choose another model for specific messages')}</p></div></div>
+                    <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات. قد يختار التوجيه الذكي نموذجًا آخر.', 'Default for conversations. Smart routing may select another model.')}</p></div></div>
                     <label className="wa-ps-field">
                       <span>{tr('نموذج Gemini', 'Gemini model')}</span>
                       <select dir="ltr" value={persona.model} onChange={(event) => setField('model', event.target.value)}>

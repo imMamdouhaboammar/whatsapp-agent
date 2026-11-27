@@ -1,6 +1,6 @@
 .wa-premium-settings {
   --ps-ink: var(--foreground);
-  --ps-muted: var(--muted-foreground);
+  --ps-muted: var(--fy-readable-muted);
   --ps-line: var(--border);
   --ps-surface: var(--card);
   --ps-background: var(--background);
@@ -214,7 +214,7 @@
 .wa-ps-explainer li::before { content: counter(step); position: absolute; inset-inline-start: 0; top: 0; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--fy-soft); color: var(--fy-text); font-weight: 800; font-size: 12px; }
 .wa-ps-explainer li strong { display: block; margin-bottom: 4px; font-size: 11px; }
 .wa-ps-explainer li p { margin: 0; font-size: 10px; line-height: 1.65; color: var(--ps-muted); }
-.wa-ps-context-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 0 4px; color: var(--muted-foreground); font-size: 10px; line-height: 1.7; }
+.wa-ps-context-note { max-inline-size: 58ch; display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 0 4px; color: var(--muted-foreground); font-size: 10px; line-height: 1.7; }
 .wa-ps-context-note svg { flex: none; margin-top: 1px; }
 .wa-ps-error { max-width: 1420px; margin: 14px auto 0; padding: 12px 14px; color: var(--fy-danger-text); border: 1px solid var(--fy-danger-border); background: var(--fy-rose-bg); border-radius: 9px; font-size: 12px; }
 .wa-ps-bottom-space { height: 35px; }
@@ -280,7 +280,7 @@
 
 /* Assistant settings: a focused editor, not a second dashboard. */
 .wa-premium-settings {
-  --ps-muted: var(--muted-foreground);
+  --ps-muted: var(--fy-readable-muted);
   --ps-green: var(--fy-text);
   grid-template-columns: 66px 210px minmax(0,1fr);
   font-size: 14px;
@@ -303,7 +303,7 @@
 .wa-ps-primary-column > .wa-ps-card + .wa-ps-card { border-top: 1px solid var(--ps-line); }
 .wa-ps-primary-column > .wa-ps-card-danger { background: var(--fy-rose-bg); }
 .wa-ps-card h2 { font-size: 18px; font-weight: 500; letter-spacing: -.02em; }
-.wa-ps-card h2 + p,.wa-ps-card-head p { font-size: 13px; }
+.wa-ps-card h2 + p,.wa-ps-card-head p { font-size: 13px; max-inline-size: 58ch; }
 .wa-ps-card-head { margin-bottom: 16px; }
 .wa-ps-text-action { font-size: 12px; min-height: 36px; }
 .wa-ps-field { font-size: 13px; }
@@ -408,7 +408,7 @@
 .wa-voice-list button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--fy-input-border); background: var(--card); color: var(--foreground); padding: 8px 12px; min-height: 38px; border-radius: 7px; cursor: pointer; min-width: 0; }
 .wa-voice-list button[aria-pressed="true"] { border-color: var(--fy-text); background: var(--fy-soft); color: var(--fy-950); }
 .wa-voice-name { overflow-wrap: anywhere; font-weight: 650; }
-.wa-voice-list small { font-size: 11px; white-space: nowrap; }
+.wa-voice-list small { color: var(--ps-muted); font-size: 11px; white-space: nowrap; }
 .wa-voice-editor,.wa-voice-preview { border-block-start: 1px solid var(--border); padding-block-start: 12px; }
 .wa-voice-editor .wa-ps-field small { font-size: 12px; color: var(--ps-muted); font-weight: 400; }
 .wa-voice-preview { margin-block-start: 16px; }
@@ -425,4 +425,5 @@
 .wa-voice-design summary { cursor: pointer; font-weight: 600; margin-block-end: 8px; }
 .wa-voice-design summary small { color: var(--ps-muted); font-weight: 400; margin-inline-start: 6px; }
 .wa-voice-design textarea { min-height: 88px; }
+.wa-voice-design > p.wa-ps-context-note { max-inline-size: 44ch; }
 .wa-voice-design-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }

@@ -38,3 +38,24 @@ test('dashboard, settings and public authentication use the shared visual identi
     assert.doesNotMatch(read(path), /#(?:008069|006b57|00a884|111b21|54656f)\b/i, path);
   }
 });
+
+const luminance = (hex) => {
+  const channels = hex.slice(1).match(/../g).map(x => parseInt(x, 16) / 255)
+    .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+};
+
+test('settings helper copy has readable line measures and AA contrast on Fernly surfaces', () => {
+  const css = read('src/components/persona-settings.css');
+  const tokens = read('src/fernly-tokens.css');
+  const muted = /--fy-readable-muted:\s*(#[\da-f]{6});/i.exec(tokens)?.[1];
+  assert.ok(muted, 'missing accessible secondary text token');
+  for (const background of ['#e2ece5', '#e9ebe9', '#fdfdfc']) {
+    assert.ok((luminance(background) + .05) / (luminance(muted) + .05) >= 4.5, background);
+  }
+  assert.match(css, /--ps-muted:\s*var\(--fy-readable-muted\)/);
+  assert.match(css, /\.wa-ps-card h2 \+ p,\.wa-ps-card-head p\s*\{[^}]*max-inline-size:\s*58ch/);
+  assert.match(css, /\.wa-ps-context-note\s*\{[^}]*max-inline-size:\s*58ch/);
+  assert.match(css, /\.wa-voice-design > p\.wa-ps-context-note\s*\{[^}]*max-inline-size:\s*44ch/);
+  assert.match(css, /\.wa-voice-list small\s*\{[^}]*color:\s*var\(--ps-muted\)/);
+});

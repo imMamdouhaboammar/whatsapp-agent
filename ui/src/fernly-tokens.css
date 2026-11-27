@@ -16,6 +16,8 @@
   --card-foreground: #131a15;
   --foreground: #131a15;
   --muted-foreground: #646d67;
+  /* Accessible secondary text on tinted and canvas surfaces. */
+  --fy-readable-muted: #59625c;
   --border: #e3e7e4;
   --ring: var(--fy-600);
   --fy-faint: #6c756f;
