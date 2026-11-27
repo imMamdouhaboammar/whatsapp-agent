@@ -1,7 +1,7 @@
-import { memo, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Check, CheckCheck, Clock3, FileText, Layers, MessageCircle, Mic, Reply, Send, Trash2, X } from 'lucide-react';
+import { memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
+import { AlertCircle, ArrowRight, Check, CheckCheck, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, Trash2, Video, X } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
-import { Avatar } from '@lobehub/ui';
+import { ChatAvatar } from './ChatAvatar';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus } from '../api/types';
 import { api } from '../api/client';
 import { useLocale, type Language } from '../locale-context';
@@ -31,6 +31,23 @@ const modeOptions: Array<{ value: AgentMode; label: string }> = [
 
 function messageTime(timestamp: number, language: Language): string {
   return new Date(timestamp).toLocaleTimeString(language === 'ar' ? 'ar-EG' : 'en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+function isolatePhoneNumbers(text: string) {
+  const parts: Array<string | ReactElement> = [];
+  let offset = 0;
+  for (const match of text.matchAll(/\+[0-9]{7,20}/g)) {
+    parts.push(text.slice(offset, match.index));
+    parts.push(<bdi dir="ltr" key={match.index + ':' + match[0]}>{match[0]}</bdi>);
+    offset = match.index + match[0].length;
+  }
+  parts.push(text.slice(offset));
+  return parts;
+}
+
+function isMediaMarker(text:string,type:ChatMessage['type']) {
+  return type==='image'?/^(?:📷\s*)?\[(?:صورة|image)\]$/i.test(text.trim()):
+    type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
 export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
@@ -148,35 +165,36 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
     <main className="wa-thread" aria-label={tr('محادثة ', 'Conversation with ') + chat.name}>
       <header className="wa-thread-header">
         <button type="button" className="wa-thread-back wa-icon-button" onClick={onBack} aria-label={tr('العودة للمحادثات', 'Back to chats')}><ArrowRight size={21} /></button>
-        <span className="wa-avatar wa-avatar-thread">
-          {chat.avatarUrl ? <Avatar avatar={chat.avatarUrl} alt={chat.name} size={36} shape="circle" /> : chat.name.slice(0, 1)}
-        </span>
+        <ChatAvatar chat={chat} variant="thread" />
         <div className="wa-thread-contact">
-          <h2>{chat.name} {chat.isGroup && <span className="wa-group-label">{tr('مجموعة', 'Group')}</span>}</h2>
-          <p dir="auto">{chat.phoneNumber || tr('محادثة واتساب', 'WhatsApp conversation')}</p>
+          <h2><bdi dir="auto">{chat.name}</bdi> {chat.isGroup && <span className="wa-group-label">{tr('مجموعة', 'Group')}</span>}</h2>
+          {chat.phoneNumber && (!/^[+\d\s().-]+$/.test(chat.name.trim()) || chat.name.replace(/[^0-9]/g,'') !== chat.phoneNumber.replace(/[^0-9]/g,'')) && <p><bdi dir="ltr">{chat.phoneNumber}</bdi></p>}
         </div>
-        <div className="wa-thread-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div className="wa-thread-mode">
+          <fieldset className="wa-segmented" style={{ minInlineSize: 0, marginInline: 0 }} aria-label={tr('وضع المحادثة', 'Chat mode')}>
+            {modeOptions.map((mode) => (
+              <button
+                type="button"
+                key={mode.value}
+                className={chat.agentMode === mode.value ? 'is-active' : ''}
+                aria-pressed={chat.agentMode === mode.value}
+                onClick={() => void changeMode(mode.value)}
+              >{mode.value === 'autopilot' ? tr('تلقائي', 'Auto-Pilot') : mode.value === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</button>
+            ))}
+          </fieldset>
+        </div>
+
+        <div className="wa-thread-actions">
           {contextStatus && (
             <button
               type="button"
-              className="wa-icon-button"
+              className="wa-context-trigger"
               onClick={() => setShowContextModal(true)}
-              aria-label={tr('سياق وضغط المحادثة (ACP)', 'Conversation Context & Compression (ACP)')}
-              title={tr('سياق وضغط المحادثة (ACP)', 'Conversation Context & Compression (ACP)')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 8px',
-                borderRadius: '12px',
-                background: contextStatus.compressionRatio > 0 ? 'var(--fy-soft)' : 'rgba(0, 0, 0, 0.05)',
-                color: contextStatus.compressionRatio > 0 ? 'var(--fy-text)' : 'inherit',
-                fontSize: '11px',
-                fontWeight: 600
-              }}
+              aria-label={tr('السياق','Context')+' '+Math.round(contextStatus.compressionRatio*100)+'% '+tr('ضغط المحادثة (ACP)','compression (ACP)')}
+              title={tr('ضغط سياق المحادثة', 'Context compression')+' '+Math.round(contextStatus.compressionRatio*100)+'%'}
             >
-              <Layers size={15} />
-              <span>{Math.round(contextStatus.compressionRatio * 100)}%</span>
+              <Layers size={16} />
+              <span>{tr('السياق','Context')} <bdi dir="ltr">{Math.round(contextStatus.compressionRatio * 100)}%</bdi></span>
             </button>
           )}
           <button
@@ -186,26 +204,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
             aria-label={tr('إدارة بيانات المحادثة', 'Manage chat data')}
             title={tr('إدارة بيانات المحادثة', 'Manage chat data')}
           >
-            <Trash2 size={18} />
+            <MoreHorizontal size={20} />
           </button>
           <button type="button" className="wa-thread-agent wa-icon-button" onClick={onOpenInspector} aria-label={tr('عرض المساعد الذكي', 'Show AI assistant')} title={tr('عرض المساعد الذكي', 'Show AI assistant')}><Gemini.Color size={21} /></button>
         </div>
       </header>
-
-      <div className="wa-chat-mode-bar">
-        <span className="wa-mode-title">{tr('وضع المحادثة', 'Chat mode')}</span>
-        <fieldset className="wa-segmented" style={{ minInlineSize: 0, marginInline: 0 }} aria-label={tr('وضع المحادثة', 'Chat mode')}>
-          {modeOptions.map((mode) => (
-            <button
-              type="button"
-              key={mode.value}
-              className={chat.agentMode === mode.value ? 'is-active' : ''}
-              aria-pressed={chat.agentMode === mode.value}
-              onClick={() => void changeMode(mode.value)}
-            >{mode.value === 'autopilot' ? tr('تلقائي', 'Auto-Pilot') : mode.value === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</button>
-          ))}
-        </fieldset>
-      </div>
 
       <div className="wa-message-canvas">
         <div className="wa-message-stream">
@@ -249,7 +252,8 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
                     </a>
                   </>}
                   {message.type === 'document' && <div className="wa-document-note"><FileText size={20} /><span>{tr('مستند مرفق', 'Attached document')}</span></div>}
-                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && <p className="wa-message-text" dir="auto">{message.text}</p>}
+                  {(message.type==='image'||message.type==='video')&&!message.mediaUrl&&<div className="wa-media-placeholder">{message.type==='image'?<Image size={24}/>:<Video size={24}/>}<div><strong>{message.type==='image'?tr('صورة','Image'):tr('فيديو','Video')}</strong><small>{tr('المعاينة غير متاحة','Preview unavailable')}</small></div></div>}
+                  {message.type !== 'audio' && message.text && message.text !== '[رسالة]' && !isMediaMarker(message.text,message.type) && <p className="wa-message-text" dir="auto">{isolatePhoneNumbers(message.text)}</p>}
                   {isOutbound && message.deliveryState && (
                     <div className={'wa-delivery-status is-' + message.deliveryState} role={message.deliveryState === 'uncertain' ? 'alert' : 'status'}>
                       {message.deliveryState === 'uncertain' || message.deliveryState === 'failed' ? <AlertCircle size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}

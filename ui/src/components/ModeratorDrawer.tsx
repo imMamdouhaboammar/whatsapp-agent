@@ -303,12 +303,13 @@ export function ModeratorDrawer({
               <p className="wa-agent-hint">{tr('اختار محادثة لعرض المعلومات المحفوظة', 'Select a chat to view saved details')}</p>
             ) : (
               <>
+                {dossier?.stage && <div className="wa-contact-stage-row"><span>{tr('مرحلة جهة الاتصال','Contact stage')}</span><span className="wa-contact-stage">{dossier.stage === 'lead' ? tr('جهة اتصال جديدة', 'New contact') : dossier.stage === 'customer' ? tr('عميل حالي', 'Customer') : dossier.stage === 'qualified' ? tr('عميل محتمل', 'Qualified lead') : dossier.stage === 'negotiation' ? tr('مرحلة تفاوض', 'Negotiation') : dossier.stage === 'vip' ? 'VIP' : dossier.stage}</span></div>}
                 {/* Adaptive Conversation Style */}
                 <div className="wa-memory-group">
                   <div className="wa-memory-group-heading">
                     <span><SlidersHorizontal size={15} /> {tr('نبرة وأسلوب المحادثة', 'Conversation style')}</span>
                   </div>
-                  <fieldset className="flex flex-wrap gap-1.5 pt-1" style={{ minInlineSize: 0, border: 0, margin: 0, paddingInline: 0, paddingBottom: 0 }} aria-label={tr('نبرة وأسلوب المحادثة', 'Conversation style')}>
+                  <fieldset className="wa-tone-options" style={{ minInlineSize: 0, border: 0, margin: 0, paddingInline: 0, paddingBottom: 0 }} aria-label={tr('نبرة وأسلوب المحادثة', 'Conversation style')}>
                     {(['casual', 'professional', 'playful', 'assertive', 'empathetic'] as const).map((st) => {
                       const active = chatStyle === st;
                       return (
@@ -317,11 +318,7 @@ export function ModeratorDrawer({
                           type="button"
                           onClick={() => void handleStyleChange(st)}
                           aria-pressed={active}
-                          className={`px-3 py-1.5 text-xs rounded-full font-medium transition-colors ${
-                            active
-                              ? 'bg-[#006b57] text-white shadow-xs'
-                              : 'bg-[#f0f4f2] text-[#42555b] hover:bg-[#e4ece9] hover:text-[#1d353b]'
-                          }`}
+                          className={'wa-tone-option'+(active?' is-active':'')}
                         >
                           {st === 'casual' ? tr('عادي / ودود', 'Casual') :
                            st === 'professional' ? tr('رسمي / مهني', 'Professional') :
@@ -338,7 +335,7 @@ export function ModeratorDrawer({
                 <div className="wa-memory-group">
                   <div className="wa-memory-group-heading">
                     <span title={tr('ذاكرة مؤمنة لا تقبل كلمات المرور أو الأسرار', 'Secured memory rejecting credentials')}>
-                      <ShieldAlert size={15} className="text-[#008069]" /> {tr('ذكريات مفضلة (مؤمنة)', 'Explicit memories')}
+                      <ShieldAlert size={15} className="wa-memory-icon" /> {tr('ذكريات مفضلة (مؤمنة)', 'Explicit memories')}
                     </span>
                     <button type="button" onClick={() => setAddingMemory(!addingMemory)} aria-label={tr('إضافة تفضيل', 'Add memory')}>
                       <Plus size={16} /> {tr('إضافة', 'Add')}
@@ -370,7 +367,7 @@ export function ModeratorDrawer({
                   )}
                 </div>
 
-                {dossier?.stage && <span className="wa-contact-stage">{dossier.stage === 'lead' ? tr('جهة اتصال جديدة', 'New contact') : dossier.stage === 'customer' ? tr('عميل حالي', 'Customer') : dossier.stage === 'qualified' ? tr('عميل محتمل', 'Qualified lead') : dossier.stage === 'negotiation' ? tr('مرحلة تفاوض', 'Negotiation') : dossier.stage === 'vip' ? 'VIP' : dossier.stage}</span>}
+
                 <div className="wa-memory-group">
                   <div className="wa-memory-group-heading">
                     <span><BookOpenText size={15} /> {tr('معلومات محفوظة', 'Saved facts')}</span>

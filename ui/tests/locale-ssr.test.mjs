@@ -250,7 +250,7 @@ await test('Models & providers is directly accessible with existing controls', (
 await test('Only one settings entry and collapsible inspector exist in the workspace', () => {
   const html = render('en', React.createElement(App));
   assert.equal((html.match(/aria-label="Settings"/g) || []).length, 1);
-  assert.match(html, /aria-label="AI assistant, collapse panel"/);
+  assert.match(html, /aria-label="Hide assistant"/);
   assert.match(html, /aria-controls="wa-agent-panel"/);
 });
 
@@ -355,4 +355,31 @@ await test('Voice profiles render the design, remix and preview controls in both
     assert.match(ar,/تعديل الصوت الحالي/);
     assert.match(ar,/توليد تجربة/);
   } finally {globalThis.window=previousWindow;}
+});
+
+await test('phone-only contacts use a user icon and omit duplicate identity and default mode labels', () => {
+  const phone = {...chat,name:'+12025550123',phoneNumber:'+12025550123',agentMode:'autopilot',unreadCount:0};
+  const inbox=render('en',React.createElement(ChatList,{chats:[phone],selectedChatId:phone.id,pendingDraftChatIds:[],onSelectChat:noop}));
+  assert.match(inbox,/lucide-user-round/);
+  assert.doesNotMatch(inbox,/wa-mode-autopilot/);
+  assert.doesNotMatch(inbox,/wa-chat-bottom/);
+  const header=render('en',React.createElement(ChatThread,{chat:phone,messages:[],onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop})).match(/<header class="wa-thread-header">[\s\S]*?<\/header>/)?.[0];
+  assert.ok(header);
+  assert.equal((header.match(/\+12025550123/g)||[]).length,1);
+  assert.match(header,/lucide-user-round/);
+  assert.match(header,/wa-segmented/);
+  assert.match(header,/Manage chat data/);
+  assert.doesNotMatch(header,/lucide-trash-2/);
+});
+
+await test('media placeholders and mixed-direction phone numbers are rendered without raw attachment markers', () => {
+  const messages=[
+    {id:'image',chatId:chat.id,sender:chat.id,text:'📷 [صورة]',timestamp:1,isFromMe:false,type:'image'},
+    {id:'text',chatId:chat.id,sender:chat.id,text:'أهلاً +12025550123.',timestamp:2,isFromMe:true,type:'text'}
+  ];
+  const html=render('en',React.createElement(ChatThread,{chat,messages,onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop}));
+  assert.match(html,/wa-media-placeholder/);
+  assert.match(html,/Preview unavailable/);
+  assert.doesNotMatch(html,/📷 \[صورة\]/);
+  assert.match(html,/<bdi dir="ltr">\+12025550123<\/bdi>/);
 });

@@ -695,18 +695,18 @@ export function DashboardCockpit() {
             <span>{status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
           </button>
           <span className="wa-header-separator" aria-hidden="true" />
-          <button type="button" className="wa-icon-button" onClick={() => setIsStickerStudioOpen(true)} aria-label={tr('استوديو الملصقات', 'Sticker Studio')} title={tr('استوديو الملصقات', 'Sticker Studio')}><Smile size={19} /></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'broadcast' ? 'is-active' : '')} onClick={() => guardNavigation(openBroadcast)} aria-label={tr('البث الذكي', 'Smart Broadcast')} title={tr('البث الذكي', 'Smart Broadcast')}><Radio size={19} /></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('ذاكرة البراند', 'Brand Brain')} title={tr('ذاكرة البراند', 'Brand Brain')}><BookOpen size={19} /></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('الإعدادات', 'Settings')} title={tr('الإعدادات', 'Settings')}><Settings2 size={19} /></button>
+          <button type="button" className="wa-icon-button" onClick={() => setIsStickerStudioOpen(true)} aria-label={tr('استوديو الملصقات', 'Sticker Studio')} title={tr('استوديو الملصقات', 'Sticker Studio')}><Smile size={19} /><span className="wa-header-tool-label">{tr('ملصقات', 'Stickers')}</span></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'broadcast' ? 'is-active' : '')} onClick={() => guardNavigation(openBroadcast)} aria-label={tr('البث الذكي', 'Smart Broadcast')} title={tr('البث الذكي', 'Smart Broadcast')}><Radio size={19} /><span className="wa-header-tool-label">{tr('بث', 'Broadcast')}</span></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /><span className="wa-header-tool-label">{tr('توزيع', 'Funnel')}</span></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('معرفة البراند', 'Knowledge (Brand Brain)')} title={tr('معرفة البراند', 'Knowledge (Brand Brain)')}><BookOpen size={19} /><span className="wa-header-tool-label">{tr('معرفة', 'Knowledge')}</span></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('الإعدادات', 'Settings')} title={tr('الإعدادات', 'Settings')}><Settings2 size={19} /><span className="wa-header-tool-label">{tr('إعدادات', 'Settings')}</span></button>
           {ownerAccess.required && <>
             <span className="wa-header-separator" aria-hidden="true" />
             {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
             <OwnerSignOutButton onSignOut={handleSignOut} pending={signingOut} />
           </>}
-          {page === 'chats' && <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(drafts.length > 0 ? tr('المساعد الذكي ' + drafts.length, 'AI assistant ' + drafts.length) : tr('المساعد الذكي', 'AI assistant')) + ', ' + (inspectorVisible ? tr('طي اللوحة', 'collapse panel') : tr('فتح اللوحة', 'expand panel'))}>
-            <span aria-hidden="true" style={{display:"contents"}}><Gemini.Color size={18} /></span><span>{tr('المساعد الذكي', 'AI assistant')}</span>
+          {page === 'chats' && <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(inspectorVisible ? tr('طي المساعد','Hide assistant') : tr('عرض المساعد','Show assistant')) + (drafts.length>0?' '+drafts.length:'')}>
+            <span aria-hidden="true" style={{display:"contents"}}><Gemini.Color size={18} /></span><span>{inspectorVisible?tr('طي المساعد', 'Hide assistant'):tr('عرض المساعد', 'Show assistant')}</span>
             {drafts.length > 0 && <span className="wa-count wa-count-light"><AstryxBadge variant="teal" label={drafts.length} /></span>}
           </button>}
         </div>
@@ -720,7 +720,7 @@ export function DashboardCockpit() {
       ) : page === 'broadcast' ? (
         <BroadcastPage onClose={closeBroadcast} />
       ) : (
-      <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
+      <>
         {syncHealth !== 'live' && syncHealth !== 'loading' && (
           <div className={'wa-sync-banner is-' + syncHealth}>
             <output>
@@ -735,6 +735,7 @@ export function DashboardCockpit() {
               )}
           </div>
           )}
+      <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <nav className="wa-nav" aria-label={tr('القائمة الرئيسية', 'Main navigation')}>
           <div className="wa-nav-main">
             <button type="button" className={'wa-nav-button ' + (inspectorView === 'assistant' ? 'is-active' : '')} aria-label={tr('الدردشات', 'Chats')} title={tr('الدردشات', 'Chats')} onClick={() => { setInspectorView('assistant'); setInspectorOpen(false); setMobileView('list'); }}>
@@ -747,8 +748,8 @@ export function DashboardCockpit() {
               <ContactRound size={23} /><span>{tr('الذاكرة', 'Memory')}</span>
             </button>
           </div>
-          <button type="button" className="wa-nav-device" onClick={() => setIsPairingOpen(true)} aria-label={tr('إدارة الجهاز المرتبط', 'Linked device')} title={tr('إدارة الجهاز المرتبط', 'Linked device')}>
-            <Smartphone size={21} />
+          <button type="button" className="wa-nav-button wa-nav-device" onClick={() => setIsPairingOpen(true)} aria-label={tr('إدارة الجهاز المرتبط', 'Linked device')} title={tr('إدارة الجهاز المرتبط', 'Linked device')}>
+            <Smartphone size={23} /><span>{tr('الجهاز', 'Device')}</span>
             <StatusDot
               variant={status?.state === 'connected' ? 'success' : 'neutral'}
               label={
@@ -774,6 +775,7 @@ export function DashboardCockpit() {
         </aside>
         {inspectorOpen && <button type="button" className="wa-scrim" onClick={() => setInspectorOpen(false)} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')} />}
       </div>
+      </>
       )}
       <PairingModal isOpen={isPairingOpen} status={status} onClose={() => setIsPairingOpen(false)} onConnect={handleConnect} onDisconnect={handleDisconnect} />
       <StickerStudioModal isOpen={isStickerStudioOpen} onClose={() => setIsStickerStudioOpen(false)} selectedChatId={selectedChatId} selectedChatName={selectedChat?.name} canSend={status?.state === 'connected' && status.transportMode !== 'meta-cloud'} />
