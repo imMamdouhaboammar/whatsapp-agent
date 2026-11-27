@@ -9,11 +9,13 @@ import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
 import settingsCss from './persona-settings.css?url';
 
-type SettingsSection = 'assistant' | 'models' | 'data';
+type SettingsSection = 'general' | 'assistant' | 'models' | 'data';
 
 interface PersonaSettingsPageProps {
   onClose: () => void;
   onOpenKnowledge?: () => void;
+  onOpenConnection?: () => void;
+  onSettingsNavigate?: (path: string) => void;
   registerLeaveGuard?: (guard: ((target: () => void) => void) | null) => void;
   connectionState?: SystemStatus['state'];
   initialPersona?: ModeratorPersona;
@@ -24,6 +26,7 @@ interface PersonaSettingsPageProps {
 
 const sectionFromPath = (): SettingsSection => {
   if (typeof window === 'undefined') return 'assistant';
+  if (window.location.pathname === '/settings' || window.location.pathname === '/settings/' || window.location.pathname === '/settings/general') return 'general';
   if (window.location.pathname === '/settings/models') return 'models';
   if (window.location.pathname === '/settings/data') return 'data';
   return 'assistant';
@@ -40,9 +43,49 @@ function formatBytes(bytes?: number): string {
 
 export function PersonaSettingsPage(props: PersonaSettingsPageProps) {
   const { tr, direction } = useLocale();
+  const [active, setActive] = useState<SettingsSection>(sectionFromPath);
+  const guardRef = useRef<((target: () => void) => void) | null>(null);
+  const { registerLeaveGuard } = props;
+  const registerGuard = useCallback((guard: ((target: () => void) => void) | null) => {
+    guardRef.current = guard;
+    registerLeaveGuard?.(guard);
+  }, [registerLeaveGuard]);
 
-  if (!props.initialPersona) {
-    return (
+  const leave = (target: () => void) => {
+    if (guardRef.current) guardRef.current(target);
+    else target();
+  };
+
+  const navigate = (section: SettingsSection) => {
+    if (section === active) return;
+    const path = `/settings/${section}`;
+    window.history.pushState({ waSettings: true }, '', path);
+    props.onSettingsNavigate?.(path);
+    setActive(section);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) {
+        setActive(sectionFromPath());
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openKnowledge = props.onOpenKnowledge;
+  return <>
+    {active === 'general' && <GeneralSettingsPage
+      connectionState={props.connectionState}
+      onOpenConnection={props.onOpenConnection}
+      onClose={() => leave(props.onClose)}
+      onOpenKnowledge={openKnowledge ? () => leave(openKnowledge) : undefined}
+      navigate={navigate}
+    />}
+    {props.initialPersona ? (
+      <PersonaEditor key="persona-editor" {...props} initialPersona={props.initialPersona} active={active} onNavigate={navigate} registerLeaveGuard={registerGuard} />
+    ) : active !== 'general' && (
       <main className="wa-premium-settings wa-premium-settings-loading" dir={direction} aria-busy={!props.error}>
         <link rel="stylesheet" href={settingsCss} precedence="page" />
         <section className="wa-ps-loading-panel" role={props.error ? 'alert' : 'status'}>
@@ -50,18 +93,102 @@ export function PersonaSettingsPage(props: PersonaSettingsPageProps) {
           <h1>{tr('إعدادات المساعد', 'Assistant settings')}</h1>
           <p>{props.error ? tr('تعذّر تحميل الإعدادات', 'Could not load settings') : tr('جارٍ تحميل إعدادات المساعد', 'Loading assistant settings')}</p>
           {props.error && <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={props.onRetry}>{tr('إعادة المحاولة', 'Try again')}</button>}
+          <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={() => navigate('general')}>{tr('الإعدادات العامة', 'General settings')}</button>
           <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={props.onClose}>{tr('العودة للمحادثات', 'Back to chats')}</button>
         </section>
       </main>
-    );
-  }
-
-  return <PersonaEditor {...props} initialPersona={props.initialPersona} />;
+    )}
+  </>;
 }
 
-function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona }) {
+interface SettingsNavigationProps {
+  active: SettingsSection;
+  navigate: (section: SettingsSection) => void;
+  onClose: () => void;
+  onOpenKnowledge?: () => void;
+}
+
+function SettingsNavigation({ active, navigate, onClose, onOpenKnowledge }: SettingsNavigationProps) {
+  const { tr } = useLocale();
+  return <>
+    <nav className="wa-ps-rail" aria-label={tr('التنقل الرئيسي', 'Primary navigation')}>
+      <button type="button" className="wa-ps-rail-button" onClick={onClose} title={tr('المحادثات', 'Chats')} aria-label={tr('المحادثات', 'Chats')}><MessageCircle size={21} /><span>{tr('محادثات', 'Chats')}</span></button>
+      <button type="button" className="wa-ps-rail-button" onClick={onOpenKnowledge} disabled={!onOpenKnowledge} title={tr('المعرفة', 'Knowledge')} aria-label={tr('المعرفة', 'Knowledge')}><BookOpen size={21} /><span>{tr('معرفة', 'Knowledge')}</span></button>
+      <div className="wa-ps-rail-spacer" />
+      <span className="wa-ps-rail-button is-active" aria-current="page"><Settings2 size={21} /><span>{tr('إعدادات', 'Settings')}</span></span>
+    </nav>
+    <nav className="wa-ps-sidebar" aria-label={tr('أقسام الإعدادات', 'Settings sections')}>
+      <div className="wa-ps-side-heading">
+        <h2>{tr('الإعدادات', 'Settings')}</h2>
+        <p>{tr('إعدادات مساحة العمل والمساعد والتطبيق', 'Workspace, agent and app configuration')}</p>
+      </div>
+      <div className="wa-ps-side-scroll">
+        <button type="button" className={`wa-ps-nav-link ${active === 'general' ? 'is-selected' : ''}`} onClick={() => navigate('general')} aria-current={active === 'general' ? 'page' : undefined}><Settings2 size={18} />{tr('عام', 'General')}</button>
+        <button type="button" className={`wa-ps-nav-link ${active === 'assistant' ? 'is-selected' : ''}`} onClick={() => navigate('assistant')} aria-current={active === 'assistant' ? 'page' : undefined}><Bot size={18} />{tr('المساعد الذكي', 'AI assistant')}</button>
+        <button type="button" className={`wa-ps-nav-link ${active === 'models' ? 'is-selected' : ''}`} onClick={() => navigate('models')} aria-current={active === 'models' ? 'page' : undefined}><SlidersHorizontal size={18} />{tr('النماذج ومزودو الخدمة', 'Models & providers')}</button>
+        <button type="button" className="wa-ps-nav-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}><BookOpen size={18} />{tr('المعرفة', 'Knowledge')}<ArrowLeft className="wa-ps-external-arrow" size={14} /></button>
+        <button type="button" className={`wa-ps-nav-link ${active === 'data' ? 'is-selected' : ''}`} onClick={() => navigate('data')} aria-current={active === 'data' ? 'page' : undefined}><ShieldCheck size={18} />{tr('البيانات والخصوصية', 'Data & privacy')}</button>
+      </div>
+    </nav>
+  </>;
+}
+
+function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation }: Omit<SettingsNavigationProps, 'active'> & Pick<PersonaSettingsPageProps, 'connectionState' | 'onOpenConnection'>) {
+  const { language, direction, tr, setLanguage } = useLocale();
+  const statusText = {
+    connected: tr('متصل', 'Connected'),
+    disconnected: tr('غير متصل', 'Not connected'),
+    connecting: tr('جارٍ الاتصال', 'Connecting'),
+    qr_ready: tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation'),
+    pairing_code_ready: tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation'),
+    failed: tr('فشل الاتصال', 'Connection failed'),
+    disabled: tr('الربط غير متاح', 'Pairing unavailable'),
+  };
+  return <main className="wa-premium-settings wa-ps-general" dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
+    <link rel="stylesheet" href={settingsCss} precedence="page" />
+    <SettingsNavigation {...navigation} active="general" />
+    <section className="wa-ps-main" aria-labelledby="wa-ps-title">
+      <header className="wa-ps-page-header">
+        <div className="wa-ps-header-copy">
+          <button type="button" className="wa-ps-mobile-back" onClick={navigation.onClose}>{language === 'ar' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}{tr('المحادثات', 'Back to chats')}</button>
+          <div className="wa-ps-breadcrumb"><span>{tr('الإعدادات', 'Settings')}</span><span aria-hidden="true">/</span><strong>{tr('عام', 'General')}</strong></div>
+          <h1 id="wa-ps-title">{tr('عام', 'General')}</h1>
+          <p>{tr('تفضيلات الواجهة واتصال حساب واتساب', 'Interface preferences and WhatsApp account connection')}</p>
+        </div>
+      </header>
+      <div className="wa-ps-scroll-area">
+        <div className="wa-ps-general-content">
+          <section className="wa-ps-general-section" aria-labelledby="wa-general-preferences">
+            <h2 id="wa-general-preferences">{tr('تفضيلات التطبيق', 'App preferences')}</h2>
+            <div className="wa-ps-general-row">
+              <div className="wa-ps-general-copy">
+                <label htmlFor="wa-general-language">{tr('لغة الواجهة', 'Interface language')}</label>
+                <p id="wa-general-language-help">{tr('تتغير لغة الواجهة فورًا دون تغيير لغة ردود المساعد.', 'Changes the interface immediately without changing the language of assistant replies.')}</p>
+              </div>
+              <select id="wa-general-language" aria-describedby="wa-general-language-help" value={language} onChange={event => setLanguage(event.target.value === 'en' ? 'en' : 'ar')}>
+                <option value="ar" lang="ar">العربية</option>
+                <option value="en" lang="en">English</option>
+              </select>
+            </div>
+          </section>
+          <section className="wa-ps-general-section" aria-labelledby="wa-general-connection">
+            <h2 id="wa-general-connection">{tr('حساب واتساب', 'WhatsApp account')}</h2>
+            <div className="wa-ps-general-row">
+              <div className="wa-ps-general-copy">
+                <strong>{tr('حالة الاتصال', 'Connection status')}</strong>
+                <output className="wa-ps-general-status"><span aria-hidden="true" className={`wa-ps-status-dot ${connectionState === 'connected' ? 'is-online' : ''}`} />{connectionState ? statusText[connectionState] : tr('الحالة غير متاحة', 'Status unavailable')}</output>
+              </div>
+              <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={onOpenConnection} disabled={!onOpenConnection}>{tr('إدارة الاتصال', 'Manage connection')}</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>;
+}
+
+function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
   const { language, tr, direction } = useLocale();
-  const [active, setActive] = useState<SettingsSection>(sectionFromPath);
   const [savedPersona, setSavedPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
   const [persona, setPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
   const [ruleKeys,setRuleKeys] = useState(()=>initialPersona.rules.map(()=>crypto.randomUUID()));
@@ -74,6 +201,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const [statsLoading, setStatsLoading] = useState(active === 'data');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const statsPending = statsLoading || (stats === null && feedbackNotice?.type !== 'error');
   const [confirmation, setConfirmation] = useState<{ title: string; description: string; confirmLabel: string; run: () => void } | null>(null);
   const [showFactoryConfirm, setShowFactoryConfirm] = useState(false);
   const factoryDialogRef = useRef<HTMLDialogElement>(null);
@@ -206,13 +334,6 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
     }
   };
 
-  useEffect(() => {
-    const onPopState = () => { const section=sectionFromPath(); setActive(section); };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-
   const setField = <K extends keyof ModeratorPersona>(key: K, value: ModeratorPersona[K]) => {
     setPersona((previous) => ({ ...previous, [key]: value }));
     setSavedNotice(false);
@@ -220,8 +341,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
 
   const navigate = (section: SettingsSection) => {
     if (section === active) return;
-    window.history.pushState({ waSettings: true }, '', `/settings/${section}`);
-    setActive(section);
+    onNavigate(section);
     if(section==='data')setStatsLoading(true);
     setError('');
     setFeedbackNotice(null);
@@ -275,7 +395,8 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
     setConfirmation({title:tr('استبدال التعليمات الحالية؟','Replace current instructions?'),description:tr('سيتم استبدال النبرة والتعليمات فقط. يمكنك التراجع قبل الحفظ.','Only tone and instructions will be replaced. You can discard before saving.'),confirmLabel:tr('استخدام القالب','Use preset'),run:apply});
   };
 
-  const assistantPage = active === 'assistant';
+  const confirmationDialog = confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.confirmLabel} onClose={() => setConfirmation(null)} onConfirm={() => { const action = confirmation.run; setConfirmation(null); action(); }} />;
+  if (active === 'general') return confirmationDialog;
   const pageTitle =
     active === 'assistant'
       ? tr('المساعد الذكي', 'AI assistant')
@@ -292,25 +413,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   return (
     <main className="wa-premium-settings" dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
       <link rel="stylesheet" href={settingsCss} precedence="page" />
-      <nav className="wa-ps-rail" aria-label={tr('التنقل الرئيسي', 'Primary navigation')}>
-        <button type="button" className="wa-ps-rail-button" onClick={() => leave(onClose)} title={tr('المحادثات', 'Chats')} aria-label={tr('المحادثات', 'Chats')}><MessageCircle size={21} /><span>{tr('محادثات', 'Chats')}</span></button>
-        <button type="button" className="wa-ps-rail-button" onClick={() => onOpenKnowledge && leave(onOpenKnowledge)} disabled={!onOpenKnowledge} title={tr('المعرفة', 'Knowledge')} aria-label={tr('المعرفة', 'Knowledge')}><BookOpen size={21} /><span>{tr('معرفة', 'Knowledge')}</span></button>
-        <div className="wa-ps-rail-spacer" />
-        <span className="wa-ps-rail-button is-active" aria-current="page"><Settings2 size={21} /><span>{tr('إعدادات', 'Settings')}</span></span>
-      </nav>
-
-      <aside className="wa-ps-sidebar" aria-label={tr('أقسام الإعدادات', 'Settings sections')}>
-        <div className="wa-ps-side-heading">
-          <h2>{tr('الإعدادات', 'Settings')}</h2>
-          <p>{tr('إعدادات مساحة العمل والمساعد والتطبيق', 'Workspace, agent and app configuration')}</p>
-        </div>
-        <div className="wa-ps-side-scroll">
-          <button type="button" className={`wa-ps-nav-link ${assistantPage ? 'is-selected' : ''}`} onClick={() => navigate('assistant')} aria-current={assistantPage ? 'page' : undefined}><Bot size={18} />{tr('المساعد الذكي', 'AI assistant')}</button>
-          <button type="button" className={`wa-ps-nav-link ${active === 'models' ? 'is-selected' : ''}`} onClick={() => navigate('models')} aria-current={active === 'models' ? 'page' : undefined}><Bot size={18} />{tr('النماذج ومزودو الخدمة', 'Models & providers')}</button>
-          <button type="button" className="wa-ps-nav-link" onClick={() => onOpenKnowledge && leave(onOpenKnowledge)} disabled={!onOpenKnowledge}><BookOpen size={18} />{tr('المعرفة', 'Knowledge')}<ArrowLeft className="wa-ps-external-arrow" size={14} /></button>
-          <button type="button" className={`wa-ps-nav-link ${active === 'data' ? 'is-selected' : ''}`} onClick={() => navigate('data')} aria-current={active === 'data' ? 'page' : undefined}><ShieldCheck size={18} />{tr('البيانات والخصوصية', 'Data & privacy')}</button>
-        </div>
-      </aside>
+      <SettingsNavigation active={active} navigate={navigate} onClose={() => leave(onClose)} onOpenKnowledge={onOpenKnowledge ? () => leave(onOpenKnowledge) : undefined} />
 
       <section className="wa-ps-main" aria-labelledby="wa-ps-title">
         <header className="wa-ps-page-header">
@@ -411,10 +514,10 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         type="button"
                         className="wa-ps-text-action"
                         onClick={() => void fetchStats()}
-                        disabled={statsLoading}
+                        disabled={statsPending}
                         title={tr('تحديث الإحصائيات', 'Refresh stats')}
                       >
-                        <RefreshCw size={14} className={statsLoading ? 'animate-spin' : ''} />
+                        <RefreshCw size={14} className={statsPending ? 'animate-spin' : ''} />
                         {tr('تحديث', 'Refresh')}
                       </button>
                     </div>
@@ -635,7 +738,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
           </div>
           <div className="wa-ps-bottom-space" />
         </div>
-        {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.confirmLabel} onClose={() => setConfirmation(null)} onConfirm={() => { const action = confirmation.run; setConfirmation(null); action(); }} />}
+        {confirmationDialog}
         {showFactoryConfirm && (
           <dialog
             ref={factoryDialogRef}

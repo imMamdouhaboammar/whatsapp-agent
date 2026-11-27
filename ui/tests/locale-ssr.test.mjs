@@ -243,9 +243,9 @@ await test('Models & providers is directly accessible with existing controls', (
   }
 });
 
-await test('Only one assistant settings entry and collapsible inspector exist in the workspace', () => {
+await test('Only one settings entry and collapsible inspector exist in the workspace', () => {
   const html = render('en', React.createElement(App));
-  assert.equal((html.match(/aria-label="Assistant settings"/g) || []).length, 1);
+  assert.equal((html.match(/aria-label="Settings"/g) || []).length, 1);
   assert.match(html, /aria-label="AI assistant, collapse panel"/);
   assert.match(html, /aria-controls="wa-agent-panel"/);
 });
@@ -297,5 +297,28 @@ await test('assistant editor exposes saved rules in both languages without place
     assert.match(html,locale==='en'?/Conversation rules/:/قواعد التعامل/);
     assert.match(html,locale==='en'?/Add rule/:/إضافة قاعدة/);
     assert.doesNotMatch(html,/wa-ps-nav-link is-future|bg-slate-900/);
+  }
+});
+
+await test('General settings opens directly without loading assistant persona and shows real connection states', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { pathname: '/settings/general' } };
+  try {
+    for (const [language, title, label] of [['en', 'General', 'Interface language'], ['ar', 'عام', 'لغة الواجهة']]) {
+      const html = render(language, React.createElement(PersonaSettingsPage, {
+        error: true, connectionState: 'connecting', onClose: () => {}, onSave: noop, onOpenConnection: () => {}
+      }));
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.match(html, new RegExp(label));
+      assert.match(html, language === 'en' ? /Connecting/ : /جارٍ الاتصال/);
+      assert.doesNotMatch(html, /Save changes|حفظ التغييرات|Could not load settings|تعذّر تحميل الإعدادات/);
+    }
+    for (const [state, label] of [[undefined, 'Status unavailable'], ['connected', 'Connected'], ['disconnected', 'Not connected'], ['qr_ready', 'Waiting for phone confirmation'], ['pairing_code_ready', 'Waiting for phone confirmation'], ['failed', 'Connection failed'], ['disabled', 'Pairing unavailable']]) {
+      const html = render('en', React.createElement(PersonaSettingsPage, { connectionState: state, onClose: () => {}, onSave: noop, onOpenConnection: () => {} }));
+      assert.match(html, new RegExp(label));
+      assert.match(html, /Manage connection/);
+    }
+  } finally {
+    globalThis.window = previousWindow;
   }
 });

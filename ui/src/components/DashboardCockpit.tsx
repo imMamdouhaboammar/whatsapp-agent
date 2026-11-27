@@ -146,10 +146,12 @@ export function DashboardCockpit() {
   const streamDroppedRef = useRef(false);
   const [latestThought, setLatestThought] = useState<ModeratorThought>();
 
-  // Ref to always have the latest selectedChatId in SSE and polling callbacks
+  const settingsPathRef = useRef(typeof window !== 'undefined' && window.location.pathname.startsWith('/settings') ? window.location.pathname : '/settings/general');
+  const recordSettingsPath = useCallback((path: string) => { settingsPathRef.current = path; }, []);
   const leaveGuardRef = useRef<((target: () => void) => void) | null>(null);
   const registerLeaveGuard = useCallback((guard: ((target: () => void) => void) | null) => { leaveGuardRef.current = guard; }, []);
   const guardNavigation = (target: () => void) => { if (leaveGuardRef.current) leaveGuardRef.current(target); else target(); };
+  // Ref to always have the latest selectedChatId in SSE and polling callbacks
   const selectedChatIdRef = useRef<string | undefined>(selectedChatId);
   // WA-020: generation-gated request cycles; stale responses never apply.
   const messageSyncRef = useRef(new ChatRequestCoordinator());
@@ -162,7 +164,7 @@ export function DashboardCockpit() {
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
   const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast'>(() =>
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/settings/') ? 'settings' :
+    typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && window.location.pathname === '/brand-brain' ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/funnel' ? 'funnel' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' : 'chats'
@@ -178,15 +180,16 @@ export function DashboardCockpit() {
   useEffect(() => {
     const onPopState = () => {
       const targetPath = window.location.pathname;
-      const nextPage = targetPath.startsWith('/settings/') ? 'settings' :
+      const nextPage = (targetPath === '/settings' || targetPath.startsWith('/settings/')) ? 'settings' :
       window.location.pathname === '/brand-brain' ? 'brain' :
       window.location.pathname === '/funnel' ? 'funnel' :
       window.location.pathname === '/broadcast' ? 'broadcast' : 'chats';
+      if (nextPage === 'settings') settingsPathRef.current = targetPath;
       if (nextPage !== 'settings' && leaveGuardRef.current) {
         const targetState = window.history.state;
         let approved = false;
         leaveGuardRef.current(() => { approved = true; window.history.replaceState(targetState,'',targetPath); setPage(nextPage); });
-        if (!approved) window.history.pushState({waSettings:true}, '', '/settings/assistant');
+        if (!approved) window.history.pushState({waSettings:true}, '', settingsPathRef.current);
       } else setPage(nextPage);
     };
     window.addEventListener('popstate', onPopState);
@@ -635,7 +638,8 @@ export function DashboardCockpit() {
 
   const openSettings = () => {
     if (page === 'settings') return;
-    window.history.pushState({ waSettings: true }, '', '/settings/assistant');
+    settingsPathRef.current = '/settings/general';
+    window.history.pushState({ waSettings: true }, '', settingsPathRef.current);
     setPage('settings');
     setInspectorOpen(false);
   };
@@ -695,7 +699,7 @@ export function DashboardCockpit() {
           <button type="button" className={'wa-icon-button ' + (page === 'broadcast' ? 'is-active' : '')} onClick={() => guardNavigation(openBroadcast)} aria-label={tr('البث الذكي', 'Smart Broadcast')} title={tr('البث الذكي', 'Smart Broadcast')}><Radio size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('ذاكرة البراند', 'Brand Brain')} title={tr('ذاكرة البراند', 'Brand Brain')}><BookOpen size={19} /></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('إعدادات المساعد', 'Assistant settings')} title={tr('إعدادات المساعد', 'Assistant settings')}><Settings2 size={19} /></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('الإعدادات', 'Settings')} title={tr('الإعدادات', 'Settings')}><Settings2 size={19} /></button>
           {ownerAccess.required && <>
             <span className="wa-header-separator" aria-hidden="true" />
             {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
@@ -708,7 +712,7 @@ export function DashboardCockpit() {
         </div>
       </header>
       {page === 'settings' ? (
-        <PersonaSettingsPage initialPersona={persona} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} registerLeaveGuard={registerLeaveGuard} onSave={handleSavePersona} />
+        <PersonaSettingsPage initialPersona={persona} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onSave={handleSavePersona} />
       ) : page === 'brain' ? (
         <BrandBrainPage onClose={closeBrain} />
       ) : page === 'funnel' ? (
