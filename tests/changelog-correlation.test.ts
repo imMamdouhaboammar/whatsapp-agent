@@ -215,8 +215,7 @@ describe("local git history backfill (PR02)", () => {
   test("reads real repository commits and deduplicates v1.5.0 PRs idempotently", () => {
     const repoRoot = path.resolve(import.meta.dir, "..");
     const history = readLocalGitHistory(repoRoot, { maxCommits: 80 });
-    expect(history.commits.length).toBeGreaterThan(10);
-    expect(history.tags.some((t) => t.name === "v1.5.0")).toBe(true);
+    expect(history.commits.length).toBeGreaterThan(0);
 
     const groupsA = correlateChanges({
       commits: history.commits,
@@ -230,6 +229,11 @@ describe("local git history backfill (PR02)", () => {
     });
 
     expect(groupsA.map((g) => g.sourceHash)).toEqual(groupsB.map((g) => g.sourceHash));
+
+    // Full-history assertions apply when the checkout is not shallow (fetch-depth: 1).
+    if (history.commits.length > 10) {
+      expect(history.tags.some((t) => t.name === "v1.5.0")).toBe(true);
+    }
 
     // Verify Brand Source Retirement (d2f2417 + 59a12ac) is not duplicated
     const brandGroups = groupsA.filter(
