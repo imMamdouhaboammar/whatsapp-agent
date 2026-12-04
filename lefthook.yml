@@ -8,7 +8,7 @@ pre-commit:
   parallel: true
   commands:
     legacy-pre-commit:
-      run: hook="$(git rev-parse --git-path hooks)/pre-commit.old"; if [ -x "$hook" ]; then "$hook"; fi
+      run: if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then hook="$(git rev-parse --git-path hooks)/pre-commit.old"; if [ -x "$hook" ]; then "$hook"; fi; fi
     anti-suppression:
       run: bun scripts/quality-guard.mjs staged
     staged-quality:
@@ -17,7 +17,7 @@ pre-push:
   parallel: true
   commands:
     legacy-pre-push:
-      run: hook="$(git rev-parse --git-path hooks)/pre-push.old"; if [ -x "$hook" ]; then "$hook"; fi
+      run: if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then hook="$(git rev-parse --git-path hooks)/pre-push.old"; if [ -x "$hook" ]; then "$hook"; fi; fi
     quality:
       run: bun run lint:ts && bun run typecheck
     tests:
