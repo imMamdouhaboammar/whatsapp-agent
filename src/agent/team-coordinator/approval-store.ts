@@ -134,6 +134,30 @@ export class TeamApprovalStore {
     });
   }
 
+  /** For owner review only. Resolve trusted material on this store's existing read snapshot. */
+  readPendingPreview(actor: TeamPrincipal, projectId: string, approvalId: string, now: number,
+    resolve: (db: Database) => { input: TeamTextInput; runtime: Omit<TeamPolicyRuntime, 'now'> } | undefined) {
+    if (actor.role !== 'owner' || !this.policyStore.isTrustedPrincipal(actor)
+      || ![projectId, approvalId].every(isTeamCoordinatorId) || !isEpochMillis(now)) return undefined;
+    return sqliteTransaction(this.db, 'deferred', () => {
+      const proposal = resolve(this.db);
+      if (!proposal) return undefined;
+      const { input, runtime } = proposal;
+      // The preview never exposes inbox context. Quoted text cannot be reviewed here.
+      if (!this.isScopedText(input) || input.replyToMessageId !== undefined || input.team.projectId !== projectId
+        || input.team.approvalId !== approvalId) return undefined;
+
+      const row = this.read(input);
+      if (!row || row.resolution !== null || row.revoked_at !== null || now < row.proposed_at
+        || row.expires_at !== input.expiresAt) return undefined;
+      const digest = teamApprovalDigest(input);
+      if (row.digest !== digest || !this.isLatestSource(input)
+        || !this.current(input, this.context(row), { ...runtime, now })) return undefined;
+      return { id: approvalId, revision: 0 as const, digest, expiresAt: row.expires_at,
+        recipientMemberId: input.team.memberId, text: input.text };
+    });
+  }
+
   /** Advisory on its own. At network start use the transaction's DB with the other effect fences. */
   readApproved(input: TeamTextInput, runtime: TeamPolicyRuntime) {
     try {
@@ -174,11 +198,15 @@ export class TeamApprovalStore {
     return { purpose: row.purpose, instructionIds: ids };
   }
 
-  private digest(input: TeamTextInput): string {
+  private isScopedText(input: TeamTextInput): boolean {
     const authority = this.policyStore.authority;
-    if (!isTeamTextInput(input) || input.team.workspaceId !== authority.workspaceId
-      || input.team.transportAccountId !== authority.transportAccountId || input.recipientBinding.brandId !== authority.brandId
-      || input.team.approvalRevision !== 1) throw unavailable();
+    return isTeamTextInput(input) && input.team.workspaceId === authority.workspaceId
+      && input.team.transportAccountId === authority.transportAccountId && input.recipientBinding.brandId === authority.brandId
+      && input.team.approvalRevision === 1;
+  }
+
+  private digest(input: TeamTextInput): string {
+    if (!this.isScopedText(input)) throw unavailable();
     return teamApprovalDigest(input);
   }
 
