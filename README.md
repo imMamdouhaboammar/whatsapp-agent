@@ -9,7 +9,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
 - **Socket transport**: Browserless WebSocket engine powered by `@whiskeysockets/baileys` directly over the Noise Protocol (no browser engine; measured about 96 MiB resident at idle, unpaired, with no traffic, see docs/ENDPOINTS_AND_ENVIRONMENT.md). Supports QR and 8-digit phone pairing.
 - **Multi-model fallback**: Full support for Google Gemini 4 generation (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-flash`, `gemini-4-pro`) as well as Gemini 3 (`gemini-3.1-pro`, `gemini-3.8-flash`) via Vertex AI using the local gcloud CLI. Fails closed on authentication errors (401/403); falls back automatically on rate limits (429) and upstream server errors (5xx).
 - **Human cadence simulation**: Inbound burst accumulator fuses rapid sequential messages into a single turn. Multi-bubble message splitting and randomized typing delays (1500 to 4500 ms) reflect natural conversational pacing.
-- **Push-to-talk voice notes**: Inbound audio notes (`audio/ogg`) are transcribed directly via Gemini. Outbound voice synthesis generates authentic WhatsApp voice notes (`ptt: true`) using Google Cloud Text-to-Speech.
+- **Push-to-talk voice notes**: Inbound audio notes (`audio/ogg`) are transcribed via Gemini. Outbound voice synthesis generates WhatsApp voice notes (`ptt: true`) using Gemini/Vertex AI voice profiles and custom voice design.
 - **Continuous learning engine**: Background reflection worker runs structured synthesis after 15 minutes of thread inactivity, extracting procedural rules and semantic contact preferences into durable memory with automatic distillation and fail-closed credential scrubbing.
 - **Tri-mode operational moderation**:
   - *Autopilot*: Automatic responses with simulated typing delay.
@@ -25,7 +25,7 @@ New here? Follow the [Onboarding guide](docs/ONBOARDING.md) for first run, linki
 
 ### Prerequisites
 
-- [Bun](https://bun.sh) (v1.3.0 or later, matching `package.json`)
+- [Bun](https://bun.sh) (v1.4.0 or later)
 - Google Cloud SDK authenticated (`gcloud auth login`) with a configured project
 - Writable SQLite storage for the current chat/draft/capability runtime; a PostgreSQL URL is optional for learning memory and migration operations
 - Optional: Python 3.9+ for bounded document extraction (`workers/media-python`)
@@ -74,7 +74,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 |---|---|---|---|
 | `PORT` | number | `3000` | HTTP port for REST API and web UI |
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
-| `DATA_DIR` | string | `./data` | Listed for reference only: the current runtime always uses `./data` and does not read this variable |
+| `DATA_DIR` | string | `./data` | Runtime data directory for SQLite databases and WhatsApp session state |
 | `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
 | `GEMINI_PROVIDER` | string | vertex | Runtime model calls use Vertex AI; no Developer API fallback |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |
@@ -189,7 +189,7 @@ whatsapp-agent/
 │   │   ├── adaptive-style.ts      # Conversational tone adaptation
 │   │   ├── audio-transcriber.ts   # Audio transcription via Gemini
 │   │   ├── gemini-client.ts       # Vertex AI and Google Gen AI client with ADC
-│   │   ├── model-fallback.ts      # Fail-closed auth and zero-downtime retry fallback
+│   │   ├── model-fallback.ts      # Fail-closed auth and retry fallback
 │   │   ├── moderator-agent.ts     # Persona and moderation decision engine
 │   │   ├── reflection-engine.ts   # Distillation and rule extraction
 │   │   └── voice-synthesizer.ts   # Text-to-speech voice note synthesis
@@ -211,10 +211,12 @@ whatsapp-agent/
 │   │   └── server.ts              # MCP tool registrations and handlers
 │   ├── persistence/             # Database access
 │   │   └── postgres/              # PostgreSQL schema migrations and learning store
+│   ├── sales/                   # Sales agent, catalog, pipeline, and predictive scoring
 │   └── server/                  # HTTP transport
 │       ├── api.ts                 # REST endpoints
 │       ├── dashboard-auth.ts      # Token authentication and session cookies
 │       └── sse.ts                 # Server-Sent Events broadcaster
+├── changelog-site/              # Static product updates center (Vite, React 19)
 ├── ui/                          # Web cockpit (Vite, React 19, Tailwind CSS, Astryx)
 │   └── src/
 │       ├── components/            # ChatThread, ModeratorDrawer, BrandBrain, etc.
@@ -226,7 +228,7 @@ whatsapp-agent/
 
 ## Verification and testing
 
-Execute automated verification before submitting pull requests:
+Run verification before opening a pull request:
 
 ```bash
 # Run backend test suite
@@ -244,18 +246,18 @@ bun run security:audit
 
 ## Self-hosting with Docker & Redis
 
-`docker-compose.yml` automatically provisions both `whatsapp-agent` and a bounded `redis:7-alpine` service (`128 MB` `allkeys-lru` with AOF persistence) and wires `REDIS_URL=redis://redis:6379` out of the box:
+`docker-compose.yml` provisions `whatsapp-agent` alongside a bounded `redis:7-alpine` service (`128 MB`, `allkeys-lru`, AOF persistence) with `REDIS_URL=redis://redis:6379`:
 
 ```bash
 cp .env.example .env
-# Set AGENT_DASHBOARD_TOKEN (min 24 chars) and GEMINI_API_KEY in .env
+# Set AGENT_DASHBOARD_TOKEN (min 24 chars) and Vertex AI credentials in .env
 docker compose up -d --build
 ```
 
 How Redis supports Agentic Memory:
 
 - **L2 Distributed Semantic Cache**: `EnterpriseMemoryStore` uses Bun's native `RedisClient` (`src/domain/redis-cache.ts`) as a persistent L2 cache for AUDN consolidation decisions (`ADD`/`UPDATE`/`DELETE`/`NOOP`), surviving container restarts and avoiding redundant LLM calls.
-- **Zero-Config Graceful Fallback**: When `REDIS_URL` is unset (such as local `bun run dev`) or Redis is unreachable, the agent fails open to its in-memory $O(1)$ LRU `SemanticMemoryCache` with exponential backoff + jitter.
+- **Graceful Fallback**: When `REDIS_URL` is unset (such as local `bun run dev`) or Redis is unreachable, the agent falls back to its in-memory `O(1)` LRU `SemanticMemoryCache` with exponential backoff and jitter.
 
 ## Migration and enterprise storage
 
