@@ -175,9 +175,9 @@ export class ActionPipeline<T = Record<string, unknown>> {
 }
 
 export class MetadataChangeLogBus {
-  private readonly pipelines = new Map<string, ActionPipeline<Record<string, unknown>>>();
+  private readonly pipelines = new Map<string, ActionPipeline>();
 
-  registerPipeline(pipeline: ActionPipeline<Record<string, unknown>>): void {
+  registerPipeline(pipeline: ActionPipeline): void {
     this.pipelines.set(pipeline.name, pipeline);
   }
 
@@ -192,7 +192,7 @@ export class MetadataChangeLogBus {
     );
   }
 
-  getPipeline(name: string): ActionPipeline<Record<string, unknown>> | undefined {
+  getPipeline(name: string): ActionPipeline | undefined {
     return this.pipelines.get(name);
   }
 }

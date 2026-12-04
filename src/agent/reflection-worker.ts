@@ -352,11 +352,12 @@ export class ReflectionWorker {
     this.sweepTimer = setTimeout(() => {
       this.sweepColdThreads()
         .then((res) => {
-          if (!this.loopActive) return;
+          if (!this.loopActive) return undefined;
           this.currentBackoffMs = res.evaluatedCount > 0
             ? this.minIntervalMs
             : Math.min(this.maxIntervalMs, this.currentBackoffMs * 2);
           this.scheduleNextSweep(this.currentBackoffMs);
+          return undefined;
         })
         .catch((err) => {
           console.warn('⚠️ [ReflectionWorker] Periodic sweep error:', describeError(err));
