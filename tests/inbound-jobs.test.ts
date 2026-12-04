@@ -80,6 +80,61 @@ describe('WA-005 durable inbound jobs', () => {
     secondProcess.closeForTesting();
   });
 
+  it('preserves signed Meta provenance across duplicate delivery, restart and claim recovery', () => {
+    const dbPath = tempDbPath();
+    const message = makeMessage('wamid.synthetic-original');
+    const provenance = {
+      provider: 'meta-cloud' as const,
+      providerMessageId: message.id,
+      transportAccountId: '12345678901',
+      brandId: 'synthetic-brand'
+    };
+
+    const first = new SqliteStore({ dbPath });
+    const initial = first.saveInboundMessageWithJob(message, { createJob: true, provenance });
+    const job = initial.job;
+    if (!job) throw new Error('Expected an inbound job');
+    expect(job.provenance).toEqual(provenance);
+    expect(job.payload).not.toHaveProperty('provenance');
+    expect(initial.message).not.toHaveProperty('provenance');
+    const replay = first.saveInboundMessageWithJob(message, {
+      createJob: true, provenance: { ...provenance, transportAccountId: '98765432109' }
+    });
+    expect(replay.created).toBe(false);
+    expect(replay.job?.provenance).toEqual(provenance);
+    first.closeForTesting();
+
+    const now = Date.now();
+    const second = new SqliteStore({ dbPath });
+    expect(second.inboundJobs.due(now).find(row => row.id === job.id)?.provenance).toEqual(provenance);
+    expect(second.inboundJobs.claim(job.id, 'synthetic-first-worker', now, 1_000)?.provenance).toEqual(provenance);
+    second.closeForTesting();
+
+    const third = new SqliteStore({ dbPath });
+    expect(third.inboundJobs.recoverExpiredLeases(now + 1_001)).toBe(1);
+    expect(third.inboundJobs.claim(job.id, 'synthetic-recovery-worker', now + 1_001)?.provenance).toEqual(provenance);
+    expect(third.getMessage(message.chatId, message.id)).not.toHaveProperty('provenance');
+    third.closeForTesting();
+  });
+
+  it('does not enrich existing legacy jobs or accept provenance for another provider id', () => {
+    const store = new SqliteStore({ dbPath: tempDbPath() });
+    const legacy = makeMessage('wamid.legacy');
+    expect(store.saveInboundMessageWithJob(legacy, { createJob: true }).job?.provenance).toBeUndefined();
+    const provenance = {
+      provider: 'meta-cloud' as const,
+      providerMessageId: legacy.id,
+      transportAccountId: '12345678901',
+      brandId: 'synthetic-brand'
+    };
+    expect(store.saveInboundMessageWithJob(legacy, { createJob: true, provenance }).job?.provenance).toBeUndefined();
+    const other = makeMessage('wamid.different');
+    const saved = store.saveInboundMessageWithJob(other, { createJob: true, provenance });
+    expect(saved.created).toBe(true);
+    expect(saved.job?.provenance).toBeUndefined();
+    store.closeForTesting();
+  });
+
   it('a crash after claim is recovered once the lease expires', () => {
     const store = new SqliteStore({ dbPath: tempDbPath() });
     const job = store.saveInboundMessageWithJob(makeMessage('m1'), { createJob: true }).job;
