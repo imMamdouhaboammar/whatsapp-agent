@@ -6,12 +6,18 @@ import styles from './coordinator-overview.module.css';
 
 type Task = TeamCoordinatorDigest['tasks'][number];
 
-/** Not mounted in the app. The host supplies one explicit owner-selected project. */
-export function CoordinatorOverview({ projectId }: { projectId: string }) {
-  return <ProjectOverview key={projectId} projectId={projectId} />;
+interface OverviewProps {
+  projectId: string;
+  expectedWorkspaceId?: string;
+  onAccessLost?: () => void;
 }
 
-function ProjectOverview({ projectId }: { projectId: string }) {
+/** Not mounted in the app. The host supplies one explicit owner-selected project. */
+export function CoordinatorOverview(props: OverviewProps) {
+  return <ProjectOverview key={JSON.stringify([props.expectedWorkspaceId, props.projectId])} {...props} />;
+}
+
+function ProjectOverview({ projectId, expectedWorkspaceId, onAccessLost }: OverviewProps) {
   const [state, setState] = useState<OverviewState>({ phase: 'loading' });
   const currentRequest = useRef<AbortController | null>(null);
 
@@ -21,8 +27,14 @@ function ProjectOverview({ projectId }: { projectId: string }) {
     currentRequest.current = controller;
     const result = await requestCoordinatorOverview(projectId, controller.signal);
     if (controller.signal.aborted || !result) return;
+    if (result.phase === 'ready' && expectedWorkspaceId !== undefined && result.snapshot.workspaceId !== expectedWorkspaceId) {
+      setState({ phase: 'denied' });
+      onAccessLost?.();
+      return;
+    }
     setState(previous => resolveCoordinatorOverview(previous, result));
-  }, [projectId]);
+    if (result.phase === 'denied' || result.phase === 'missing') onAccessLost?.();
+  }, [expectedWorkspaceId, onAccessLost, projectId]);
 
   useEffect(() => {
     let mounted = true;
