@@ -13,7 +13,7 @@ import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
-import { InboundJobLedger } from './domain/inbound-job-ledger';
+import { InboundJobLedger, type MetaInboundProvenance } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
 import { MemoryStore } from './domain/memory-store';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -331,7 +331,9 @@ export async function createFableWhatsAppAgent(options: {
     : undefined;
 
   // Both transports share the durable inbound path and replay detection.
-  const handleInboundMessage = async (msg: ChatMessage, delivery?: { historical: boolean }): Promise<void> => {
+  const handleInboundMessage = async (
+    msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance }
+  ): Promise<void> => {
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
 
@@ -357,7 +359,9 @@ export async function createFableWhatsAppAgent(options: {
     // already-stored message (history re-sync, duplicate webhook) never
     // spawns a job; recovery of an interrupted job is the sweep's role.
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
-    const persisted = memoryStore.saveInboundMessageWithJob(msg, { createJob: eligible && !alreadyKnown });
+    const persisted = memoryStore.saveInboundMessageWithJob(msg, {
+      createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
+    });
     if (!persisted.message) return;
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
@@ -441,6 +445,15 @@ export async function createFableWhatsAppAgent(options: {
         timestamp: event.timestampMs,
         isFromMe: false,
         type: 'text'
+      }, {
+        historical: false,
+        // This callback is reached only after signature, WABA and phone-number checks.
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
       });
       return;
     }
