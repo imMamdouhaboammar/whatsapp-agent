@@ -233,14 +233,14 @@ describe("local git history backfill (PR02)", () => {
     // Full-history assertions apply when the checkout is not shallow (fetch-depth: 1).
     if (history.commits.length > 10) {
       expect(history.tags.some((t) => t.name === "v1.5.0")).toBe(true);
-    }
 
-    // Verify Brand Source Retirement (d2f2417 + 59a12ac) is not duplicated
-    const brandGroups = groupsA.filter(
-      (g) =>
-        g.commits.some((c) => c.startsWith("d2f2417")) ||
-        g.commits.some((c) => c.startsWith("59a12ac")),
-    );
-    expect(brandGroups).toHaveLength(1);
+      // Verify Brand Source Retirement (d2f2417 + 59a12ac) is not duplicated
+      const brandGroups = groupsA.filter(
+        (g) =>
+          g.commits.some((c) => c.startsWith("d2f2417")) ||
+          g.commits.some((c) => c.startsWith("59a12ac")),
+      );
+      expect(brandGroups).toHaveLength(1);
+    }
   });
 });
