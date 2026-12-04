@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { scrubCredentials } from '../../domain/credential-scrubber';
 import { isRecord } from '../../domain/sqlite-values';
+import { logEvent } from '../../observability/safe-log';
 import { isEpochMillis, isTeamCoordinatorId } from './contracts';
 import { objectiveDecompositionSkill } from './skills/objective-decomposition';
 
@@ -280,7 +281,13 @@ export class ObjectiveDraftPlanner {
           deadlineMs: remaining,
           signal: AbortSignal.timeout(remaining),
         });
-      } catch {
+      } catch (err) {
+        logEvent('warn', 'objective_draft_model_unavailable', {
+          workspaceId,
+          projectId,
+          attempts,
+          errorType: err instanceof Error ? err.name : 'UnknownError',
+        });
         return { status: 'deferred', reason: 'model_unavailable', attempts };
       }
       if (response.actualModelId !== modelId) return { status: 'deferred', reason: 'model_unavailable', attempts };
