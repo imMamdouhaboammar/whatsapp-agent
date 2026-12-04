@@ -46,8 +46,10 @@ function fixture(path = ':memory:') {
   if (!alreadySeeded) {
     tasks.createProject(scope.workspaceId, scope.projectId);
     tasks.createObjective(scope);
+    const criterionId = id();
     tasks.commitTask({ kind: 'create', task: { ...scope, id: taskId, assigneeId: memberId, title: 'Synthetic task',
-      dueAt: null, zone: 'UTC', state: 'proposed', health: 'unknown', revision: 0, criteriaIds: [] },
+      dueAt: null, zone: 'UTC', state: 'proposed', health: 'unknown', revision: 0, criteriaIds: [criterionId] },
+    criteria: [{ ...scope, id: criterionId, taskId, verification: 'reviewer_evidence', reviewerId: owner.actorId }],
     mutationId: id(), actorId: owner.actorId, occurredAt: now, outboxId: id() });
   }
   directory.observeAlias({ brandId: authority.brandId, jid });
