@@ -17,6 +17,7 @@ import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
+import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
@@ -51,6 +52,7 @@ export interface ApiDependencies {
   voiceSynthesizer?: VoiceSynthesizer;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -110,7 +112,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin)=>trustedOrigin(origin)?origin:''}));
-  registerDashboardAuth(app, deps.dashboardToken ?? '');
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, deps.dashboardToken ?? '');
+  registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.
   app.get('/api/diagnostics', (c) => {

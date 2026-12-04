@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 const SESSION_COOKIE = 'wa_owner_session';
@@ -25,8 +25,9 @@ export function assertSafeDashboardBind(host: string, ownerToken: string): void 
   }
 }
 
-export function registerDashboardAuth(app: Hono, token: string): void {
+export function registerDashboardAuth(app: Hono, token: string): (context: Context) => boolean {
   const sessions = new Map<string, number>();
+  const verifiedOwners = new WeakSet<Context>();
 
   function sessionAuthenticated(cookie: string | undefined): boolean {
     if (!cookie) return false;
@@ -118,6 +119,9 @@ export function registerDashboardAuth(app: Hono, token: string): void {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner authentication required' }, 401);
     }
+    verifiedOwners.add(c);
     return next();
   });
+
+  return (context) => verifiedOwners.has(context);
 }
