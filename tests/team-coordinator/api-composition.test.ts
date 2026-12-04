@@ -1,0 +1,180 @@
+import { Database } from 'bun:sqlite';
+import { afterEach, expect, test } from 'bun:test';
+import { TeamApprovalStore } from '../../src/agent/team-coordinator/approval-store';
+import { teamApprovalDigest, type TeamTextInput } from '../../src/agent/team-coordinator/delivery';
+import type { TeamPolicyRuntime } from '../../src/agent/team-coordinator/policy';
+import { TeamPolicyStore } from '../../src/agent/team-coordinator/policy-store';
+import { TeamCoordinatorRepository } from '../../src/agent/team-coordinator/repository';
+import { GeminiClient } from '../../src/ai/gemini-client';
+import { ModeratorAgent } from '../../src/ai/moderator-agent';
+import { MemoryStore } from '../../src/domain/memory-store';
+import { ContactIdentityDirectory } from '../../src/identity/contact-directory';
+import { createApiServer } from '../../src/server/api';
+import type { TeamCoordinatorApprovalRoutes } from '../../src/server/team-coordinator-approval-routes';
+import { SSEBroadcaster } from '../../src/server/sse';
+
+const id = () => crypto.randomUUID();
+const now = Date.now();
+const prefix = '/api/team-coordinator/v1';
+const token = id();
+const jid = '15550100123@s.whatsapp.net';
+const disposers: (() => void)[] = [];
+afterEach(() => { for (const dispose of disposers.splice(0).toReversed()) dispose(); });
+
+function fixture() {
+  const db = new Database(':memory:');
+  const directory = new ContactIdentityDirectory({ dbPath: ':memory:', verifyEvidence: () => true });
+  const memoryStore = new MemoryStore({ dataDir: ':memory:' });
+  disposers.push(() => db.close(), () => directory.close(), () => memoryStore.close());
+  db.exec('PRAGMA foreign_keys = ON');
+  const scope = { workspaceId: id(), projectId: id(), objectiveId: id() };
+  const foreignWorkspaceId = id();
+  const foreignObjectiveId = id();
+  const deniedProjectId = id();
+  const authority = { workspaceId: scope.workspaceId, ownerId: id(), coordinatorId: id(),
+    brandId: 'fixture-composition', transportAccountId: id() };
+  const owner = { workspaceId: scope.workspaceId, actorId: authority.ownerId, role: 'owner' as const };
+  const coordinator = { workspaceId: scope.workspaceId, actorId: authority.coordinatorId, role: 'coordinator' as const };
+  const memberId = id(), taskId = id(), criterionId = id(), grantId = id(), consentSource = id();
+  directory.observeAlias({ brandId: authority.brandId, jid });
+  directory.observeAlias({ brandId: authority.brandId, jid: '90123@lid' });
+  directory.verifyAliasRelationship({
+    brandId: authority.brandId, primaryJid: jid, relatedJid: '90123@lid',
+    source: 'owner_verified', evidenceRef: consentSource
+  });
+  const tasks = new TeamCoordinatorRepository(db);
+  const policy = new TeamPolicyStore(db, authority, directory);
+  tasks.createProject(scope.workspaceId, scope.projectId);
+  tasks.createProject(scope.workspaceId, deniedProjectId);
+  tasks.createProject(foreignWorkspaceId, scope.projectId);
+  tasks.createObjective(scope);
+  tasks.createObjective({ workspaceId: foreignWorkspaceId, projectId: scope.projectId, objectiveId: foreignObjectiveId });
+  tasks.commitTask({
+    ...scope, kind: 'create', task: {
+      ...scope, id: taskId, assigneeId: memberId, title: 'Synthetic private task', dueAt: null,
+      zone: 'UTC', state: 'proposed', health: 'unknown', revision: 0, criteriaIds: [criterionId]
+    }, criteria: [{ ...scope, id: criterionId, taskId, verification: 'reviewer_evidence', reviewerId: owner.actorId }],
+    mutationId: id(), actorId: owner.actorId, occurredAt: now, outboxId: id()
+  });
+  tasks.commitTask({
+    ...scope, kind: 'transition', taskId, command: { kind: 'assign', expectedRevision: 0 },
+    mutationId: id(), actorId: owner.actorId, occurredAt: now, outboxId: id()
+  });
+  policy.recordEnrollment(owner, { ...scope, memberId, jid, intent: 'grant', consentSource, expectedRevision: 0 }, now);
+  policy.issueGrant(owner, {
+    ...scope, grantId, expectedRevision: 0, memberIds: [memberId], actions: ['ask'], purpose: 'synthetic-review',
+    mode: 'copilot', maxActions: 2, startsAt: now, endsAt: now + 120_000, policyRevision: 2, approvedInstructionIds: []
+  });
+  const input: TeamTextInput = {
+    sourceKind: 'team', sourceId: id(), sourceRevision: 1, policyRevision: 2,
+    actionKind: 'text', chatId: jid, text: 'synthetic approval text marker', expiresAt: now + 60_000,
+    recipientBinding: directory.bindRecipient({ brandId: authority.brandId, jid }),
+    team: { ...scope, taskId, taskRevision: 1, memberId, enrollmentRevision: 1, consentGeneration: 1,
+      grantId, grantRevision: 1, approvalId: id(), approvalRevision: 1, transportAccountId: authority.transportAccountId, action: 'ask' }
+  };
+  const runtime: TeamPolicyRuntime = {
+    now, policyRevision: 2, projectMode: 'copilot', chatMode: 'autopilot', usedActions: 0, paused: false, risk: 'standard',
+    delivery: {
+      transport: 'meta-cloud', transportAccountId: authority.transportAccountId, releaseApproved: true,
+      recipientOptIn: true, humanEscalation: true, initiating: false, lastInboundAt: now - 100, approvedTemplate: false
+    }
+  };
+  const approvals = new TeamApprovalStore(db, authority, directory);
+  approvals.propose(coordinator, input, { purpose: 'synthetic-review' }, runtime);
+  const matched = (candidate: { workspaceId: string; projectId: string; actorId: string }, txn: Database) =>
+    txn.inTransaction && candidate.workspaceId === owner.workspaceId && candidate.actorId === owner.actorId
+      && candidate.projectId === scope.projectId;
+  let resolves = 0, readGrants = 0;
+  const approval: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'> = {
+    authority, directory, now: () => now,
+    canDecideProject: matched,
+    resolveApproval(supplied, txn) {
+      resolves++;
+      return matched(supplied, txn) && supplied.approvalId === input.team.approvalId ? { input, runtime } : undefined;
+    }
+  };
+
+  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean } = {}) {
+    return createApiServer({
+      dashboardToken: options.token ?? token,
+      memoryStore,
+      moderatorAgent: new ModeratorAgent(new GeminiClient({ apiKey: 'fixture-no-model-call' }), memoryStore),
+      sse: new SSEBroadcaster(),
+      teamCoordinatorDigest: options.mapped === false ? undefined : {
+        database: db, dashboardOwner: { workspaceId: owner.workspaceId, actorId: owner.actorId },
+        canReadProject(candidate, txn) { readGrants++; return matched(candidate, txn); }
+      },
+      teamCoordinatorMetadata: options.enabled === true,
+      teamCoordinatorApproval: options.enabled === true ? {
+        ...approval, authority: options.mismatchedAuthority ? { ...authority, ownerId: id() } : authority
+      } : undefined
+    });
+  }
+  const path = `${prefix}/approvals/${input.team.approvalId}/decide`;
+  const body = { projectId: scope.projectId, digest: teamApprovalDigest(input), mutationId: id(), expectedRevision: 0, decision: 'approve' };
+  const query = '?projectId=' + scope.projectId;
+  const outbox = () => db.query('SELECT * FROM tc_outbox ORDER BY rowid').all();
+  return {
+    app, approvals, input, runtime, resolves: () => resolves, readGrants: () => readGrants, path, body, query, outbox,
+    objectiveId: scope.objectiveId, foreignObjectiveId, deniedProjectId
+  };
+}
+
+const bearer = { authorization: `Bearer ${token}` };
+const post = (app: ReturnType<typeof createApiServer>, path: string, body: unknown, headers: Record<string, string>) =>
+  app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+test('application mounts extra routes disabled unless the exact trusted owner mapping and token are configured', async () => {
+  const f = fixture();
+  for (const app of [f.app(), f.app({ enabled: true, mapped: false }), f.app({ enabled: true, token: '' })]) {
+    const metadata = await app.request(prefix + '/objectives' + f.query, { headers: bearer });
+    expect(metadata.status).toBe(503);
+    expect(metadata.headers.get('cache-control')).toBe('no-store');
+    expect((await post(app, f.path, f.body, bearer)).status).toBe(503);
+  }
+  const mismatched = f.app({ enabled: true, mismatchedAuthority: true });
+  expect((await post(mismatched, f.path, f.body, bearer)).status).toBe(503);
+  expect(f.resolves()).toBe(0);
+  expect(f.readGrants()).toBe(0);
+  expect(f.approvals.readApproved(f.input, f.runtime)).toBeUndefined();
+});
+
+test('mapped auth is shared by digest, tasks, metadata and decisions; only an approval receipt changes', async () => {
+  const f = fixture();
+  const app = f.app({ enabled: true });
+  const outbox = f.outbox();
+  expect((await app.request(prefix + '/objectives' + f.query)).status).toBe(401);
+  expect((await post(app, f.path, f.body, { authorization: 'Bearer unrelated' })).status).toBe(401);
+  expect(f.resolves()).toBe(0);
+  expect(f.readGrants()).toBe(0);
+
+  const login = await app.request('/api/auth/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token })
+  });
+  expect(login.status).toBe(200);
+  const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+  expect(cookie).not.toBe('');
+  const headers = { cookie };
+  const metadata = await app.request(prefix + '/objectives' + f.query, { headers });
+  expect(metadata.status).toBe(200);
+  const raw = await metadata.text();
+  expect(JSON.parse(raw)).toEqual({ objectives: [{ id: f.objectiveId }], nextCursor: null });
+  expect(raw).not.toContain(f.foreignObjectiveId);
+  expect((await app.request(prefix + '/capabilities' + f.query, { headers })).status).toBe(200);
+  expect((await app.request(prefix + '/digest' + f.query, { headers })).status).toBe(200);
+  expect((await app.request(prefix + '/tasks' + f.query, { headers })).status).toBe(200);
+  expect((await app.request(prefix + '/objectives?projectId=' + f.deniedProjectId, { headers })).status).toBe(404);
+  expect((await post(app, f.path, { ...f.body, projectId: f.deniedProjectId }, headers)).status).toBe(404);
+  expect(f.resolves()).toBe(0);
+
+  const decided = await post(app, f.path, f.body, headers);
+  expect(decided.status).toBe(200);
+  expect(await decided.json()).toEqual({
+    id: f.input.team.approvalId, state: 'approved', revision: 1, resolvedAt: now
+  });
+  expect(f.approvals.readApproved(f.input, f.runtime)).toBeDefined();
+  expect(f.outbox()).toEqual(outbox);
+  await app.request('/api/auth/session', { method: 'DELETE', headers });
+  expect((await app.request(prefix + '/objectives' + f.query, { headers })).status).toBe(401);
+  expect((await post(app, f.path, f.body, headers)).status).toBe(401);
+});

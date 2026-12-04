@@ -17,6 +17,8 @@ import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
+import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
@@ -53,6 +55,10 @@ export interface ApiDependencies {
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
+  /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
+  teamCoordinatorMetadata?: boolean;
+  /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
+  teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -112,8 +118,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin)=>trustedOrigin(origin)?origin:''}));
-  const isVerifiedDashboardOwner = registerDashboardAuth(app, deps.dashboardToken ?? '');
+  const dashboardToken = deps.dashboardToken ?? '';
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
+  const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
+  registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
+      ...deps.teamCoordinatorApproval,
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner
+    } : undefined);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.
   app.get('/api/diagnostics', (c) => {
