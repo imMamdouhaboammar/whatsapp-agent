@@ -64,54 +64,85 @@ export class PlaybookRepository {
     requiredCapabilities: readonly PlaybookCapability[];
     sourceEpisodeId: string;
   }): PlaybookRevisionRecord {
-    const playbookId = randomUUID();
     const publishedAt = this.now();
+    const tx = this.db.transaction(() => {
+      const existing = this.db
+        .query<{ playbook_id: string; owner_principal_id: string; active_revision: number }, [string, string, string]>(
+          `SELECT playbook_id, owner_principal_id, active_revision FROM tc_playbooks
+           WHERE workspace_id = ? AND project_id = ? AND slug = ?`,
+        )
+        .get(input.workspaceId, input.projectId, input.slug);
 
-    this.db
-      .prepare(
-        `INSERT INTO tc_playbooks (
-           playbook_id, workspace_id, project_id, owner_principal_id, slug, lifecycle, active_revision, updated_at
-         ) VALUES (?, ?, ?, ?, ?, 'published', 1, ?)`,
-      )
-      .run(playbookId, input.workspaceId, input.projectId, input.ownerPrincipalId, input.slug, publishedAt);
+      let playbookId: string;
+      let revision: number;
+      if (existing) {
+        if (existing.owner_principal_id !== input.ownerPrincipalId) {
+          throw new Error('playbook_owner_mismatch');
+        }
+        playbookId = existing.playbook_id;
+        revision = existing.active_revision + 1;
+        this.db
+          .prepare(
+            `UPDATE tc_playbooks
+             SET lifecycle = 'published', active_revision = ?, updated_at = ?
+             WHERE playbook_id = ?`,
+          )
+          .run(revision, publishedAt, playbookId);
+      } else {
+        playbookId = randomUUID();
+        revision = 1;
+        this.db
+          .prepare(
+            `INSERT INTO tc_playbooks (
+               playbook_id, workspace_id, project_id, owner_principal_id, slug, lifecycle, active_revision, updated_at
+             ) VALUES (?, ?, ?, ?, ?, 'published', 1, ?)`,
+          )
+          .run(playbookId, input.workspaceId, input.projectId, input.ownerPrincipalId, input.slug, publishedAt);
+      }
 
-    this.db
-      .prepare(
-        `INSERT INTO tc_playbook_revisions (
-           playbook_id, revision, steps_json, capabilities_json, source_episode_id, published_at
-         ) VALUES (?, 1, ?, ?, ?, ?)`,
-      )
-      .run(
+      this.db
+        .prepare(
+          `INSERT INTO tc_playbook_revisions (
+             playbook_id, revision, steps_json, capabilities_json, source_episode_id, published_at
+           ) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          playbookId,
+          revision,
+          JSON.stringify(input.steps),
+          JSON.stringify(input.requiredCapabilities),
+          input.sourceEpisodeId,
+          publishedAt,
+        );
+
+      return {
         playbookId,
-        JSON.stringify(input.steps),
-        JSON.stringify(input.requiredCapabilities),
-        input.sourceEpisodeId,
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        ownerPrincipalId: input.ownerPrincipalId,
+        slug: input.slug,
+        revision,
+        lifecycle: 'published' as const,
+        steps: input.steps,
+        requiredCapabilities: input.requiredCapabilities,
+        sourceEpisodeId: input.sourceEpisodeId,
         publishedAt,
-      );
-
-    return {
-      playbookId,
-      workspaceId: input.workspaceId,
-      projectId: input.projectId,
-      ownerPrincipalId: input.ownerPrincipalId,
-      slug: input.slug,
-      revision: 1,
-      lifecycle: 'published',
-      steps: input.steps,
-      requiredCapabilities: input.requiredCapabilities,
-      sourceEpisodeId: input.sourceEpisodeId,
-      publishedAt,
-    };
+      };
+    });
+    return tx();
   }
 
   revokePlaybook(input: { workspaceId: string; playbookId: string; actorId: string }): void {
-    this.db
+    const result = this.db
       .prepare(
         `UPDATE tc_playbooks
          SET lifecycle = 'revoked', updated_at = ?
-         WHERE workspace_id = ? AND playbook_id = ?`,
+         WHERE workspace_id = ? AND playbook_id = ? AND owner_principal_id = ?`,
       )
-      .run(this.now(), input.workspaceId, input.playbookId);
+      .run(this.now(), input.workspaceId, input.playbookId, input.actorId);
+    if (result.changes === 0) {
+      throw new Error('playbook_not_found_or_unauthorized');
+    }
   }
 
   getRevision(workspaceId: string, playbookId: string, revision: number): PlaybookRevisionRecord | undefined {

@@ -50,7 +50,7 @@ test('proposes a scoped unconfirmed review once behind the genuine browser sessi
   expect((await post(body, { authorization: 'Bearer ' + token })).status).toBe(401);
   expect((await post({ ...body, workspaceId: owner.workspaceId })).status).toBe(400);
   expect((await post({ ...body, brief: 'آ'.repeat(8500) })).status).toBe(400);
-  expect((await post(JSON.stringify(body).replace('{', '{"brief":"duplicate",'))).status).toBe(400);
+  expect((await post(`{"brief":"duplicate",${JSON.stringify(body).slice(1)}`)).status).toBe(400);
   expect((await post({ ...body, projectId: crypto.randomUUID() })).status).toBe(404);
   expect(calls).toBe(0);
   const response = await post(body);
