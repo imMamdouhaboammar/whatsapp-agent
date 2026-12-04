@@ -3,11 +3,19 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 
+export type MetaReplyContext = 'standalone' | 'quoted' | 'unknown';
+
 export interface MetaInboundProvenance {
   readonly provider: 'meta-cloud';
   readonly providerMessageId: string;
   readonly transportAccountId: string;
   readonly brandId: string;
+  /** Shadow intake metadata, supplied only by the trusted server composition. */
+  readonly shadow?: {
+    readonly workspaceId: string;
+    readonly transportAccountId: string;
+    readonly replyContext: MetaReplyContext;
+  };
 }
 
 export interface InboundMessageOptions {
@@ -173,10 +181,21 @@ function readMetaProvenance(value: unknown, message: ChatMessage): MetaInboundPr
     || !boundedIdentifier(value.providerMessageId, 520) || value.providerMessageId !== message.id
     || !boundedIdentifier(value.transportAccountId, 256) || !boundedIdentifier(value.brandId, 256)
     || message.isFromMe || message.type !== 'text' || message.sender !== message.chatId) return undefined;
-  return {
+  const shadow = value.shadow;
+  const base: MetaInboundProvenance = {
     provider: 'meta-cloud', providerMessageId: value.providerMessageId,
-    transportAccountId: value.transportAccountId, brandId: value.brandId
+    transportAccountId: value.transportAccountId, brandId: value.brandId,
   };
+  if (shadow === undefined) return base;
+  if (!isRecord(shadow) || !boundedIdentifier(shadow.workspaceId, 64)
+    || !boundedIdentifier(shadow.transportAccountId, 64)
+    || (shadow.replyContext !== 'standalone' && shadow.replyContext !== 'quoted' && shadow.replyContext !== 'unknown')) {
+    // An invalid tagged job must not be revived as ordinary Meta traffic.
+    throw new Error('Invalid shadow intake provenance');
+  }
+  return { ...base, shadow: {
+    workspaceId: shadow.workspaceId, transportAccountId: shadow.transportAccountId, replyContext: shadow.replyContext,
+  } };
 }
 
 function boundedIdentifier(value: unknown, maxLength: number): value is string {

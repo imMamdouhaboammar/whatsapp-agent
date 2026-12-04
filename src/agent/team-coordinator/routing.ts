@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { InboundJobLedger, type InboundJob } from '../../domain/inbound-job-ledger';
 import { sqliteTransaction } from '../../domain/sqlite-values';
-import type { ContactIdentityDirectory } from '../../identity/contact-directory';
+import type { ContactIdentity, ContactIdentityDirectory } from '../../identity/contact-directory';
 import { isEpochMillis, parseTask, type TaskScope } from './contracts';
 import type { TeamPolicyStore } from './policy-store';
 import { requireCoordinatorForeignKeys } from './schema';
@@ -101,21 +101,33 @@ export class TeamInboundRouter {
       ? current : { kind: 'unresolved' };
   }
 
+  /** Known/revoked enrollment is sufficient for isolation, never authority. */
+  knowsParticipant(jid: string): boolean {
+    const { brandId } = this.store.authority;
+    const identity = this.directory.resolve({ brandId, jid });
+    return identity?.kind !== 'group' && this.enrollments(jid, identity).length > 0;
+  }
+
+  private enrollments(jid: string, identity: ContactIdentity | undefined) {
+    const { workspaceId, transportAccountId } = this.store.authority;
+    return this.db.query<{ project_id: string; member_id: string }, [string, string, string, string, string, number]>(`
+      SELECT DISTINCT project_id, member_id FROM tc_enrollments WHERE workspace_id = ? AND account_id = ?
+      AND (contact_id IN (?, ?) OR json_extract(record_json, '$.binding.jid') = ?)
+      LIMIT ?
+    `).all(workspaceId, transportAccountId, identity?.contactId ?? '', identity?.rawContactId ?? '', jid, MAX_ENROLLMENTS + 1);
+  }
+
   private resolve(job: InboundJob): TeamInboundRoute {
     const { workspaceId, brandId, transportAccountId } = this.store.authority;
     const jid = job.chatId;
     const identity = this.directory.resolve({ brandId, jid });
     if (identity && identity.kind !== 'direct') return { kind: 'ignored' };
 
-    // Include old/revoked enrollments when identifying traffic that must not be
-    // sent to the public sales handler, but never treat them as authority.
-    const related = this.db.query<{ project_id: string; member_id: string }, [string, string, string, string, string, number]>(`
-      SELECT DISTINCT project_id, member_id FROM tc_enrollments WHERE workspace_id = ? AND account_id = ?
-      AND (contact_id IN (?, ?) OR json_extract(record_json, '$.binding.jid') = ?)
-      LIMIT ?
-    `).all(workspaceId, transportAccountId, identity?.contactId ?? '', identity?.rawContactId ?? '', jid, MAX_ENROLLMENTS + 1);
-    if (!related.length) return { kind: 'customer' };
-    if (!identity?.verified || related.length > MAX_ENROLLMENTS || job.payload.replyToId) {
+    const related = this.enrollments(jid, identity);
+    if (!related.length) return { kind: job.provenance?.shadow ? 'unresolved' : 'customer' };
+    const shadowReplyContext = job.provenance?.shadow?.replyContext;
+    if (!identity?.verified || related.length > MAX_ENROLLMENTS || job.payload.replyToId
+      || (shadowReplyContext && shadowReplyContext !== 'standalone')) {
       // Explicit reply correlation needs a persisted outbound-to-episode binding.
       // Until it exists, never guess that a quoted reply refers to today's task.
       return { kind: 'unresolved' };

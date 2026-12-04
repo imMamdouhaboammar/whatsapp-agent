@@ -3,6 +3,7 @@ import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
+import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
@@ -13,7 +14,7 @@ import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
-import { InboundJobLedger, type MetaInboundProvenance } from './domain/inbound-job-ledger';
+import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
 import { MemoryStore } from './domain/memory-store';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -39,7 +40,7 @@ import { ReflectionWorker } from './agent/reflection-worker';
 import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { describeBurst, describeError, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
 import { McpClientManager } from './mcp/client-manager';
@@ -57,6 +58,8 @@ export async function createFableWhatsAppAgent(options: {
   runtimeProfile?: string;
   metaCloud?: { config: MetaCloudApiConfig; fetch?: typeof fetch; now?: () => number };
   plannerEnv?: Readonly<Record<string, string | undefined>>;
+  /** Programmatic fixture only. No environment-controlled or production activation. */
+  teamCoordinatorShadow?: ShadowMetaSetup;
   /** Trusted owner/business data source. No proactive sends when absent. */
   proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
 } = {}) {
@@ -83,6 +86,12 @@ export async function createFableWhatsAppAgent(options: {
       !metaConfig.accessToken || !metaConfig.appSecret || !metaConfig.webhookVerifyToken)) {
     throw new Error('Meta Cloud transport requires a configured brand and complete account credentials');
   }
+
+  if (options.teamCoordinatorShadow) validateShadowMetaSetup(options.teamCoordinatorShadow, {
+    mode: transportMode, profile: runtimeProfile.name, brandId, providerPhoneNumberId: metaConfig.phoneNumberId,
+    isolatedDataDir: options.dataDir !== undefined && isAbsolute(dataDir), transportInjected: options.metaCloud?.fetch !== undefined,
+    autoConnectOff: options.autoConnect === false,
+  });
 
   console.log('🚀 [Fable Agentic WhatsApp] Initializing supervisor & agent engine...');
 
@@ -330,12 +339,22 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
 
+  const shadowIngress = options.teamCoordinatorShadow && recipientDirectory
+    ? new ShadowMetaIngress(dataDir, options.teamCoordinatorShadow, recipientDirectory) : undefined;
+
   // Both transports share the durable inbound path and replay detection.
   const handleInboundMessage = async (
-    msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance }
+    msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
   ): Promise<void> => {
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
+
+    if (delivery?.historical === false && delivery.provenance) {
+      const prior = memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(msg.chatId, msg.id));
+      if (prior?.provenance?.shadow || shadowIngress?.accept(
+        msg, delivery.provenance, delivery.replyContext ?? 'unknown', inboundOwner, Date.now()
+      )) return;
+    }
 
     if (!msg.isFromMe && !delivery?.historical) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
@@ -384,9 +403,12 @@ export async function createFableWhatsAppAgent(options: {
       const ledger = memoryStore.getInboundJobLedger();
       ledger.recoverExpiredLeases();
       for (const job of ledger.due()) {
+        if (job.provenance?.shadow && !shadowIngress) continue;
         const claimed = ledger.claim(job.id, inboundOwner);
         if (!claimed) continue;
-        if (!burstAccumulator.push(claimed.payload)) return;
+        if (claimed.provenance?.shadow) {
+          shadowIngress?.finishClaim(claimed, Date.now());
+        } else if (!burstAccumulator.push(claimed.payload)) return;
       }
     } catch (err) {
       console.warn('[Inbound] Recovery sweep failed:', describeError(err));
@@ -448,6 +470,7 @@ export async function createFableWhatsAppAgent(options: {
       }, {
         historical: false,
         // This callback is reached only after signature, WABA and phone-number checks.
+        replyContext: event.replyContext ?? 'standalone',
         provenance: brandId ? {
           provider: 'meta-cloud',
           providerMessageId: event.nativeMessageId,
@@ -763,6 +786,7 @@ export async function createFableWhatsAppAgent(options: {
     }
     memoryStore.close();
     rsiLedger.close();
+    shadowIngress?.close();
     recipientDirectory?.close();
     capabilities.followups.close();
     await mcpClientManager.shutdown();
@@ -792,6 +816,7 @@ export async function createFableWhatsAppAgent(options: {
     await dualMemoryManager.flushPendingWrites();
     memoryStore.close();
     rsiLedger.close();
+    shadowIngress?.close();
     recipientDirectory?.close();
     capabilities.followups.close();
     await mcpClientManager.shutdown();
