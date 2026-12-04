@@ -1,6 +1,7 @@
 import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
-import { MemoryStore } from './domain/memory-store';
+import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
+import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,14 +21,13 @@ function runGcloud(gcloudArgs: string[]) {
 async function doctor(flags: string[]) {
   console.log('🔍 [Fable Agentic WhatsApp Doctor] Diagnosing environment...\n');
   const preflightOnly = flags.includes('--preflight');
-  // The app, `pair` and MCP all use ./data (DATA_DIR is not read anywhere), so probe the same place.
-  const dataDir = './data';
+  const dataDir = resolveDataDir();
   const report = await runDoctor({
     bunVersion: Bun.version,
     env: process.env,
-    openStorage: () => new MemoryStore().listChats().length,
+    openStorage: () => new MemoryStore({ dataDir }).listChats().length,
     // WA-011: prove a write commits instead of trusting a stats read.
-    testStorageWrite: () => new MemoryStore().verifyWriteCommit(),
+    testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
     baileysPatched: () => {
       try {
         const content = readFileSync('./node_modules/@whiskeysockets/baileys/lib/Utils/validate-connection.js', 'utf8');
@@ -75,13 +75,46 @@ async function doctor(flags: string[]) {
   process.exitCode = report.exitCode;
 }
 
-async function simulate(text: string) {
+function parseAsOfFlag(raw: string): number {
+  const numeric = Number(raw);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric;
+  const parsed = Date.parse(raw);
+  if (Number.isFinite(parsed)) return parsed;
+  throw new Error(`Invalid --as-of timestamp: ${raw}`);
+}
+
+async function simulate(rawArgs: string[]) {
+  let chatId = 'test_user@s.whatsapp.net';
+  let asOfTimestamp: number | undefined;
+  const textParts: string[] = [];
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i];
+    if (!arg) continue;
+    const next = rawArgs[i + 1];
+    if (arg === '--chat' && next) {
+      chatId = next;
+      i += 1;
+    } else if (arg === '--as-of' && next) {
+      asOfTimestamp = parseAsOfFlag(next);
+      i += 1;
+    } else {
+      textParts.push(arg);
+    }
+  }
+  const text = textParts.join(' ').trim();
   if (!text) {
-    console.error('Usage: bun run cli simulate "رسالة تجريبية"');
+    console.error('Usage: bun run cli simulate "رسالة تجريبية" [--chat <chatId>] [--as-of <ISO|epochMs>]');
     process.exit(1);
   }
   console.log(`\n🧪 Testing Gemini Moderator Agent with message: "${text}"...\n`);
-  const memory = new MemoryStore();
+  const rawMemory = new MemoryStore();
+  const memory = asOfTimestamp !== undefined ? createPointInTimeMemoryView(rawMemory, asOfTimestamp) : rawMemory;
+  if (asOfTimestamp !== undefined) {
+    const visibleMessages = memory.getMessages(chatId, 100).length;
+    const visibleMemories = memory.getContactMemories('default', chatId).length;
+    const visibleFolds = memory.getFolds(chatId).length;
+    console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
+  }
   const gemini = new GeminiClient();
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
@@ -92,11 +125,11 @@ async function simulate(text: string) {
   try {
     result = await agent.processInboundMessage({
       id: `cli_test_${Date.now()}`,
-      chatId: 'test_user@s.whatsapp.net',
-      sender: 'test_user@s.whatsapp.net',
+      chatId,
+      sender: chatId,
       senderName: 'عميل تجريبي',
       text,
-      timestamp: Date.now(),
+      timestamp: asOfTimestamp ?? Date.now(),
       isFromMe: false,
       type: 'text'
     }, { dryRun: true });
@@ -133,6 +166,7 @@ async function simulate(text: string) {
 async function pair(phoneNumber?: string) {
   console.log('📱 [WhatsApp Pairing] Starting WhatsApp companion client...');
   const client = new WhatsAppSocketClient({
+    sessionDir: resolveDataPath('session'),
     onStateChange: (state) => {
       if (state.state === 'qr_ready') {
         console.log('\n📷 [QR Code Ready] Open the Web UI at http://localhost:3000 to scan the QR code!\n');
@@ -151,7 +185,7 @@ switch (command) {
     await doctor(args);
     break;
   case 'simulate':
-    await simulate(args.join(' '));
+    await simulate(args);
     break;
   case 'pair':
     await pair(args[0]);

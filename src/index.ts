@@ -17,6 +17,7 @@ import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
 import { MemoryStore } from './domain/memory-store';
+import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import type { SendIntent } from './domain/send-ledger';
 import { DiagnosticsCore } from './observability/diagnostics-core';
@@ -66,7 +67,7 @@ export async function createFableWhatsAppAgent(options: {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
-  const dataDir = options.dataDir ?? './data';
+  const dataDir = resolveDataDir(options.dataDir);
   const transportMode = options.transport ?? process.env.WHATSAPP_TRANSPORT ?? 'baileys';
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
@@ -128,7 +129,7 @@ export async function createFableWhatsAppAgent(options: {
 
   const learningBrandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
   const dualMemoryManager = new DualMemoryManager({
-    storageDir: dataDir === ':memory:' ? './data/learning' : join(dataDir, 'learning'),
+    storageDir: dataDir === ':memory:' ? resolveDataPath('learning') : join(dataDir, 'learning'),
     persistenceStore: postgresLearningStore,
     sqliteStore: postgresLearningStore ? undefined : memoryStore.getSqliteStore(),
     persistSqlite: !postgresLearningStore,
@@ -192,6 +193,7 @@ export async function createFableWhatsAppAgent(options: {
     memory: memoryStore,
     operator: capabilities.operator,
     planner: inboundPlanner,
+    salesAgent: capabilities.salesAgent,
     brandId,
     enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId)
   });
@@ -234,6 +236,19 @@ export async function createFableWhatsAppAgent(options: {
           messageId: fusedMsg.id,
           decision: result.decision
         });
+
+        if (result.decision.securityAlert?.detected) {
+          logEvent('warn', 'security_prompt_injection_detected', {
+            chat: hashChatId(fusedMsg.chatId),
+            categories: result.decision.securityAlert.categories.join(',')
+          });
+          sse.broadcast('security_alert', {
+            chatId: fusedMsg.chatId,
+            messageId: fusedMsg.id,
+            ...result.decision.securityAlert
+          });
+          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
+        }
 
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
@@ -788,7 +803,7 @@ export async function createFableWhatsAppAgent(options: {
     rsiLedger.close();
     shadowIngress?.close();
     recipientDirectory?.close();
-    capabilities.followups.close();
+    capabilities.close();
     await mcpClientManager.shutdown();
   };
 
@@ -818,7 +833,7 @@ export async function createFableWhatsAppAgent(options: {
     rsiLedger.close();
     shadowIngress?.close();
     recipientDirectory?.close();
-    capabilities.followups.close();
+    capabilities.close();
     await mcpClientManager.shutdown();
   });
 

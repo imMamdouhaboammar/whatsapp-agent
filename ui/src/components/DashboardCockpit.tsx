@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
-import { BookOpen, CheckCheck, ContactRound, MessageCircle, Network, Radio, Settings2, Smartphone, Smile, Users, Wifi, WifiOff, X } from 'lucide-react';
+import { BookOpen, CheckCheck, ContactRound, MessageCircle, Network, Radio, Settings2, ShoppingBag, Smartphone, Smile, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { WhatsApp } from '@lobehub/ui/icons';
 import { Badge as AstryxBadge } from '@astryxdesign/core/Badge';
@@ -17,6 +17,7 @@ import { FunnelPage } from './FunnelPage';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
 import { PersonaSettingsPage } from './PersonaSettingsPage';
+import { SalesAgentPage } from './SalesAgentPage';
 import { StickerStudioModal } from './StickerStudioModal';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
@@ -149,6 +150,7 @@ export function DashboardCockpit() {
   const retryTimerRef = useRef<number | undefined>(undefined);
   const streamDroppedRef = useRef(false);
   const [latestThought, setLatestThought] = useState<ModeratorThought>();
+  const [securityAlert, setSecurityAlert] = useState<{ chatId: string; reason: string; categories: string[] } | null>(null);
 
   // Ref to always have the latest selectedChatId in SSE and polling callbacks
   const leaveGuardRef = useRef<((target: () => void) => void) | null>(null);
@@ -165,10 +167,11 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast' | 'team'>(() =>
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/settings/') ? 'settings' :
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast' | 'team' | 'sales'>(() =>
+    typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
     typeof window !== 'undefined' && window.location.pathname === '/brand-brain' ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/funnel' ? 'funnel' :
+    typeof window !== 'undefined' && window.location.pathname === '/sales' ? 'sales' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
     typeof window !== 'undefined' && window.location.pathname === '/team-coordinator' ? 'team' : 'chats'
   );
@@ -186,6 +189,7 @@ export function DashboardCockpit() {
       const nextPage = targetPath.startsWith('/settings/') ? 'settings' :
       window.location.pathname === '/brand-brain' ? 'brain' :
       window.location.pathname === '/funnel' ? 'funnel' :
+      window.location.pathname === '/sales' ? 'sales' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
       window.location.pathname === '/team-coordinator' ? 'team' : 'chats';
       if (nextPage !== 'settings' && leaveGuardRef.current) {
@@ -458,6 +462,20 @@ export function DashboardCockpit() {
       }
     });
 
+    eventSource.addEventListener('security_alert', (e: MessageEvent) => {
+      try {
+        const payload = readEvent(e);
+        if (payload && typeof payload.chatId === 'string' && typeof payload.reason === 'string') {
+          const categories = Array.isArray(payload.categories)
+            ? payload.categories.filter((c): c is string => typeof c === 'string')
+            : [];
+          setSecurityAlert({ chatId: payload.chatId, reason: payload.reason, categories });
+        }
+      } catch {
+        console.debug('[Dashboard] Ignored malformed security_alert event');
+      }
+    });
+
     eventSource.addEventListener('message_reaction', (e: MessageEvent) => {
       try {
         const payload = readEvent(e);
@@ -683,6 +701,16 @@ export function DashboardCockpit() {
     if (window.history.state?.waTeam) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const openSales = () => {
+    if (page === 'sales') return;
+    window.history.pushState({ waSales: true }, '', '/sales');
+    setPage('sales');
+    setInspectorOpen(false);
+  };
+  const closeSales = () => {
+    if (window.history.state?.waSales) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const closeSettings = () => {
     window.history.replaceState(null, '', '/');
     setPage('chats');
@@ -710,6 +738,7 @@ export function DashboardCockpit() {
           <button type="button" className={'wa-icon-button ' + (page === 'team' ? 'is-active' : '')} onClick={() => guardNavigation(openTeam)} aria-label={tr('مساعد الفريق', 'Team Coordinator')} title={tr('مساعد الفريق', 'Team Coordinator')}><Users size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('ذاكرة البراند', 'Brand Brain')} title={tr('ذاكرة البراند', 'Brand Brain')}><BookOpen size={19} /></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'sales' ? 'is-active' : '')} onClick={() => guardNavigation(openSales)} aria-label={tr('وكيل المبيعات', 'Sales Agent')} title={tr('وكيل المبيعات', 'Sales Agent')}><ShoppingBag size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('إعدادات المساعد', 'Assistant settings')} title={tr('إعدادات المساعد', 'Assistant settings')}><Settings2 size={19} /></button>
           {ownerAccess.required && <>
             <span className="wa-header-separator" aria-hidden="true" />
@@ -732,8 +761,26 @@ export function DashboardCockpit() {
         <BroadcastPage onClose={closeBroadcast} />
       ) : page === 'team' ? (
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
+      ) : page === 'sales' ? (
+        <SalesAgentPage onClose={closeSales} />
       ) : (
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
+        {securityAlert && (
+          <div className="wa-sync-banner is-error" role="alert">
+            <span>
+              {tr(
+                `تنبيه أمني: تم رصد محاولة تلاعب (${securityAlert.categories.join('، ') || 'Prompt Injection'}) — تم تحويل المحادثة تلقائياً إلى الوضع البشري.`,
+                `Security Alert: Manipulation attempt detected (${securityAlert.categories.join(', ') || 'Prompt Injection'}) — chat switched to Human mode.`
+              )}
+            </span>
+            <button type="button" className="wa-sync-retry" onClick={() => { setSelectedChatId(securityAlert.chatId); setMobileView('chat'); setSecurityAlert(null); }}>
+              {tr('فتح المحادثة', 'Open Chat')}
+            </button>
+            <button type="button" className="wa-sync-retry" onClick={() => setSecurityAlert(null)}>
+              {tr('إغلاق', 'Dismiss')}
+            </button>
+          </div>
+        )}
         {syncHealth !== 'live' && syncHealth !== 'loading' && (
           <div className={'wa-sync-banner is-' + syncHealth}>
             <output>

@@ -2,6 +2,7 @@ import {Database} from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {resolveDataPath} from '../domain/data-dir';
 
 export interface CustomerFact {
  key:string;value:string;sourceMessageId:string;confidence:number;verifiedAt:number;expiresAt?:number;
@@ -11,7 +12,7 @@ export interface CustomerCase {
 }
 export class CustomerContextStore {
  private db:Database;
- constructor({dbPath='./data/agent-customer-context.sqlite'}:{dbPath?:string}={}) {
+ constructor({dbPath=resolveDataPath('agent-customer-context.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode = WAL');

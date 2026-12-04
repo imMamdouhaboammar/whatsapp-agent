@@ -13,6 +13,7 @@
     "db:postgres": "bun run src/persistence/postgres/cli.ts",
     "ui:dev": "bun --cwd ui dev",
     "ui:build": "bun --cwd ui build",
+    "ui:shadcn": "bun --cwd ui shadcn",
     "ui:astryx": "bun --cwd ui astryx",
     "astryx": "bun --cwd ui astryx",
     "build": "bun --cwd ui build",

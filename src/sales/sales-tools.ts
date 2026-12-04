@@ -1,0 +1,182 @@
+import { isRecord } from '../mcp/records';
+import type { ToolRegistry } from '../agent/tools';
+import type { FollowUpStore } from '../agent/follow-ups';
+import type { SalesCatalogStore } from './catalog-store';
+import type { SalesPipelineStore } from './pipeline-store';
+import { isSalesStage, type SalesStage } from './types';
+
+export interface RegisterSalesToolsDeps {
+  registry: ToolRegistry;
+  brandId: string;
+  catalog: SalesCatalogStore;
+  pipeline: SalesPipelineStore;
+  followups?: FollowUpStore;
+}
+
+export function registerSalesTools({
+  registry,
+  brandId,
+  catalog,
+  pipeline,
+  followups
+}: RegisterSalesToolsDeps): void {
+  registry.register(brandId, {
+    name: 'sales.catalog_search',
+    kind: 'read',
+    scope: 'sales:read',
+    description: 'Search active brand products/services by keyword, category, or benefit',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING' },
+        limit: { type: 'INTEGER' }
+      },
+      required: ['query']
+    },
+    validate: (v): v is { query: string; limit?: number } =>
+      isRecord(v) &&
+      typeof v.query === 'string' &&
+      v.query.length <= 200 &&
+      (v.limit === undefined || (typeof v.limit === 'number' && Number.isSafeInteger(v.limit) && v.limit >= 1 && v.limit <= 20)),
+    execute: async ({ query, limit }) => ({
+      items: catalog.searchItems(brandId, query, limit ?? 5)
+    })
+  });
+
+  registry.register(brandId, {
+    name: 'sales.calculate_offer',
+    kind: 'read',
+    scope: 'sales:read',
+    description: 'Compute exact bundle pricing, anchor savings, and policy-bounded discount for SKUs',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        skus: { type: 'ARRAY', items: { type: 'STRING' } },
+        requestedDiscountPct: { type: 'INTEGER' }
+      },
+      required: ['skus']
+    },
+    validate: (v): v is { skus: string[]; requestedDiscountPct?: number } =>
+      isRecord(v) &&
+      Array.isArray(v.skus) &&
+      v.skus.length > 0 &&
+      v.skus.length <= 20 &&
+      v.skus.every((s) => typeof s === 'string' && s.trim().length > 0 && s.length <= 64) &&
+      (v.requestedDiscountPct === undefined ||
+        (typeof v.requestedDiscountPct === 'number' &&
+          Number.isSafeInteger(v.requestedDiscountPct) &&
+          v.requestedDiscountPct >= 0 &&
+          v.requestedDiscountPct <= 90)),
+    execute: async ({ skus, requestedDiscountPct }) => {
+      const config = pipeline.getConfig(brandId);
+      return catalog.computeBundleOffer(
+        brandId,
+        skus,
+        requestedDiscountPct ?? 0,
+        config.maxDiscountPct
+      );
+    }
+  });
+
+  registry.register(brandId, {
+    name: 'sales.log_deal_stage',
+    kind: 'write',
+    scope: 'sales:write',
+    description: 'Persist updated CRM deal stage, intent score, recommended SKUs, and next best action',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        chatId: { type: 'STRING' },
+        stage: {
+          type: 'STRING',
+          enum: ['discovery', 'value_framing', 'objection_handling', 'closing', 'post_sale', 'lost']
+        },
+        intentScore: { type: 'INTEGER' },
+        recommendedSkus: { type: 'ARRAY', items: { type: 'STRING' } },
+        quotedTotalCents: { type: 'INTEGER' },
+        nextBestAction: { type: 'STRING' }
+      },
+      required: ['chatId', 'stage', 'intentScore', 'nextBestAction']
+    },
+    validate: (v): v is {
+      chatId: string;
+      stage: SalesStage;
+      intentScore: number;
+      recommendedSkus?: string[];
+      quotedTotalCents?: number;
+      nextBestAction: string;
+    } =>
+      isRecord(v) &&
+      typeof v.chatId === 'string' &&
+      v.chatId.trim().length > 0 &&
+      v.chatId.length <= 128 &&
+      typeof v.stage === 'string' &&
+      isSalesStage(v.stage) &&
+      typeof v.intentScore === 'number' &&
+      Number.isSafeInteger(v.intentScore) &&
+      v.intentScore >= 0 &&
+      v.intentScore <= 100 &&
+      typeof v.nextBestAction === 'string' &&
+      v.nextBestAction.length <= 300 &&
+      (v.recommendedSkus === undefined ||
+        (Array.isArray(v.recommendedSkus) && v.recommendedSkus.every((s) => typeof s === 'string'))) &&
+      (v.quotedTotalCents === undefined ||
+        (typeof v.quotedTotalCents === 'number' && Number.isSafeInteger(v.quotedTotalCents) && v.quotedTotalCents >= 0)),
+    execute: async (input) => {
+      const existing = pipeline.getDeal(brandId, input.chatId);
+      return pipeline.upsertDeal({
+        brandId,
+        chatId: input.chatId,
+        stage: input.stage,
+        intentScore: input.intentScore,
+        detectedSignals: existing?.detectedSignals ?? [],
+        activeObjection: existing?.activeObjection,
+        recommendedSkus: input.recommendedSkus ?? existing?.recommendedSkus ?? [],
+        quotedTotalCents: input.quotedTotalCents ?? existing?.quotedTotalCents,
+        discountAppliedPct: existing?.discountAppliedPct ?? 0,
+        nextBestAction: input.nextBestAction
+      });
+    }
+  });
+
+  if (followups) {
+    registry.register(brandId, {
+      name: 'sales.schedule_followup',
+      kind: 'write',
+      scope: 'sales:write',
+      description: 'Schedule a non-spammy value-driven follow-up for a hesitant lead',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          chatId: { type: 'STRING' },
+          reason: { type: 'STRING' },
+          delayHours: { type: 'INTEGER' }
+        },
+        required: ['chatId', 'reason', 'delayHours']
+      },
+      validate: (v): v is { chatId: string; reason: string; delayHours: number } =>
+        isRecord(v) &&
+        typeof v.chatId === 'string' &&
+        v.chatId.trim().length > 0 &&
+        v.chatId.length <= 128 &&
+        typeof v.reason === 'string' &&
+        v.reason.trim().length > 0 &&
+        v.reason.length <= 300 &&
+        typeof v.delayHours === 'number' &&
+        Number.isSafeInteger(v.delayHours) &&
+        v.delayHours >= 1 &&
+        v.delayHours <= 168,
+      execute: async ({ chatId, reason, delayHours }, ctx) => {
+        const dueAt = Date.now() + delayHours * 3_600_000;
+        const triggerId = followups.schedule({
+          brandId,
+          contactId: chatId,
+          reason,
+          dueAt,
+          sourceWorkflowId: ctx.workflowId
+        });
+        return { triggerId, dueAt };
+      }
+    });
+  }
+}

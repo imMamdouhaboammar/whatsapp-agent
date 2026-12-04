@@ -1,6 +1,8 @@
 import { isRecord } from './sqlite-values';
 import type { Database } from 'bun:sqlite';
 import { scrubCredentials } from './learning-memory';
+import { defaultArabicNormalizer } from './arabic-normalizer';
+import { scoreBM25Plus } from './enterprise-memory';
 import type { ChatMessage, ConversationFold } from './types';
 
 
@@ -217,13 +219,20 @@ export class FoldRepository {
     return row ? asFold(row) : undefined;
   }
 
-  getFolds(chatId: string, tier?: 1 | 2 | 3, limit = 500): ConversationFold[] {
+  getFolds(chatId: string, tier?: 1 | 2 | 3, limit = 500, asOfTimestamp?: number): ConversationFold[] {
     const capped = Math.max(1, Math.min(500, Math.floor(limit) || 500));
+    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
     const rows = tier
-      ? this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ?
-          ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, tier, capped)
-      : this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ?
-          ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, capped);
+      ? (hasCutoff
+          ? this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ? AND created_at <= ?
+              ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, tier, asOfTimestamp, capped)
+          : this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ?
+              ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, tier, capped))
+      : (hasCutoff
+          ? this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ? AND created_at <= ?
+              ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, asOfTimestamp, capped)
+          : this.db.query(`SELECT * FROM conversation_folds WHERE chat_id = ?
+              ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, capped));
     return rows.toReversed().map(asFold);
   }
 
@@ -253,12 +262,18 @@ export class FoldRepository {
     return rows.map(asFold);
   }
 
-  getRecentFolds(chatId: string, tier: 1 | 2 | 3, limit = 20): ConversationFold[] {
+  getRecentFolds(chatId: string, tier: 1 | 2 | 3, limit = 20, asOfTimestamp?: number): ConversationFold[] {
     const capped = Math.max(1, Math.min(100, Math.floor(limit) || 20));
-    const rows = this.db.query(`
-      SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ?
-      ORDER BY created_at DESC, rowid DESC LIMIT ?
-    `).all(chatId, tier, capped);
+    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
+    const rows = hasCutoff
+      ? this.db.query(`
+          SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ? AND created_at <= ?
+          ORDER BY created_at DESC, rowid DESC LIMIT ?
+        `).all(chatId, tier, asOfTimestamp, capped)
+      : this.db.query(`
+          SELECT * FROM conversation_folds WHERE chat_id = ? AND tier = ?
+          ORDER BY created_at DESC, rowid DESC LIMIT ?
+        `).all(chatId, tier, capped);
     return rows.toReversed().map(asFold);
   }
 
@@ -312,17 +327,46 @@ export class FoldRepository {
   searchMemory(chatId: string, query: string, limit = 25): { messages: ChatMessage[]; folds: ConversationFold[] } {
     const trimmed = query.trim();
     if (!trimmed || trimmed.length > 200) return { messages: [], folds: [] };
-    const pattern = `%${trimmed.replace(/[\\%_]/g, char => `\\${char}`)}%`;
     const capped = Math.max(1, Math.min(50, Math.floor(limit) || 25));
-    const messages = this.db.query(`
-      SELECT * FROM messages WHERE chat_id = ? AND (text LIKE ? ESCAPE '\\' OR transcription LIKE ? ESCAPE '\\')
-      ORDER BY timestamp DESC, rowid DESC LIMIT ?
-    `).all(chatId, pattern, pattern, capped);
-    const folds = this.db.query(`
+    const normQuery = defaultArabicNormalizer.normalizeForSearch(trimmed);
+
+    // Fetch bounded chat-scoped candidates and rank with Arabic-aware BM25+ (plus normalized substring fallback)
+    const rawMessages = this.db.query(`
+      SELECT * FROM messages WHERE chat_id = ?
+      ORDER BY timestamp DESC, rowid DESC LIMIT 500
+    `).all(chatId).map(readMessage);
+
+    const rawFolds = this.db.query(`
       SELECT * FROM conversation_folds WHERE chat_id = ?
-        AND (summary LIKE ? ESCAPE '\\' OR topic LIKE ? ESCAPE '\\')
-      ORDER BY created_at DESC LIMIT ?
-    `).all(chatId, pattern, pattern, capped);
-    return { messages: messages.map(readMessage), folds: folds.map(asFold) };
+      ORDER BY created_at DESC LIMIT 200
+    `).all(chatId).map(asFold);
+
+    const bm25Messages = scoreBM25Plus(
+      trimmed,
+      rawMessages,
+      (m) => `${m.text} ${m.transcription ?? ''}`,
+      defaultArabicNormalizer
+    ).map((r) => r.item);
+
+    const matchedMsgs = bm25Messages.length > 0
+      ? bm25Messages.slice(0, capped)
+      : rawMessages
+          .filter((m) => defaultArabicNormalizer.normalizeForSearch(`${m.text} ${m.transcription ?? ''}`).includes(normQuery))
+          .slice(0, capped);
+
+    const bm25Folds = scoreBM25Plus(
+      trimmed,
+      rawFolds,
+      (f) => `${f.topic} ${f.summary} ${f.factsExtracted.join(' ')}`,
+      defaultArabicNormalizer
+    ).map((r) => r.item);
+
+    const matchedFolds = bm25Folds.length > 0
+      ? bm25Folds.slice(0, capped)
+      : rawFolds
+          .filter((f) => defaultArabicNormalizer.normalizeForSearch(`${f.topic} ${f.summary}`).includes(normQuery))
+          .slice(0, capped);
+
+    return { messages: matchedMsgs, folds: matchedFolds };
   }
 }

@@ -127,6 +127,15 @@ export interface TemporalAuditTrace {
   spoofedEvidence: boolean;
 }
 
+export interface SecurityAlertTrace {
+  detected: boolean;
+  severity: 'medium' | 'high';
+  categories: string[];
+  matchedPatterns: string[];
+  reason: string;
+  autoFallbackMode?: AgentMode;
+}
+
 export interface AgentDecision {
   action: AutonomyAction;
   intent: string;
@@ -144,6 +153,7 @@ export interface AgentDecision {
   externalToolCalls?: ExternalToolTrace[];
   temporalEnvelope?: TemporalEnvelopeTrace;
   temporalAudit?: TemporalAuditTrace;
+  securityAlert?: SecurityAlertTrace;
 }
 
 export interface PolicyRule {

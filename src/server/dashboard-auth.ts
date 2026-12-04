@@ -37,6 +37,18 @@ export function assertSafeDashboardBind(host: string, ownerToken: string): void 
   }
 }
 
+function resolveCookieSecurity(c: { req: { url: string; header: (name: string) => string | undefined } }): boolean {
+  const reqUrl = new URL(c.req.url);
+  const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
+  const hostHeader = forwardedHost || c.req.header('host') || reqUrl.hostname;
+  const hostname = hostHeader.startsWith('[')
+    ? hostHeader.slice(0, hostHeader.indexOf(']') + 1)
+    : hostHeader.split(':')[0] || reqUrl.hostname;
+  const isHttps = forwardedProto === 'https' || reqUrl.protocol === 'https:';
+  return isHttps || (!isLoopback(hostname) && forwardedProto !== 'http');
+}
+
 export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
@@ -93,11 +105,10 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
     const sessionId = crypto.randomUUID();
     const epoch = SESSION_EPOCH_BASE + ++sessionEpochSequence;
     sessions.set(sessionId, { expiresAt: Date.now() + SESSION_SECONDS * 1000, epoch });
-    const hostname = new URL(c.req.url).hostname;
     setCookie(c, SESSION_COOKIE, sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
-      secure: !isLoopback(hostname),
+      secure: resolveCookieSecurity(c),
       path: '/api',
       maxAge: SESSION_SECONDS
     });
@@ -108,7 +119,12 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   app.delete('/api/auth/session', (c) => {
     const cookie = getCookie(c, SESSION_COOKIE);
     if (cookie) sessions.delete(cookie);
-    deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+    deleteCookie(c, SESSION_COOKIE, {
+      path: '/api',
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: resolveCookieSecurity(c)
+    });
     c.header('Cache-Control', 'no-store');
     return c.json({ authenticated: false });
   });
@@ -119,6 +135,7 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
     '/api/funnel/',
     '/api/brands/',
     '/api/agent/',
+    '/api/health',
     '/api/healthz',
     '/api/readyz'
   ];

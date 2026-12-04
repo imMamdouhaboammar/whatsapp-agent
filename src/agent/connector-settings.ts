@@ -1,10 +1,11 @@
 import {Database} from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
+import {resolveDataPath} from '../domain/data-dir';
 
 export class ConnectorSettings {
  private db:Database;
- constructor({dbPath='./data/agent-connectors.sqlite'}:{dbPath?:string}={}) {
+ constructor({dbPath=resolveDataPath('agent-connectors.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode = WAL');

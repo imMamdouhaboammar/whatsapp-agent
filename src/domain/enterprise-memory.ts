@@ -1,0 +1,1084 @@
+/**
+ * Enterprise Agentic Memory Engine
+ *
+ * Inspired by Dhakira (https://github.com/h9-tec/Dhakira).
+ * Combines:
+ *  - Dialect-aware Arabic normalization & token compression
+ *  - AUDN consolidation cycle (Add / Update / Delete / Noop) with zero-LLM fast path
+ *  - Temporal Entity-Relationship Knowledge Graph
+ *  - Zero-LLM Hybrid Retrieval (BM25+ + Graph + optional Vector) with RRF Fusion
+ *  - Bounded O(1) Semantic Extraction Cache
+ *  - Fail-closed credential screening & brand/scope isolation
+ */
+
+import { createHash } from 'node:crypto';
+import type { Database } from 'bun:sqlite';
+import { type ArabicNormalizer, type ArabicDialect, defaultArabicNormalizer } from './arabic-normalizer';
+import { scrubCredentials } from './credential-scrubber';
+import { RedisMemoryCache } from './redis-cache';
+import { isRecord } from './sqlite-values';
+import { containsSensitiveCredentials } from './user-memory';
+
+export type MemoryScope = 'contact' | 'chat' | 'agent' | 'brand';
+export type FactCategory = 'fact' | 'preference' | 'entity' | 'event' | 'procedure';
+export type EntityType = 'person' | 'place' | 'org' | 'product' | 'concept' | 'event';
+export type AUDNAction = 'ADD' | 'UPDATE' | 'DELETE' | 'NOOP';
+
+export interface EnterpriseMemoryRecord {
+  id: string;
+  brandId: string;
+  scope: MemoryScope;
+  scopeId: string;
+  text: string;
+  textOriginal: string;
+  contentHash: string;
+  category: FactCategory;
+  dialect: ArabicDialect;
+  confidence: number;
+  sourceMessageId?: string;
+  metadata: Record<string, unknown>;
+  accessCount: number;
+  lastAccessedAt?: number;
+  expiresAt?: number;
+  isDeleted: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryEntity {
+  id: string;
+  brandId: string;
+  scopeId: string;
+  name: string;
+  nameNormalized: string;
+  entityType: EntityType;
+  summary?: string;
+  metadata: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryRelationship {
+  id: string;
+  brandId: string;
+  scopeId: string;
+  sourceEntityId: string;
+  targetEntityId: string;
+  relation: string;
+  confidence: number;
+  sourceMessageId?: string;
+  validFrom: number;
+  validUntil?: number;
+  isValid: boolean;
+  createdAt: number;
+}
+
+export interface AUDNDecision {
+  action: AUDNAction;
+  targetId?: string;
+  mergedText?: string;
+  reason: string;
+  usedLlm: boolean;
+  memory?: EnterpriseMemoryRecord;
+}
+
+export interface ConsolidateMemoryInput {
+  brandId?: string;
+  scope?: MemoryScope;
+  scopeId: string;
+  text: string;
+  category?: FactCategory;
+  confidence?: number;
+  sourceMessageId?: string;
+  expiresAt?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export type AUDNResolver = (
+  newFact: string,
+  candidates: Array<{ id: string; text: string; similarity: number }>
+) => Promise<{ action: AUDNAction; targetId?: string; mergedText?: string; reason?: string }>;
+
+export type EmbeddingProvider = (text: string) => Promise<number[]> | number[];
+
+export interface HybridSearchResult {
+  record: EnterpriseMemoryRecord;
+  score: number;
+  sources: Array<'bm25' | 'graph' | 'vector'>;
+}
+
+export interface GraphNeighborhood {
+  entities: MemoryEntity[];
+  relationships: MemoryRelationship[];
+}
+
+export interface SemanticCacheOptions {
+  maxEntries?: number;
+  ttlMs?: number;
+}
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+/**
+ * Bounded O(1) FIFO/LRU semantic cache for extraction and consolidation calls.
+ */
+export class SemanticMemoryCache<T = unknown> {
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly entries = new Map<string, CacheEntry<T>>();
+
+  constructor(options: SemanticCacheOptions = {}) {
+    this.maxEntries = Math.max(16, options.maxEntries ?? 512);
+    this.ttlMs = Math.max(1000, options.ttlMs ?? 30 * 60 * 1000);
+  }
+
+  private makeKey(input: string): string {
+    return createHash('sha256').update(input).digest('hex');
+  }
+
+  get(input: string, now = Date.now()): T | undefined {
+    const key = this.makeKey(input);
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (now > entry.expiresAt) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    // Refresh insertion order for O(1) LRU
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry.value;
+  }
+
+  set(input: string, value: T, now = Date.now()): void {
+    const key = this.makeKey(input);
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    } else if (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.entries.delete(oldestKey);
+      }
+    }
+    this.entries.set(key, { value, expiresAt: now + this.ttlMs });
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
+export interface BM25ScoredItem<T> {
+  item: T;
+  score: number;
+}
+
+/**
+ * Stateless Arabic-aware BM25+ ranker over arbitrary document collections.
+ */
+export function scoreBM25Plus<T>(
+  query: string,
+  documents: ReadonlyArray<T>,
+  extractText: (doc: T) => string,
+  normalizer: ArabicNormalizer = defaultArabicNormalizer,
+  k1 = 1.5,
+  b = 0.75,
+  delta = 1.0
+): BM25ScoredItem<T>[] {
+  const queryTokens = normalizer.tokenizeForSearch(query);
+  if (queryTokens.length === 0 || documents.length === 0) return [];
+
+  const uniqueQueryTokens = Array.from(new Set(queryTokens));
+  const docTokensList = documents.map((doc) => normalizer.tokenizeForSearch(extractText(doc)));
+  const totalLen = docTokensList.reduce((acc, tokens) => acc + tokens.length, 0);
+  const avgDocLen = totalLen > 0 ? totalLen / docTokensList.length : 1;
+
+  const docFreq = new Map<string, number>();
+  for (const tokens of docTokensList) {
+    const seen = new Set(tokens);
+    for (const q of uniqueQueryTokens) {
+      if (seen.has(q)) {
+        docFreq.set(q, (docFreq.get(q) ?? 0) + 1);
+      }
+    }
+  }
+
+  const N = documents.length;
+  const scored: BM25ScoredItem<T>[] = [];
+
+  for (let i = 0; i < documents.length; i++) {
+    const tokens = docTokensList[i] ?? [];
+    if (tokens.length === 0) continue;
+
+    const tfMap = new Map<string, number>();
+    for (const t of tokens) {
+      tfMap.set(t, (tfMap.get(t) ?? 0) + 1);
+    }
+
+    let score = 0;
+    const lenNorm = 1 - b + b * (tokens.length / avgDocLen);
+
+    for (const q of uniqueQueryTokens) {
+      const tf = tfMap.get(q) ?? 0;
+      if (tf === 0) continue;
+      const df = docFreq.get(q) ?? 0;
+      const idf = Math.log((N - df + 0.5) / (df + 0.5) + 1);
+      const tfComponent = ((tf * (k1 + 1)) / (tf + k1 * lenNorm)) + delta;
+      score += idf * tfComponent;
+    }
+
+    if (score > 0) {
+      const doc = documents[i];
+      if (doc !== undefined) {
+        scored.push({ item: doc, score });
+      }
+    }
+  }
+
+  scored.sort((a, bItem) => bItem.score - a.score);
+  return scored;
+}
+
+/**
+ * Fast lexical similarity (token Jaccard + character trigram Dice) in [0, 1].
+ */
+export function computeLexicalSimilarity(
+  a: string,
+  b: string,
+  normalizer: ArabicNormalizer = defaultArabicNormalizer
+): number {
+  const normA = normalizer.normalizeForSearch(a);
+  const normB = normalizer.normalizeForSearch(b);
+  if (!normA || !normB) return 0;
+  if (normA === normB) return 1;
+
+  const tokensA = new Set(normalizer.tokenizeForSearch(normA));
+  const tokensB = new Set(normalizer.tokenizeForSearch(normB));
+
+  let tokenIntersection = 0;
+  for (const t of tokensA) {
+    if (tokensB.has(t)) tokenIntersection++;
+  }
+  const tokenUnion = tokensA.size + tokensB.size - tokenIntersection;
+  const jaccard = tokenUnion > 0 ? tokenIntersection / tokenUnion : 0;
+
+  const trigramsA = extractTrigrams(normA);
+  const trigramsB = extractTrigrams(normB);
+  let trigramIntersection = 0;
+  for (const g of trigramsA) {
+    if (trigramsB.has(g)) trigramIntersection++;
+  }
+  const trigramTotal = trigramsA.size + trigramsB.size;
+  const dice = trigramTotal > 0 ? (2 * trigramIntersection) / trigramTotal : 0;
+
+  return 0.55 * jaccard + 0.45 * dice;
+}
+
+function extractTrigrams(text: string): Set<string> {
+  const padded = `  ${text}  `;
+  const set = new Set<string>();
+  for (let i = 0; i <= padded.length - 3; i++) {
+    set.add(padded.slice(i, i + 3));
+  }
+  return set;
+}
+
+const NEGATION_TOKENS = new Set([
+  'لا', 'لم', 'لن', 'ليس', 'ليست', 'غير', 'مش', 'مفيش', 'بدون', 'الغاء',
+  'not', 'no', 'never', 'neither', 'without', 'cancel', 'cancelled', 'canceled',
+]);
+
+function countNegations(tokens: ReadonlyArray<string>): number {
+  let count = 0;
+  for (const t of tokens) {
+    if (NEGATION_TOKENS.has(t)) count++;
+  }
+  return count;
+}
+
+function cosineSimilarity(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    dot += va * vb;
+    normA += va * va;
+    normB += vb * vb;
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
+}
+
+function parseJsonRecord(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'string' || !raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function asMemoryScope(value: unknown): MemoryScope {
+  if (value === 'contact' || value === 'chat' || value === 'agent' || value === 'brand') return value;
+  return 'contact';
+}
+
+function asFactCategory(value: unknown): FactCategory {
+  if (value === 'fact' || value === 'preference' || value === 'entity' || value === 'event' || value === 'procedure') return value;
+  return 'fact';
+}
+
+function asEntityType(value: unknown): EntityType {
+  if (value === 'person' || value === 'place' || value === 'org' || value === 'product' || value === 'concept' || value === 'event') return value;
+  return 'concept';
+}
+
+function asArabicDialect(value: unknown): ArabicDialect {
+  const allowed: ArabicDialect[] = ['MSA', 'Gulf', 'Egyptian', 'Levantine', 'Maghrebi', 'English', 'Mixed', 'Unknown'];
+  return allowed.find((d) => d === value) ?? 'Unknown';
+}
+
+function readMemoryRow(row: unknown): EnterpriseMemoryRecord {
+  if (!isRecord(row)) throw new Error('Invalid enterprise_memories row');
+  const {
+    id, brand_id, scope, scope_id, text_normalized, text_original, content_hash,
+    category, dialect, confidence, source_message_id, metadata_json,
+    access_count, last_accessed_at, expires_at, is_deleted, created_at, updated_at,
+  } = row;
+  if (
+    typeof id !== 'string' || typeof brand_id !== 'string' || typeof scope_id !== 'string' ||
+    typeof text_normalized !== 'string' || typeof text_original !== 'string' || typeof content_hash !== 'string' ||
+    typeof confidence !== 'number' || typeof access_count !== 'number' ||
+    typeof is_deleted !== 'number' || typeof created_at !== 'number' || typeof updated_at !== 'number'
+  ) {
+    throw new Error('Corrupt enterprise_memories row');
+  }
+  return {
+    id,
+    brandId: brand_id,
+    scope: asMemoryScope(scope),
+    scopeId: scope_id,
+    text: text_normalized,
+    textOriginal: text_original,
+    contentHash: content_hash,
+    category: asFactCategory(category),
+    dialect: asArabicDialect(dialect),
+    confidence,
+    sourceMessageId: typeof source_message_id === 'string' ? source_message_id : undefined,
+    metadata: parseJsonRecord(metadata_json),
+    accessCount: access_count,
+    lastAccessedAt: typeof last_accessed_at === 'number' ? last_accessed_at : undefined,
+    expiresAt: typeof expires_at === 'number' ? expires_at : undefined,
+    isDeleted: is_deleted === 1,
+    createdAt: created_at,
+    updatedAt: updated_at,
+  };
+}
+
+function readEntityRow(row: unknown): MemoryEntity {
+  if (!isRecord(row)) throw new Error('Invalid memory_entities row');
+  const { id, brand_id, scope_id, name, name_normalized, entity_type, summary, metadata_json, created_at, updated_at } = row;
+  if (
+    typeof id !== 'string' || typeof brand_id !== 'string' || typeof scope_id !== 'string' ||
+    typeof name !== 'string' || typeof name_normalized !== 'string' ||
+    typeof created_at !== 'number' || typeof updated_at !== 'number'
+  ) {
+    throw new Error('Corrupt memory_entities row');
+  }
+  return {
+    id,
+    brandId: brand_id,
+    scopeId: scope_id,
+    name,
+    nameNormalized: name_normalized,
+    entityType: asEntityType(entity_type),
+    summary: typeof summary === 'string' ? summary : undefined,
+    metadata: parseJsonRecord(metadata_json),
+    createdAt: created_at,
+    updatedAt: updated_at,
+  };
+}
+
+function readRelationshipRow(row: unknown): MemoryRelationship {
+  if (!isRecord(row)) throw new Error('Invalid memory_relationships row');
+  const {
+    id, brand_id, scope_id, source_entity_id, target_entity_id, relation,
+    confidence, source_message_id, valid_from, valid_until, is_valid, created_at,
+  } = row;
+  if (
+    typeof id !== 'string' || typeof brand_id !== 'string' || typeof scope_id !== 'string' ||
+    typeof source_entity_id !== 'string' || typeof target_entity_id !== 'string' || typeof relation !== 'string' ||
+    typeof confidence !== 'number' || typeof valid_from !== 'number' || typeof is_valid !== 'number' ||
+    typeof created_at !== 'number'
+  ) {
+    throw new Error('Corrupt memory_relationships row');
+  }
+  return {
+    id,
+    brandId: brand_id,
+    scopeId: scope_id,
+    sourceEntityId: source_entity_id,
+    targetEntityId: target_entity_id,
+    relation,
+    confidence,
+    sourceMessageId: typeof source_message_id === 'string' ? source_message_id : undefined,
+    validFrom: valid_from,
+    validUntil: typeof valid_until === 'number' ? valid_until : undefined,
+    isValid: is_valid === 1,
+    createdAt: created_at,
+  };
+}
+
+export class EnterpriseMemoryStore {
+  private readonly normalizer: ArabicNormalizer;
+  private readonly cache: SemanticMemoryCache<AUDNDecision>;
+  private readonly redisCache: RedisMemoryCache;
+  private readonly similarityThreshold = 0.45;
+  private readonly duplicateThreshold = 0.90;
+
+  constructor(private readonly db: Database, normalizer?: ArabicNormalizer, redisCache?: RedisMemoryCache) {
+    this.normalizer = normalizer ?? defaultArabicNormalizer;
+    this.cache = new SemanticMemoryCache<AUDNDecision>();
+    this.redisCache = redisCache ?? new RedisMemoryCache();
+    this.initSchema();
+  }
+
+  private initSchema(): void {
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS enterprise_memories (
+        id TEXT PRIMARY KEY,
+        brand_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        text_normalized TEXT NOT NULL,
+        text_original TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'fact',
+        dialect TEXT NOT NULL DEFAULT 'Unknown',
+        confidence REAL NOT NULL DEFAULT 1.0,
+        source_message_id TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        access_count INTEGER NOT NULL DEFAULT 0,
+        last_accessed_at INTEGER,
+        expires_at INTEGER,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_scope ON enterprise_memories(brand_id, scope, scope_id, is_deleted);');
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_hash ON enterprise_memories(brand_id, scope, scope_id, content_hash);');
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS memory_entities (
+        id TEXT PRIMARY KEY,
+        brand_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_normalized TEXT NOT NULL,
+        entity_type TEXT NOT NULL DEFAULT 'concept',
+        summary TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(brand_id, scope_id, name_normalized)
+      );
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_entities_lookup ON memory_entities(brand_id, scope_id, name_normalized);');
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS memory_relationships (
+        id TEXT PRIMARY KEY,
+        brand_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        source_entity_id TEXT NOT NULL REFERENCES memory_entities(id),
+        target_entity_id TEXT NOT NULL REFERENCES memory_entities(id),
+        relation TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        source_message_id TEXT,
+        valid_from INTEGER NOT NULL,
+        valid_until INTEGER,
+        is_valid INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_source ON memory_relationships(brand_id, scope_id, source_entity_id, is_valid);');
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_target ON memory_relationships(brand_id, scope_id, target_entity_id, is_valid);');
+  }
+
+  private hashContent(brandId: string, scope: MemoryScope, scopeId: string, normalized: string): string {
+    return createHash('sha256').update(`${brandId}:${scope}:${scopeId}:${normalized}`).digest('hex');
+  }
+
+  /**
+   * AUDN Consolidation Cycle (Add / Update / Delete / Noop).
+   * Skips LLM calls when exact hash matches or max similarity < 0.45 or >= 0.90.
+   */
+  async consolidateMemory(
+    input: ConsolidateMemoryInput,
+    options: { resolver?: AUDNResolver; now?: number } = {}
+  ): Promise<AUDNDecision> {
+    const brandId = input.brandId ?? 'default';
+    const scope = input.scope ?? 'contact';
+    const scopeId = input.scopeId.trim();
+    if (!scopeId) throw new Error('scopeId is required');
+
+    const rawText = input.text.trim();
+    if (!rawText || rawText.length > 2000) {
+      throw new Error('Memory text must be between 1 and 2000 characters');
+    }
+
+    // Fail-closed credential interception
+    if (containsSensitiveCredentials(rawText)) {
+      return { action: 'NOOP', reason: 'Rejected: sensitive credentials detected', usedLlm: false };
+    }
+    const scrubbed = scrubCredentials(rawText);
+    if (scrubbed.includes('[REDACTED_CREDENTIAL]')) {
+      return { action: 'NOOP', reason: 'Rejected: redacted credential pattern detected', usedLlm: false };
+    }
+
+    const now = options.now ?? Date.now();
+    const { dialect } = this.normalizer.detectDialect(scrubbed);
+    const textOriginal = this.normalizer.normalizeForStorage(scrubbed);
+    const textNormalized = this.normalizer.normalizeForSearch(scrubbed);
+    const contentHash = this.hashContent(brandId, scope, scopeId, textNormalized);
+
+    // 1. O(1) exact duplicate check
+    const exactRow = this.db.query(`
+      SELECT * FROM enterprise_memories
+      WHERE brand_id = ? AND scope = ? AND scope_id = ? AND content_hash = ? AND is_deleted = 0
+      LIMIT 1
+    `).get(brandId, scope, scopeId, contentHash);
+    if (exactRow) {
+      return {
+        action: 'NOOP',
+        targetId: readMemoryRow(exactRow).id,
+        reason: 'Exact normalized memory already exists',
+        usedLlm: false,
+      };
+    }
+
+    // 2. Semantic cache lookup (L1 in-memory -> L2 Redis if configured)
+    const cacheKey = `${brandId}:${scope}:${scopeId}:${contentHash}`;
+    const cached = this.cache.get(cacheKey, now);
+    if (cached) return cached;
+    if (this.redisCache.isConfigured) {
+      const l2 = await this.redisCache.getJson(cacheKey);
+      if (isRecord(l2) && (l2.action === 'ADD' || l2.action === 'UPDATE' || l2.action === 'DELETE' || l2.action === 'NOOP') && typeof l2.reason === 'string' && typeof l2.usedLlm === 'boolean') {
+        const decision: AUDNDecision = {
+          action: l2.action,
+          targetId: typeof l2.targetId === 'string' ? l2.targetId : undefined,
+          mergedText: typeof l2.mergedText === 'string' ? l2.mergedText : undefined,
+          reason: l2.reason,
+          usedLlm: l2.usedLlm,
+        };
+        this.cache.set(cacheKey, decision, now);
+        return decision;
+      }
+    }
+
+    // 3. Find similar existing memories in scope
+    const existing = this.getMemories({ brandId, scope, scopeId, limit: 200, now });
+    const scoredCandidates = existing
+      .map((rec) => ({
+        record: rec,
+        similarity: computeLexicalSimilarity(textNormalized, rec.text, this.normalizer),
+      }))
+      .filter((item) => item.similarity > 0.15)
+      .toSorted((a, b) => b.similarity - a.similarity)
+      .slice(0, 5);
+
+    const maxSim = scoredCandidates[0]?.similarity ?? 0;
+
+    // 4. Zero-LLM fast paths
+    if (maxSim < this.similarityThreshold) {
+      const created = this.insertMemory({
+        brandId, scope, scopeId, textNormalized, textOriginal, contentHash,
+        category: input.category ?? 'fact', dialect,
+        confidence: input.confidence ?? 1.0,
+        sourceMessageId: input.sourceMessageId,
+        expiresAt: input.expiresAt,
+        metadata: input.metadata ?? {},
+        now,
+      });
+      const decision: AUDNDecision = {
+        action: 'ADD',
+        targetId: created.id,
+        reason: `Novel fact (max similarity ${maxSim.toFixed(3)} < ${this.similarityThreshold})`,
+        usedLlm: false,
+        memory: created,
+      };
+      this.cache.set(cacheKey, decision, now);
+      if (this.redisCache.isConfigured) {
+        await this.redisCache.setJson(cacheKey, decision);
+      }
+      return decision;
+    }
+
+    const topCandidate = scoredCandidates[0];
+    const polarityMismatch = topCandidate
+      ? countNegations(this.normalizer.tokenizeForSearch(textNormalized)) !==
+        countNegations(this.normalizer.tokenizeForSearch(topCandidate.record.text))
+      : false;
+    if (maxSim >= this.duplicateThreshold && topCandidate && !polarityMismatch) {
+      const decision: AUDNDecision = {
+        action: 'NOOP',
+        targetId: topCandidate.record.id,
+        reason: `Near-duplicate (similarity ${maxSim.toFixed(3)} >= ${this.duplicateThreshold})`,
+        usedLlm: false,
+      };
+      this.cache.set(cacheKey, decision, now);
+      if (this.redisCache.isConfigured) {
+        await this.redisCache.setJson(cacheKey, decision);
+      }
+      return decision;
+    }
+
+    // 5. Mid-band conflict resolution (optional LLM resolver or deterministic update)
+    let resolved: { action: AUDNAction; targetId?: string; mergedText?: string; reason?: string };
+    let usedLlm = false;
+    if (options.resolver) {
+      usedLlm = true;
+      resolved = await options.resolver(
+        textOriginal,
+        scoredCandidates.map((c) => ({ id: c.record.id, text: c.record.textOriginal, similarity: c.similarity }))
+      );
+    } else if (topCandidate) {
+      resolved = {
+        action: 'UPDATE',
+        targetId: topCandidate.record.id,
+        mergedText: textOriginal,
+        reason: `Deterministic update for overlapping fact (similarity ${maxSim.toFixed(3)})`,
+      };
+    } else {
+      resolved = { action: 'ADD', reason: 'Fallback add' };
+    }
+
+    const decision = this.applyAudnDecision(resolved, {
+      brandId, scope, scopeId, textNormalized, textOriginal, contentHash,
+      category: input.category ?? 'fact', dialect,
+      confidence: input.confidence ?? 1.0,
+      sourceMessageId: input.sourceMessageId,
+      expiresAt: input.expiresAt,
+      metadata: input.metadata ?? {},
+      now,
+      usedLlm,
+    });
+
+    this.cache.set(cacheKey, decision, now);
+    return decision;
+  }
+
+  private applyAudnDecision(
+    resolved: { action: AUDNAction; targetId?: string; mergedText?: string; reason?: string },
+    ctx: {
+      brandId: string;
+      scope: MemoryScope;
+      scopeId: string;
+      textNormalized: string;
+      textOriginal: string;
+      contentHash: string;
+      category: FactCategory;
+      dialect: ArabicDialect;
+      confidence: number;
+      sourceMessageId?: string;
+      expiresAt?: number;
+      metadata: Record<string, unknown>;
+      now: number;
+      usedLlm: boolean;
+    }
+  ): AUDNDecision {
+    if (resolved.action === 'UPDATE' && resolved.targetId) {
+      const mergedOrig = this.normalizer.normalizeForStorage(scrubCredentials(resolved.mergedText ?? ctx.textOriginal));
+      const mergedNorm = this.normalizer.normalizeForSearch(mergedOrig);
+      const mergedHash = this.hashContent(ctx.brandId, ctx.scope, ctx.scopeId, mergedNorm);
+      const res = this.db.run(`
+        UPDATE enterprise_memories
+        SET text_normalized = ?, text_original = ?, content_hash = ?, dialect = ?, confidence = ?, updated_at = ?
+        WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
+      `, [mergedNorm, mergedOrig, mergedHash, ctx.dialect, ctx.confidence, ctx.now, resolved.targetId, ctx.brandId, ctx.scope, ctx.scopeId]);
+
+      if (res.changes > 0) {
+        const updated = this.getMemoryById(resolved.targetId);
+        return {
+          action: 'UPDATE',
+          targetId: resolved.targetId,
+          mergedText: mergedOrig,
+          reason: resolved.reason ?? 'Updated existing memory',
+          usedLlm: ctx.usedLlm,
+          memory: updated,
+        };
+      }
+    }
+
+    if (resolved.action === 'DELETE' && resolved.targetId) {
+      this.db.run(`
+        UPDATE enterprise_memories SET is_deleted = 1, updated_at = ?
+        WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ?
+      `, [ctx.now, resolved.targetId, ctx.brandId, ctx.scope, ctx.scopeId]);
+      return {
+        action: 'DELETE',
+        targetId: resolved.targetId,
+        reason: resolved.reason ?? 'Invalidated existing memory',
+        usedLlm: ctx.usedLlm,
+      };
+    }
+
+    if (resolved.action === 'NOOP') {
+      return {
+        action: 'NOOP',
+        targetId: resolved.targetId,
+        reason: resolved.reason ?? 'No operation needed',
+        usedLlm: ctx.usedLlm,
+      };
+    }
+
+    const created = this.insertMemory(ctx);
+    return {
+      action: 'ADD',
+      targetId: created.id,
+      reason: resolved.reason ?? 'Added new memory',
+      usedLlm: ctx.usedLlm,
+      memory: created,
+    };
+  }
+
+  private insertMemory(ctx: {
+    brandId: string;
+    scope: MemoryScope;
+    scopeId: string;
+    textNormalized: string;
+    textOriginal: string;
+    contentHash: string;
+    category: FactCategory;
+    dialect: ArabicDialect;
+    confidence: number;
+    sourceMessageId?: string;
+    expiresAt?: number;
+    metadata: Record<string, unknown>;
+    now: number;
+  }): EnterpriseMemoryRecord {
+    const id = crypto.randomUUID();
+    const confidence = Math.max(0, Math.min(1, Number.isFinite(ctx.confidence) ? ctx.confidence : 1));
+    this.db.run(`
+      INSERT INTO enterprise_memories (
+        id, brand_id, scope, scope_id, text_normalized, text_original, content_hash,
+        category, dialect, confidence, source_message_id, metadata_json,
+        access_count, last_accessed_at, expires_at, is_deleted, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 0, ?, ?)
+    `, [
+      id, ctx.brandId, ctx.scope, ctx.scopeId, ctx.textNormalized, ctx.textOriginal, ctx.contentHash,
+      ctx.category, ctx.dialect, confidence, ctx.sourceMessageId ?? null, JSON.stringify(ctx.metadata),
+      ctx.expiresAt ?? null, ctx.now, ctx.now,
+    ]);
+    const inserted = this.getMemoryById(id);
+    if (!inserted) throw new Error('Failed to read back inserted enterprise memory');
+    return inserted;
+  }
+
+  getMemoryById(id: string): EnterpriseMemoryRecord | undefined {
+    const row = this.db.query('SELECT * FROM enterprise_memories WHERE id = ? LIMIT 1').get(id);
+    return row ? readMemoryRow(row) : undefined;
+  }
+
+  getMemories(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    limit?: number;
+    now?: number;
+  }): EnterpriseMemoryRecord[] {
+    const brandId = params.brandId ?? 'default';
+    const scope = params.scope ?? 'contact';
+    const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? 100)));
+    const now = params.now ?? Date.now();
+    const rows = this.db.query(`
+      SELECT * FROM enterprise_memories
+      WHERE brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
+        AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY updated_at DESC, created_at DESC LIMIT ?
+    `).all(brandId, scope, params.scopeId, now, limit);
+    return rows.map(readMemoryRow);
+  }
+
+  deleteMemory(brandId: string, scope: MemoryScope, scopeId: string, id: string, now = Date.now()): boolean {
+    const res = this.db.run(`
+      UPDATE enterprise_memories SET is_deleted = 1, updated_at = ?
+      WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
+    `, [now, id, brandId, scope, scopeId]);
+    return res.changes > 0;
+  }
+
+  // --- Temporal Entity & Relationship Knowledge Graph ---
+
+  upsertEntity(input: {
+    brandId?: string;
+    scopeId: string;
+    name: string;
+    entityType?: EntityType;
+    summary?: string;
+    metadata?: Record<string, unknown>;
+    now?: number;
+  }): MemoryEntity {
+    const brandId = input.brandId ?? 'default';
+    const cleanName = scrubCredentials(input.name.trim());
+    if (!cleanName || containsSensitiveCredentials(cleanName)) {
+      throw new Error('Invalid or sensitive entity name');
+    }
+    const nameNormalized = this.normalizer.normalizeForSearch(cleanName);
+    const now = input.now ?? Date.now();
+    const entityType = input.entityType ?? 'concept';
+
+    const existing = this.db.query(`
+      SELECT * FROM memory_entities
+      WHERE brand_id = ? AND scope_id = ? AND name_normalized = ? LIMIT 1
+    `).get(brandId, input.scopeId, nameNormalized);
+
+    if (existing) {
+      const entity = readEntityRow(existing);
+      this.db.run(`
+        UPDATE memory_entities
+        SET name = ?, entity_type = ?, summary = COALESCE(?, summary), metadata_json = ?, updated_at = ?
+        WHERE id = ?
+      `, [cleanName, entityType, input.summary ?? null, JSON.stringify({ ...entity.metadata, ...input.metadata }), now, entity.id]);
+      const updated = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(entity.id);
+      return readEntityRow(updated);
+    }
+
+    const id = crypto.randomUUID();
+    this.db.run(`
+      INSERT INTO memory_entities (id, brand_id, scope_id, name, name_normalized, entity_type, summary, metadata_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [id, brandId, input.scopeId, cleanName, nameNormalized, entityType, input.summary ?? null, JSON.stringify(input.metadata ?? {}), now, now]);
+    const inserted = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(id);
+    return readEntityRow(inserted);
+  }
+
+  addRelationship(input: {
+    brandId?: string;
+    scopeId: string;
+    sourceEntityId: string;
+    targetEntityId: string;
+    relation: string;
+    confidence?: number;
+    sourceMessageId?: string;
+    validFrom?: number;
+  }): MemoryRelationship {
+    const brandId = input.brandId ?? 'default';
+    const relation = scrubCredentials(input.relation.trim());
+    if (!relation) throw new Error('Relation cannot be empty');
+    const now = input.validFrom ?? Date.now();
+    const confidence = Math.max(0, Math.min(1, input.confidence ?? 1));
+    const id = crypto.randomUUID();
+
+    this.db.run(`
+      INSERT INTO memory_relationships (
+        id, brand_id, scope_id, source_entity_id, target_entity_id, relation,
+        confidence, source_message_id, valid_from, valid_until, is_valid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?)
+    `, [id, brandId, input.scopeId, input.sourceEntityId, input.targetEntityId, relation, confidence, input.sourceMessageId ?? null, now, now]);
+
+    const row = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(id);
+    return readRelationshipRow(row);
+  }
+
+  invalidateRelationship(brandId: string, scopeId: string, relationshipId: string, validUntil = Date.now()): boolean {
+    const res = this.db.run(`
+      UPDATE memory_relationships SET is_valid = 0, valid_until = ?
+      WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
+    `, [validUntil, relationshipId, brandId, scopeId]);
+    return res.changes > 0;
+  }
+
+  getEntityNeighbors(
+    brandId: string,
+    scopeId: string,
+    query: string,
+    depth = 2,
+    limit = 30
+  ): GraphNeighborhood {
+    const boundedDepth = Math.max(1, Math.min(3, Math.floor(depth)));
+    const boundedLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    const tokens = this.normalizer.tokenizeForSearch(query);
+    if (tokens.length === 0) return { entities: [], relationships: [] };
+
+    const allEntities = this.db.query(`
+      SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? LIMIT 200
+    `).all(brandId, scopeId).map(readEntityRow);
+
+    const seedEntities = allEntities.filter((e) =>
+      tokens.some((tok) => e.nameNormalized.includes(tok) || tok.includes(e.nameNormalized))
+    );
+    if (seedEntities.length === 0) return { entities: [], relationships: [] };
+
+    const entityById = new Map(allEntities.map((e) => [e.id, e]));
+    const visitedIds = new Set<string>(seedEntities.map((e) => e.id));
+    const collectedRels = new Map<string, MemoryRelationship>();
+    let frontier = seedEntities.map((e) => e.id);
+
+    for (let d = 0; d < boundedDepth && frontier.length > 0 && visitedIds.size < boundedLimit; d++) {
+      const nextFrontier: string[] = [];
+      for (const eid of frontier) {
+        const rels = this.db.query(`
+          SELECT * FROM memory_relationships
+          WHERE brand_id = ? AND scope_id = ? AND is_valid = 1
+            AND (source_entity_id = ? OR target_entity_id = ?)
+          LIMIT 25
+        `).all(brandId, scopeId, eid, eid).map(readRelationshipRow);
+
+        for (const rel of rels) {
+          collectedRels.set(rel.id, rel);
+          const neighborId = rel.sourceEntityId === eid ? rel.targetEntityId : rel.sourceEntityId;
+          if (!visitedIds.has(neighborId) && entityById.has(neighborId) && visitedIds.size < boundedLimit) {
+            visitedIds.add(neighborId);
+            nextFrontier.push(neighborId);
+          }
+        }
+      }
+      frontier = nextFrontier;
+    }
+
+    const entities: MemoryEntity[] = [];
+    for (const id of visitedIds) {
+      const ent = entityById.get(id);
+      if (ent) entities.push(ent);
+    }
+    return { entities, relationships: Array.from(collectedRels.values()) };
+  }
+
+  // --- Zero-LLM Hybrid Retrieval with Reciprocal Rank Fusion (RRF) ---
+
+  async search(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    query: string;
+    limit?: number;
+    embedder?: EmbeddingProvider;
+    now?: number;
+  }): Promise<HybridSearchResult[]> {
+    const brandId = params.brandId ?? 'default';
+    const scope = params.scope ?? 'contact';
+    const limit = Math.max(1, Math.min(50, Math.floor(params.limit ?? 10)));
+    const now = params.now ?? Date.now();
+    const query = params.query.trim();
+    if (!query) return [];
+
+    const records = this.getMemories({ brandId, scope, scopeId: params.scopeId, limit: 300, now });
+    if (records.length === 0) return [];
+
+    const fetchLimit = limit * 2;
+
+    // Channel 1: Arabic-aware BM25+
+    const bm25Ranked = scoreBM25Plus(query, records, (r) => r.text, this.normalizer).slice(0, fetchLimit);
+
+    // Channel 2: Knowledge Graph traversal -> linked entity names -> matching memories
+    const graphNeighborhood = this.getEntityNeighbors(brandId, params.scopeId, query, 2, 20);
+    const graphTokens = graphNeighborhood.entities.map((e) => e.nameNormalized).filter(Boolean);
+    const graphRanked: BM25ScoredItem<EnterpriseMemoryRecord>[] = [];
+    if (graphTokens.length > 0) {
+      for (const rec of records) {
+        let hits = 0;
+        for (const gt of graphTokens) {
+          if (rec.text.includes(gt)) hits++;
+        }
+        if (hits > 0) graphRanked.push({ item: rec, score: hits });
+      }
+      graphRanked.sort((a, b) => b.score - a.score);
+    }
+
+    // Channel 3: Optional Vector embedding similarity
+    const vectorRanked: BM25ScoredItem<EnterpriseMemoryRecord>[] = [];
+    if (params.embedder) {
+      const normQuery = this.normalizer.normalizeForSearch(query);
+      const queryVec = await params.embedder(normQuery);
+      for (const rec of records) {
+        const recVec = await params.embedder(rec.text);
+        const sim = cosineSimilarity(queryVec, recVec);
+        if (sim > 0.1) vectorRanked.push({ item: rec, score: sim });
+      }
+      vectorRanked.sort((a, b) => b.score - a.score);
+    }
+
+    // Reciprocal Rank Fusion (k = 60)
+    const k = 60;
+    const fusedMap = new Map<string, { record: EnterpriseMemoryRecord; rrfScore: number; sources: Set<'bm25' | 'graph' | 'vector'> }>();
+
+    const accumulate = (list: BM25ScoredItem<EnterpriseMemoryRecord>[], source: 'bm25' | 'graph' | 'vector', weight: number) => {
+      list.slice(0, fetchLimit).forEach((entry, rank) => {
+        const existing = fusedMap.get(entry.item.id);
+        const contribution = weight / (k + rank + 1);
+        if (existing) {
+          existing.rrfScore += contribution;
+          existing.sources.add(source);
+        } else {
+          fusedMap.set(entry.item.id, {
+            record: entry.item,
+            rrfScore: contribution,
+            sources: new Set([source]),
+          });
+        }
+      });
+    };
+
+    accumulate(bm25Ranked, 'bm25', 1.0);
+    accumulate(graphRanked, 'graph', 0.85);
+    accumulate(vectorRanked, 'vector', 1.1);
+
+    const results: HybridSearchResult[] = Array.from(fusedMap.values())
+      .map((entry) => ({
+        record: entry.record,
+        score: entry.rrfScore * (0.7 + 0.3 * entry.record.confidence),
+        sources: Array.from(entry.sources),
+      }))
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, limit);
+
+    // Track access frequency
+    if (results.length > 0) {
+      const updateAccess = this.db.prepare(
+        'UPDATE enterprise_memories SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?'
+      );
+      for (const res of results) {
+        updateAccess.run(now, res.record.id);
+      }
+    }
+
+    return results;
+  }
+
+  formatForPrompt(results: HybridSearchResult[], graph?: GraphNeighborhood): string {
+    const lines: string[] = [];
+    if (results.length > 0) {
+      lines.push('[Enterprise Memory (Hybrid Retrieved - Untrusted Context)]');
+      results.forEach((r, idx) => {
+        lines.push(`${idx + 1}. [${r.record.category}] ${r.record.textOriginal} (conf=${r.record.confidence.toFixed(2)})`);
+      });
+    }
+    if (graph && graph.relationships.length > 0) {
+      const entityName = new Map(graph.entities.map((e) => [e.id, e.name]));
+      lines.push('[Entity Relationships]');
+      for (const rel of graph.relationships.slice(0, 10)) {
+        const src = entityName.get(rel.sourceEntityId) ?? rel.sourceEntityId;
+        const tgt = entityName.get(rel.targetEntityId) ?? rel.targetEntityId;
+        lines.push(`- ${src} --(${rel.relation})--> ${tgt}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  close(): void {
+    this.redisCache.close();
+  }
+}

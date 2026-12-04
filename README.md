@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay.
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 17 tools (16 standalone tools plus a 17th funnel tool when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations. There is no HTTP MCP endpoint.
+- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 20 tools (19 standalone tools plus a 20th funnel tool when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations. There is no HTTP MCP endpoint.
 - **Persistence and migration**: Chat, draft and capability runtime stores currently use SQLite WAL. PostgreSQL migration/import tooling and an optional PostgreSQL-backed learning-memory store exist; the complete runtime cutover is pending. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
 - **Web cockpit**: React 19 interface with Tailwind CSS, bilingual layout (Arabic RTL and English LTR), real-time Server-Sent Events (SSE), Brand Brain manager, and token-gated access.
 
@@ -85,6 +85,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `AGENT_ALLOWED_ORIGINS` | string | | Comma-separated allowed origins when running behind a reverse proxy |
 | `DATABASE_URL` | string | | PostgreSQL connection string (Supavisor pooler port 5432) |
 | `DATABASE_TRANSACTION_URL` | string | | Supabase transaction pooler connection string (port 6543) |
+| `REDIS_URL` | string | | Optional Redis URL for L2 Semantic Memory Cache (auto-wired to `redis://redis:6379` in `docker-compose.yml`) |
 | `AGENT_CAPABILITIES_OWNER_TOKEN` | string | | Secret token protecting Brand Brain capability endpoints |
 | `AGENT_AUTOPILOT_BRAND_ID` | string | `default` | Tenant identifier for multi-brand memory isolation |
 | `MIN_TYPING_DELAY_MS` | number | `2000` | Minimum simulated typing delay |
@@ -122,7 +123,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The standalone runner registers these 16 tools. `whatsapp_funnel_scatter_gather` is registered only when a funnel engine is passed to `createWhatsAppMcpServer`, which the standalone runner does not do.
+The standalone runner registers these 19 tools. `whatsapp_funnel_scatter_gather` is registered only when a funnel engine is passed to `createWhatsAppMcpServer`, which the standalone runner does not do.
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -142,6 +143,9 @@ The standalone runner registers these 16 tools. `whatsapp_funnel_scatter_gather`
 | `whatsapp_decompress_fold` | `chatId: string, foldId: string, aroundMessageId?: string, offset?: number, limit?: number` | Inspect the raw messages behind a fold, or one message with two neighbors on each side. |
 | `whatsapp_get_current_time` | `timezone?: string` | Get the authoritative current system date, time, day of week, and timezone for real-time temporal grounding. |
 | `whatsapp_check_temporal_freshness` | `prompt: string, timezone?: string, mode?: string` | Classify a message or query into `STATIC`, `VERSIONED`, `VOLATILE`, or `LIVE` freshness class and build a `TemporalEnvelope`. |
+| `whatsapp_search_enterprise_memory` | `scopeId: string, query: string, scope?: string, limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
+| `whatsapp_consolidate_memory` | `scopeId: string, text: string, scope?: string, category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
+| `whatsapp_get_memory_graph` | `scopeId: string, query: string, depth?: number` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. |
 | `whatsapp_funnel_scatter_gather` | `method: string, payload?: object, queryParams?: object, timeoutMs?: number` | Execute concurrent scatter-gather dispatch across external systems with circuit-breaking. Only registered when the funnel engine is configured. |
 
 ## Command-line interface
@@ -236,6 +240,21 @@ cd ui && bun run build
 # Run vulnerability scan across all package lockfiles
 bun run security:audit
 ```
+
+## Self-hosting with Docker & Redis
+
+`docker-compose.yml` automatically provisions both `whatsapp-agent` and a bounded `redis:7-alpine` service (`128 MB` `allkeys-lru` with AOF persistence) and wires `REDIS_URL=redis://redis:6379` out of the box:
+
+```bash
+cp .env.example .env
+# Set AGENT_DASHBOARD_TOKEN (min 24 chars) and GEMINI_API_KEY in .env
+docker compose up -d --build
+```
+
+How Redis supports Agentic Memory:
+
+- **L2 Distributed Semantic Cache**: `EnterpriseMemoryStore` uses Bun's native `RedisClient` (`src/domain/redis-cache.ts`) as a persistent L2 cache for AUDN consolidation decisions (`ADD`/`UPDATE`/`DELETE`/`NOOP`), surviving container restarts and avoiding redundant LLM calls.
+- **Zero-Config Graceful Fallback**: When `REDIS_URL` is unset (such as local `bun run dev`) or Redis is unreachable, the agent fails open to its in-memory $O(1)$ LRU `SemanticMemoryCache` with exponential backoff + jitter.
 
 ## Migration and enterprise storage
 
