@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SendLedger } from './send-ledger';
 import { FoldRepository } from './fold-repository';
-import { InboundJobLedger, type InboundJob } from './inbound-job-ledger';
+import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
 import { scrubCredentials } from './learning-memory';
 import type {
@@ -888,7 +888,7 @@ export class SqliteStore {
    */
   saveInboundMessageWithJob(
     msg: ChatMessage,
-    options: { createJob: boolean },
+    options: InboundMessageOptions,
     now = Date.now()
   ): { message?: ChatMessage; job?: InboundJob; created: boolean; isNew: boolean } {
     const persist = () => {
@@ -899,7 +899,7 @@ export class SqliteStore {
       const message = this.getMessage(msg.chatId, msg.id);
       if (!message) return { message: undefined, created: false, isNew: false };
       if (!options.createJob) return { message, created: false, isNew: !existing };
-      const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now);
+      const { job, created } = this.inboundJobLedger.createJobInTransaction(message, now, options.provenance);
       return { message, job, created, isNew: !existing };
     };
     // Older Bun type declarations omit the return value of immediate().
