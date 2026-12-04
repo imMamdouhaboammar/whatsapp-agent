@@ -17,6 +17,14 @@ import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
+import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
+import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
+import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
+import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
+import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
+import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
+import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
@@ -51,6 +59,20 @@ export interface ApiDependencies {
   voiceSynthesizer?: VoiceSynthesizer;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
+  /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
+  teamCoordinatorContext?: boolean;
+  /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
+  teamCoordinatorMetadata?: boolean;
+  /** Member roster is a separate opt-in using the same exact project read grant. */
+  teamCoordinatorRoster?: boolean;
+  /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
+  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'>;
+  /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
+  teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
+  /** Exact pending preview only, using the same initialized store and resolver as decisions. */
+  teamCoordinatorApprovalPreview?: boolean;
+  teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -110,7 +132,40 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return undefined;
   });
   app.use('*', cors({origin:(origin)=>trustedOrigin(origin)?origin:''}));
-  registerDashboardAuth(app, deps.dashboardToken ?? '');
+  const dashboardToken = deps.dashboardToken ?? '';
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
+  registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
+  const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
+  registerTeamCoordinatorContextRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorContext ? { dashboardOwner: sharedCoordinatorScope.dashboardOwner } : undefined);
+  registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorRoster ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorProjectRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorProjects ? {
+      ...sharedCoordinatorScope,
+      candidateProjectIds: deps.teamCoordinatorProjects.candidateProjectIds
+    } : undefined);
+  const approvalConfig = sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
+    ...deps.teamCoordinatorApproval,
+    database: sharedCoordinatorScope.database,
+    dashboardOwner: sharedCoordinatorScope.dashboardOwner
+  } : undefined;
+  const approvals = registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner, approvalConfig);
+  registerTeamCoordinatorApprovalPreviewRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorApprovalPreview && approvals && approvalConfig && sharedCoordinatorScope ? {
+      store: approvals, dashboardOwner: approvalConfig.dashboardOwner, now: approvalConfig.now,
+      resolveApproval: approvalConfig.resolveApproval,
+      canReadProject: (scope, db) => Object.is(sharedCoordinatorScope.canReadProject(scope, db), true)
+        && Object.is(approvalConfig.canDecideProject(scope, db), true)
+    } : undefined);
+  registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
+      ...deps.teamCoordinatorMutation,
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner,
+    } : undefined);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.
   app.get('/api/diagnostics', (c) => {

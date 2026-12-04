@@ -20,6 +20,27 @@ interface DraftInput {
   allowedPeople: AllowedPerson[];
 }
 
+export interface PreparedDraftReviewContext {
+  readonly principal: Readonly<TrustedObjectiveDraftContext['principal']>;
+  readonly project: Readonly<TrustedObjectiveDraftContext['project']>;
+  readonly allowedPersonIds: readonly string[];
+  readonly desiredDueAt: number | null;
+  readonly deadlineNotRequired: boolean;
+}
+
+const preparedDraftRequest = Symbol('prepared objective draft request');
+/** In-process capability. The digest binds admitted inputs and scope, not model policy or a durable reservation. */
+export interface PreparedObjectiveDraftRequest {
+  readonly [preparedDraftRequest]: true;
+  readonly requestDigest: string;
+  readonly reviewContext: PreparedDraftReviewContext;
+}
+
+interface PreparedDraftInput {
+  readonly input: DraftInput;
+  readonly inputJson: string;
+}
+
 type Unresolved = 'assignee' | 'due_date' | 'criteria';
 interface DraftTask {
   key: string;
@@ -65,7 +86,7 @@ type DraftResult =
   | { status: 'deferred'; reason: 'invalid_model_configuration'; attempts: 0 }
   | { status: 'deferred'; reason: 'invalid_proposal' | 'model_unavailable'; attempts: 1 | 2 };
 
-type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input';
+type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input' | 'invalid_prepared_request';
 
 export class ObjectiveDraftInputError extends Error {
   constructor(readonly code: InputErrorCode) {
@@ -253,13 +274,43 @@ function parseProposal(text: string, input: DraftInput): DraftProposal | null {
 }
 
 export class ObjectiveDraftPlanner {
+  readonly #prepared = new WeakMap<PreparedObjectiveDraftRequest, PreparedDraftInput>();
+
   constructor(private readonly options: PlannerOptions) {}
 
   /** Context must be created by an authenticated caller from authorized project records, never from a request or model. */
+  prepareObjective(context: TrustedObjectiveDraftContext, value: unknown): PreparedObjectiveDraftRequest {
+    const { principal: owner, project: source, allowedPeople } = context;
+    const principal = Object.freeze({ role: owner.role, id: owner.id, workspaceId: owner.workspaceId });
+    const project = Object.freeze({ id: source.id, workspaceId: source.workspaceId, zone: source.zone });
+    const input = admit({ principal, project, allowedPeople }, value);
+    const inputJson = JSON.stringify({ ...input, zone: project.zone });
+    const requestDigest = hash(JSON.stringify(['tc-draft-request-v1', principal.workspaceId, project.id, principal.id, inputJson]));
+    const reviewContext = Object.freeze({
+      principal, project, allowedPersonIds: Object.freeze(input.allowedPeople.map(person => person.id)),
+      desiredDueAt: input.desiredDueAt, deadlineNotRequired: input.deadlineNotRequired,
+    });
+    const prepared: PreparedObjectiveDraftRequest = Object.freeze({
+      [preparedDraftRequest]: true as const, requestDigest, reviewContext,
+    });
+    this.#prepared.set(prepared, { input, inputJson });
+    return prepared;
+  }
+
+  /** Compatibility path for existing callers that don't reserve a request receipt. */
   async proposeObjective(context: TrustedObjectiveDraftContext, value: unknown): Promise<DraftResult> {
-    const input = admit(context, value);
-    const { id: projectId, workspaceId, zone } = context.project;
-    const proposedBy = context.principal.id;
+    return this.proposePreparedObjective(this.prepareObjective(context, value));
+  }
+
+  /** Accepts only this instance's unused handle. The caller owns any authorization recheck and reservation. */
+  async proposePreparedObjective(prepared: PreparedObjectiveDraftRequest): Promise<DraftResult> {
+    const admitted = this.#prepared.get(prepared);
+    if (!admitted) throw new ObjectiveDraftInputError('invalid_prepared_request');
+    this.#prepared.delete(prepared);
+    const { input, inputJson } = admitted;
+    const { principal, project } = prepared.reviewContext;
+    const { id: projectId, workspaceId, zone } = project;
+    const proposedBy = principal.id;
     const { model, modelId } = this.options;
     if (!checkedText(modelId, 200) || modelId !== modelId.trim()) {
       return { status: 'deferred', reason: 'invalid_model_configuration', attempts: 0 };
@@ -273,7 +324,7 @@ export class ObjectiveDraftPlanner {
       try {
         response = await model.generateOnce({
           modelId,
-          inputJson: JSON.stringify({ ...input, zone }),
+          inputJson,
           systemInstruction: template,
           responseFormat: 'json',
           maxOutputTokens: 2600,

@@ -3,6 +3,8 @@ import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import type { RecipientBinding } from '../identity/contact-directory';
+import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
+  type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 
 export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
 
@@ -35,7 +37,7 @@ export interface SendTemplateEligibility {
 }
 
 export interface SendIntentInput {
-  sourceKind: 'ui' | 'mcp' | 'autopilot' | 'draft';
+  sourceKind: 'ui' | 'mcp' | 'autopilot' | 'draft' | 'team';
   sourceId: string;
   sourceRevision: number;
   parentIntentId?: string;
@@ -50,6 +52,7 @@ export interface SendIntentInput {
   recipientBinding?: RecipientBinding;
   template?: SendTemplatePayload;
   templateEligibility?: SendTemplateEligibility;
+  team?: TeamSendProvenance;
 }
 
 export interface SendTemplateIntentInput extends SendIntentInput {
@@ -145,6 +148,11 @@ function validateTemplateIntent(input: SendIntentInput, now: number): void {
 }
 
 const payloadHash = (input: SendIntentInput): string => {
+  if (input.sourceKind === 'team') {
+    if (!isTeamTextInput(input)) throw new TypeError('Invalid team text intent');
+    return teamApprovalDigest(input);
+  }
+  if (input.team !== undefined) throw new TypeError('Team provenance requires a team intent');
   const parts: unknown[] = [
     input.chatId, input.actionKind, input.text, input.replyToMessageId ?? null,
     input.policyRevision, input.parentIntentId ?? null
@@ -297,7 +305,7 @@ export class SendLedger {
   private rowToIntent(value: unknown): SendIntent {
     const row = readRow(value);
     const { source_kind: sourceKind, action_kind: actionKind } = row;
-    if (sourceKind !== 'ui' && sourceKind !== 'mcp' && sourceKind !== 'autopilot' && sourceKind !== 'draft') {
+    if (sourceKind !== 'ui' && sourceKind !== 'mcp' && sourceKind !== 'autopilot' && sourceKind !== 'draft' && sourceKind !== 'team') {
       throw new Error('Invalid send intent source kind');
     }
     if (actionKind !== 'text' && actionKind !== 'voice' && actionKind !== 'template' && actionKind !== 'sticker') {
@@ -305,7 +313,7 @@ export class SendLedger {
     }
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
-    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility } = data;
+    const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
     if (typeof text !== 'string' ||
         (stickerBase64 !== undefined && typeof stickerBase64 !== 'string') ||
         (actionKind === 'sticker' ? (sourceKind !== 'ui' || !decodeStickerBase64(stickerBase64)) : stickerBase64 !== undefined) ||
@@ -313,10 +321,11 @@ export class SendLedger {
         (simulatedDelayMs !== undefined && typeof simulatedDelayMs !== 'number') ||
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (template !== undefined && !isTemplate(template)) ||
-        (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility))) {
+        (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
+        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
       throw new Error('Invalid send intent payload');
     }
-    return {
+    const intent: SendIntent = {
       id: readText(row, 'id'),
       sourceKind,
       sourceId: readText(row, 'source_id'),
@@ -327,6 +336,7 @@ export class SendLedger {
       actionKind,
       chatId: readText(row, 'chat_id'),
       text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility,
+      ...(isTeamSendProvenance(team) ? { team } : {}),
       policyRevision: readNumber(row, 'policy_revision'),
       expiresAt: row.expires_at === null ? undefined : readNumber(row, 'expires_at'),
       payloadHash: readText(row, 'payload_hash'),
@@ -338,6 +348,10 @@ export class SendLedger {
       createdAt: readNumber(row, 'created_at'),
       updatedAt: readNumber(row, 'updated_at')
     };
+    if (sourceKind === 'team' && (!isTeamTextInput(intent) || teamApprovalDigest(intent) !== intent.payloadHash)) {
+      throw new Error('Invalid persisted team intent');
+    }
+    return intent;
   }
 
   getIntent(id: string): SendIntent | undefined {
@@ -393,7 +407,8 @@ export class SendLedger {
         simulatedDelayMs: input.simulatedDelayMs,
         recipientBinding: input.recipientBinding,
         template: input.template,
-        templateEligibility: input.templateEligibility
+        templateEligibility: input.templateEligibility,
+        team: input.team
       }),
       input.policyRevision, now, now, input.expiresAt ?? null, batch?.batchId ?? null, batch?.batchOrdinal ?? null
     );
@@ -429,6 +444,9 @@ export class SendLedger {
     return this.atomic(() => {
       const parent = this.getIntent(parentIntentId);
       if (!parent || parent.state !== 'uncertain') throw new Error('Retry parent is not uncertain');
+      if (parent.sourceKind === 'team' || input.sourceKind === 'team') {
+        throw new Error('Ambiguous team intent cannot be manually replayed');
+      }
       const existing = this.db.prepare('SELECT * FROM send_intents WHERE parent_intent_id=? LIMIT 1')
         .get(parentIntentId);
       if (existing) return { intent: this.rowToIntent(existing), created: false };
@@ -443,7 +461,7 @@ export class SendLedger {
    */
   createTextBatch(inputs: SendIntentInput[], now = Date.now()): Array<{ intent: SendIntent; created: boolean }> {
     if (!inputs.length) throw new Error('A reply batch requires at least one part');
-    if (inputs.some((input) => input.actionKind !== 'text')) {
+    if (inputs.some((input) => input.actionKind !== 'text' || input.sourceKind === 'team')) {
       throw new Error('Reply batches carry text parts only');
     }
     return this.atomic(() => {
@@ -518,11 +536,17 @@ export class SendLedger {
    * owns an unexpired lease on an intent that is still attempting: an expired or recovered
    * claim must never reach the transport, because a retry may already own the intent.
    */
-  tryMarkNetworkStarted(id: string, attemptId: string, now = Date.now()): boolean {
+  tryMarkNetworkStarted(id: string, attemptId: string, now = Date.now(), verifyTeam?: TeamDeliveryVerifier): boolean {
     return this.atomic(() => {
       const intent = this.getIntent(id);
       if (!intent || intent.state !== 'attempting' ||
           !intent.leaseExpiresAt || intent.leaseExpiresAt <= now) return false;
+      if (intent.sourceKind === 'team') {
+        const currentAttempt = this.db.prepare(`SELECT 1 FROM send_attempts WHERE id=? AND intent_id=?
+          AND outcome='attempting' AND network_started_at IS NULL`).get(attemptId, id);
+        if (!currentAttempt || !isTeamTextInput(intent) || intent.expiresAt <= now
+          || verifyTeam?.(intent, this.db, now) !== true) return false;
+      }
       const changed = this.db.prepare(`
         UPDATE send_attempts SET network_started_at=?
         WHERE id=? AND intent_id=? AND outcome='attempting' AND network_started_at IS NULL
@@ -732,7 +756,7 @@ export class SendLedger {
   getOutstanding(chatId: string): SendIntent[] {
     const rows = this.db.prepare(`
       SELECT parent.* FROM send_intents AS parent
-      WHERE parent.chat_id=? AND parent.state IN ('queued', 'attempting', 'uncertain', 'failed')
+      WHERE parent.chat_id=? AND parent.source_kind!='team' AND parent.state IN ('queued', 'attempting', 'uncertain', 'failed')
         AND NOT EXISTS (
           SELECT 1 FROM send_intents AS retry WHERE retry.parent_intent_id=parent.id
         )

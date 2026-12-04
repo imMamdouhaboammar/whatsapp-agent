@@ -1,0 +1,49 @@
+.picker {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  color: var(--wa-ink);
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.picker h2 {
+  font-size: 1.125rem;
+  margin: 0;
+}
+
+.picker output:empty {
+  display: none;
+}
+
+.picker label {
+  display: block;
+  margin-block-end: 8px;
+  color: var(--wa-muted);
+}
+
+.picker :is(select, button) {
+  min-block-size: 44px;
+  border: 1px solid var(--wa-muted);
+  border-radius: 8px;
+  padding-inline: 12px;
+  color: var(--wa-ink);
+  background: var(--wa-surface);
+}
+
+.picker select {
+  inline-size: min(100%, 28rem);
+  text-overflow: ellipsis;
+}
+
+.picker :is(select, button):focus-visible {
+  outline: 3px solid var(--wa-green-dark);
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}

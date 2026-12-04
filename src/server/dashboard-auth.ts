@@ -1,9 +1,21 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import type { Hono } from 'hono';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 const SESSION_COOKIE = 'wa_owner_session';
 const SESSION_SECONDS = 12 * 60 * 60;
+// Non-secret UI epoch: independent randomness from the cookie, never accepted as proof of access.
+const SESSION_EPOCH_SPACE = 2 ** 21;
+const SESSION_EPOCH_BASE = randomInt(0, 2 ** 32) * SESSION_EPOCH_SPACE;
+let sessionEpochSequence = 0;
+
+interface BrowserSession { expiresAt: number; epoch: number }
+
+export interface DashboardAuth {
+  (context: Context): boolean;
+  /** Only for a currently live browser cookie verified by this registration. */
+  browserSessionEpoch(context: Context): number | undefined;
+}
 
 function sha256Digest(value: string): Buffer {
   return createHash('sha256').update(value).digest();
@@ -25,25 +37,26 @@ export function assertSafeDashboardBind(host: string, ownerToken: string): void 
   }
 }
 
-export function registerDashboardAuth(app: Hono, token: string): void {
-  const sessions = new Map<string, number>();
+export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
+  const sessions = new Map<string, BrowserSession>();
+  const verifiedOwners = new WeakSet<Context>();
 
-  function sessionAuthenticated(cookie: string | undefined): boolean {
-    if (!cookie) return false;
-    const expiry = sessions.get(cookie);
-    if (!expiry) return false;
-    if (expiry <= Date.now()) {
+  function readSession(cookie: string | undefined): BrowserSession | undefined {
+    if (!cookie) return undefined;
+    const session = sessions.get(cookie);
+    if (!session) return undefined;
+    if (session.expiresAt <= Date.now()) {
       sessions.delete(cookie);
-      return false;
+      return undefined;
     }
-    return true;
+    return session;
   }
 
   function authenticated(headers: { authorization?: string; cookie?: string }, maxDepth = 1): boolean {
     if (maxDepth < 1) return false;
     const bearer = /^Bearer\s+(.+)$/i.exec(headers.authorization ?? '');
     return (bearer?.[1] !== undefined && matchesToken(bearer[1], token)) ||
-      sessionAuthenticated(headers.cookie);
+      readSession(headers.cookie) !== undefined;
   }
 
   app.get('/api/auth/status', (c) => {
@@ -65,8 +78,12 @@ export function registerDashboardAuth(app: Hono, token: string): void {
       return c.json({ error: 'Invalid owner access token' }, 401);
     }
 
-    for (const [id, expires] of sessions) {
-      if (expires <= Date.now()) sessions.delete(id);
+    if (sessionEpochSequence >= SESSION_EPOCH_SPACE - 1) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: 'Owner session unavailable' }, 503);
+    }
+    for (const [id, current] of sessions) {
+      if (current.expiresAt <= Date.now()) sessions.delete(id);
     }
     if (sessions.size >= 64) {
       const oldestKey = sessions.keys().next().value;
@@ -74,7 +91,8 @@ export function registerDashboardAuth(app: Hono, token: string): void {
     }
 
     const sessionId = crypto.randomUUID();
-    sessions.set(sessionId, Date.now() + SESSION_SECONDS * 1000);
+    const epoch = SESSION_EPOCH_BASE + ++sessionEpochSequence;
+    sessions.set(sessionId, { expiresAt: Date.now() + SESSION_SECONDS * 1000, epoch });
     const hostname = new URL(c.req.url).hostname;
     setCookie(c, SESSION_COOKIE, sessionId, {
       httpOnly: true,
@@ -118,6 +136,14 @@ export function registerDashboardAuth(app: Hono, token: string): void {
       c.header('Cache-Control', 'no-store');
       return c.json({ error: 'Owner authentication required' }, 401);
     }
+    verifiedOwners.add(c);
     return next();
+  });
+
+  return Object.assign((context: Context) => verifiedOwners.has(context), {
+    browserSessionEpoch(context: Context): number | undefined {
+      if (!verifiedOwners.has(context)) return undefined;
+      return readSession(getCookie(context, SESSION_COOKIE))?.epoch;
+    },
   });
 }

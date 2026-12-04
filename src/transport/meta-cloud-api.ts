@@ -51,7 +51,8 @@ export interface MetaCloudRichMediaRequest {
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
-  | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number }
+  | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
+    replyContext?: 'quoted' | 'unknown' }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
@@ -394,9 +395,14 @@ export class MetaCloudApi {
               /^\d{1,12}$/.test(timestamp) && Number.isSafeInteger(timestampMs) && timestampMs > 0;
           if (!validEnvelope || typeof messageType !== 'string') continue;
           if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
+            const context = record(message?.context);
+            const replyContext = message && Object.hasOwn(message, 'context')
+              ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
+              : undefined;
             events.push({
               kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
-              nativeMessageId: messageId, text: text.body, timestampMs
+              nativeMessageId: messageId, text: text.body, timestampMs,
+              ...(replyContext ? { replyContext } : {})
             });
           } else {
             events.push({
