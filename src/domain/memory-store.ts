@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { AssistantSettingsStore } from './assistant-settings-store';
 import { SqliteStore } from './db';
+import type { InboundMessageOptions } from './inbound-job-ledger';
 import type {
   AgentDraft,
   AgentMode,
@@ -242,7 +243,7 @@ export class MemoryStore {
     return this.sqlite.getBroadcastStore();
   }
 
-  saveInboundMessageWithJob(msg: ChatMessage, options: { createJob: boolean }) {
+  saveInboundMessageWithJob(msg: ChatMessage, options: InboundMessageOptions) {
     return this.sqlite.saveInboundMessageWithJob(msg, options);
   }
 

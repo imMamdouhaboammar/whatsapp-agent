@@ -3,6 +3,19 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 
+export interface MetaInboundProvenance {
+  readonly provider: 'meta-cloud';
+  readonly providerMessageId: string;
+  readonly transportAccountId: string;
+  readonly brandId: string;
+}
+
+export interface InboundMessageOptions {
+  createJob: boolean;
+  /** Set by the verified Meta callback; never accept it from a message or API request. */
+  provenance?: MetaInboundProvenance;
+}
+
 export type InboundJobState = 'pending' | 'claimed' | 'completed' | 'failed';
 
 export interface InboundJob {
@@ -10,6 +23,8 @@ export interface InboundJob {
   chatId: string;
   messageId: string;
   payload: ChatMessage;
+  /** Internal provider provenance, deliberately excluded from the chat payload. */
+  provenance?: MetaInboundProvenance;
   state: InboundJobState;
   attemptCount: number;
   nextAttemptAt: number;
@@ -111,8 +126,8 @@ function decodeMedia(value: unknown): Uint8Array | undefined {
   }));
 }
 
-function decodePayload(raw: string, row: InboundJobRow): ChatMessage {
-  const value: unknown = JSON.parse(raw);
+function decodePayload(value: unknown, row: InboundJobRow): ChatMessage {
+
   if (!isRecord(value) || value.id !== row.message_id || value.chatId !== row.chat_id
       || typeof value.sender !== 'string' || typeof value.text !== 'string'
       || typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp)
@@ -151,6 +166,22 @@ function decodePayload(raw: string, row: InboundJobRow): ChatMessage {
     lastAttemptAt,
     nativeMessageId: optionalText('nativeMessageId'),
   };
+}
+
+function readMetaProvenance(value: unknown, message: ChatMessage): MetaInboundProvenance | undefined {
+  if (!isRecord(value) || value.provider !== 'meta-cloud'
+    || !boundedIdentifier(value.providerMessageId, 520) || value.providerMessageId !== message.id
+    || !boundedIdentifier(value.transportAccountId, 256) || !boundedIdentifier(value.brandId, 256)
+    || message.isFromMe || message.type !== 'text' || message.sender !== message.chatId) return undefined;
+  return {
+    provider: 'meta-cloud', providerMessageId: value.providerMessageId,
+    transportAccountId: value.transportAccountId, brandId: value.brandId
+  };
+}
+
+function boundedIdentifier(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxLength
+    && value.trim() === value;
 }
 
 export interface FailAttemptOptions {
@@ -214,11 +245,15 @@ export class InboundJobLedger {
 
   private rowToJob(value: unknown): InboundJob {
     const row = readInboundJobRow(value);
+    const raw: unknown = JSON.parse(row.payload_json);
+    const payload = decodePayload(raw, row);
+    const provenance = readMetaProvenance(isRecord(raw) ? raw.provenance : undefined, payload);
     return {
       id: row.id,
       chatId: row.chat_id,
       messageId: row.message_id,
-      payload: decodePayload(row.payload_json, row),
+      payload,
+      ...(provenance ? { provenance } : {}),
       state: decodeState(row.state),
       attemptCount: row.attempt_count,
       nextAttemptAt: row.next_attempt_at,
@@ -245,24 +280,13 @@ export class InboundJobLedger {
    * whatever state that job is in, so replays never reset or duplicate work.
    */
   createJob(message: ChatMessage, now = Date.now()): { job: InboundJob; created: boolean } {
-    return this.atomic(() => {
-      const id = InboundJobLedger.jobIdFor(message.chatId, message.id);
-      const existing = this.getJob(id);
-      if (existing) return { job: existing, created: false };
-      this.db.prepare(`
-        INSERT INTO inbound_jobs (
-          id, chat_id, message_id, payload_json, state, next_attempt_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
-      `).run(id, message.chatId, message.id, JSON.stringify(message), now, now);
-      this.event(id, undefined, 'pending', 'job_created', now);
-      const createdJob = this.getJob(id);
-      if (!createdJob) throw new Error(`Failed to load created inbound job ${id}`);
-      return { job: createdJob, created: true };
-    });
+    return this.atomic(() => this.createJobInTransaction(message, now));
   }
 
   /** Caller must already be inside a transaction (used by the atomic message+job path). */
-  createJobInTransaction(message: ChatMessage, now = Date.now()): { job: InboundJob; created: boolean } {
+  createJobInTransaction(
+    message: ChatMessage, now = Date.now(), provenance?: MetaInboundProvenance
+  ): { job: InboundJob; created: boolean } {
     const id = InboundJobLedger.jobIdFor(message.chatId, message.id);
     const existing = this.getJob(id);
     if (existing) return { job: existing, created: false };
@@ -270,7 +294,8 @@ export class InboundJobLedger {
       INSERT INTO inbound_jobs (
         id, chat_id, message_id, payload_json, state, next_attempt_at, created_at, updated_at
       ) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
-    `).run(id, message.chatId, message.id, JSON.stringify(message), now, now);
+    `).run(id, message.chatId, message.id,
+      JSON.stringify({ ...message, provenance: readMetaProvenance(provenance, message) }), now, now);
     this.event(id, undefined, 'pending', 'job_created', now);
     const createdJob = this.getJob(id);
     if (!createdJob) throw new Error(`Failed to load created inbound job ${id}`);
