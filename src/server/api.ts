@@ -19,6 +19,7 @@ import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
@@ -58,6 +59,8 @@ export interface ApiDependencies {
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
+  /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
+  teamCoordinatorContext?: boolean;
   /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
   teamCoordinatorMetadata?: boolean;
   /** Member roster is a separate opt-in using the same exact project read grant. */
@@ -131,6 +134,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
+  registerTeamCoordinatorContextRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorContext ? { dashboardOwner: sharedCoordinatorScope.dashboardOwner } : undefined);
   registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
     deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
   registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
