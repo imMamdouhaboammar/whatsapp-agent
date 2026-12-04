@@ -34,6 +34,7 @@ export interface AuthenticatedChallengeInbound extends InstallationScope {
 
 export interface OwnerChallengeProof { readonly id: string; readonly token: string }
 export interface IssuedOwnerChallenge extends OwnerChallengeProof { readonly expiresAt: number }
+export interface VerifiedOwnerChallengeReceipt { readonly id: string; readonly expiresAt: number }
 
 type CurrentBinding = (scope: InstallationScope, db: Database) => OwnerChallengeBinding | undefined;
 interface ChallengeRow {
@@ -60,6 +61,12 @@ const schema = `
     personal_account_id TEXT NOT NULL, assistant_account_id TEXT NOT NULL, binding_revision INTEGER NOT NULL,
     issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL,
     PRIMARY KEY (workspace_id, installation_id, transport_account_id)
+  ) STRICT, WITHOUT ROWID;
+  -- A cleared legacy slot might have exhausted its attempts. Do not backfill proof.
+  CREATE TABLE IF NOT EXISTS tc_owner_challenge_success (
+    workspace_id TEXT NOT NULL, installation_id TEXT NOT NULL, transport_account_id TEXT NOT NULL,
+    challenge_id TEXT NOT NULL, verified_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, installation_id, transport_account_id)
   ) STRICT, WITHOUT ROWID
 `;
 
@@ -85,7 +92,7 @@ const tokenDigest = (token: string) => createHash('sha256').update(token, 'hex')
 export class TeamOwnerChallengeStore {
   constructor(private readonly db: Database, private readonly readCurrentBinding: CurrentBinding) {
     if (db.inTransaction) throw new Error('Owner challenge setup requires a standalone connection transaction');
-    db.exec(schema);
+    sqliteTransaction(db, 'immediate', () => { db.exec(schema); });
   }
 
   issue(owner: VerifiedCockpitChallengePrincipal, now: number, ttlMs: number): IssuedOwnerChallenge | undefined {
@@ -113,7 +120,11 @@ export class TeamOwnerChallengeStore {
           binding_revision=excluded.binding_revision, issued_at=excluded.issued_at, expires_at=excluded.expires_at, attempts=0
       `).run(...scopeKey(binding), id, tokenDigest(token).toString('hex'), binding.ownerPrincipalId, binding.personalAccountId,
         binding.assistantAccountId, binding.bindingRevision, now, expiresAt);
-      return changes === 1 ? { id, token, expiresAt } : undefined;
+      if (changes !== 1) return undefined;
+      this.db.query(`
+        DELETE FROM tc_owner_challenge_success WHERE workspace_id=? AND installation_id=? AND transport_account_id=?
+      `).run(...scopeKey(binding));
+      return { id, token, expiresAt };
     });
   }
 
@@ -141,7 +152,34 @@ export class TeamOwnerChallengeStore {
         UPDATE tc_owner_challenge_slots SET digest = ?, attempts = attempts + 1
         WHERE workspace_id = ? AND installation_id = ? AND transport_account_id = ? AND challenge_id = ?
       `).run(digest, ...scopeKey(binding), id);
-      return matches && changes === 1;
+      if (!matches || changes !== 1) return false;
+      this.db.query(`
+        INSERT INTO tc_owner_challenge_success (workspace_id, installation_id, transport_account_id, challenge_id, verified_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(...scopeKey(binding), id, now);
+      return true;
+    });
+  }
+
+  /** Read-only evidence of the prerequisite. This does not authenticate commands or bind a room. */
+  readVerifiedProof(owner: VerifiedCockpitChallengePrincipal, now: number): VerifiedOwnerChallengeReceipt | undefined {
+    if (!scoped(owner) || owner.status !== 'verified_owner' || !isTeamCoordinatorId(owner.ownerPrincipalId)
+      || !isEpochMillis(now) || this.db.inTransaction) return undefined;
+    return sqliteTransaction(this.db, 'deferred', () => {
+      const binding = this.current(owner);
+      if (!binding || binding.ownerPrincipalId !== owner.ownerPrincipalId) return undefined;
+      const slot = this.readSlot(binding);
+      if (!slot || slot.digest !== null || !isTeamCoordinatorId(slot.challenge_id)
+        || slot.owner_id !== binding.ownerPrincipalId || slot.personal_account_id !== binding.personalAccountId
+        || slot.assistant_account_id !== binding.assistantAccountId || slot.binding_revision !== binding.bindingRevision
+        || !isEpochMillis(slot.expires_at) || now >= slot.expires_at) return undefined;
+      const success = this.db.query<{ verified_at: number }, [string, string, string, string]>(`
+        SELECT verified_at FROM tc_owner_challenge_success
+        WHERE workspace_id=? AND installation_id=? AND transport_account_id=? AND challenge_id=?
+      `).get(...scopeKey(binding), slot.challenge_id);
+      if (!success || !isEpochMillis(success.verified_at)
+        || success.verified_at < slot.issued_at || success.verified_at > now) return undefined;
+      return { id: slot.challenge_id, expiresAt: slot.expires_at };
     });
   }
 

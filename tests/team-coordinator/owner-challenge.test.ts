@@ -114,3 +114,55 @@ test('never returns issuance or proof under a caller transaction that can still 
   db.exec('ROLLBACK');
   expect(store.consume(f.inbound, challenge, now + 1)).toBe(true);
 });
+
+test('only a committed success is a bounded exact-owner receipt across reopen', () => {
+  const f = fixture();
+  const original = f.open();
+  const proof = requireIssue(f, original.store);
+  expect(original.store.readVerifiedProof(f.cockpit, now)).toBeUndefined();
+  expect(original.store.consume(f.inbound, proof, now + 1)).toBe(true);
+  original.close();
+  const { store, db } = f.open();
+  const expected = { id: proof.id, expiresAt: proof.expiresAt };
+  expect(store.readVerifiedProof(f.cockpit, now + 2)).toEqual(expected);
+  expect(store.readVerifiedProof(f.cockpit, now)).toBeUndefined();
+  expect(store.readVerifiedProof(f.cockpit, proof.expiresAt)).toBeUndefined();
+  expect(store.readVerifiedProof({ ...f.cockpit, ownerPrincipalId: id() }, now + 2)).toBeUndefined();
+  expect(store.readVerifiedProof({ ...f.cockpit, workspaceId: id() }, now + 2)).toBeUndefined();
+  db.exec('BEGIN');
+  expect(store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
+  db.exec('ROLLBACK');
+  for (const binding of [{ ...f.binding, bindingRevision: 2 }, { ...f.binding, personalAccountId: id() },
+    { ...f.binding, assistantAccountId: id() }, undefined]) {
+    f.setBinding(binding);
+    expect(store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
+  }
+  f.setBinding(f.binding);
+  expect(store.issue(f.cockpit, now + 60_000, 10_000)).toBeDefined();
+  expect(store.readVerifiedProof(f.cockpit, now + 60_001)).toBeUndefined();
+});
+
+test('exhausted and legacy cleared slots are not proof', () => {
+  const f = fixture();
+  const { store, db } = f.open();
+  const proof = requireIssue(f, store);
+  for (let i = 0; i < 5; i++) {
+    expect(store.consume(f.inbound, { ...proof, token: '0'.repeat(64) }, now + 1)).toBe(false);
+  }
+  expect(store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
+  db.exec('DROP TABLE IF EXISTS tc_owner_challenge_success');
+  expect(f.open().store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
+});
+
+test('an interrupted receipt write rolls back challenge consumption', () => {
+  const f = fixture();
+  const { store, db } = f.open();
+  const proof = requireIssue(f, store);
+  db.exec(`CREATE TEMP TRIGGER fail_proof BEFORE INSERT ON tc_owner_challenge_success
+    BEGIN SELECT RAISE(ABORT, 'synthetic receipt failure'); END`);
+  expect(() => store.consume(f.inbound, proof, now + 1)).toThrow('synthetic receipt failure');
+  expect(store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
+  db.exec('DROP TRIGGER fail_proof');
+  expect(store.consume(f.inbound, proof, now + 2)).toBe(true);
+  expect(store.readVerifiedProof(f.cockpit, now + 2)).toEqual({ id: proof.id, expiresAt: proof.expiresAt });
+});
