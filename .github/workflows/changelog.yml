@@ -50,7 +50,7 @@ jobs:
       - name: Install dependencies
         run: |
           bun install --frozen-lockfile
-          bun --cwd changelog-site install --frozen-lockfile
+          (cd changelog-site && bun install --frozen-lockfile)
 
       - name: Reconcile changelog & generate public projection
         env:
