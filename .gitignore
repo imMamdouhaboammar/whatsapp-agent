@@ -12,6 +12,7 @@ ui/dist/
 changelog-site/dist/
 changelog-site/public/data/
 changelog-site/public/feed.xml
+.build/
 buck-out/
 .buckd/
 *.tsbuildinfo
