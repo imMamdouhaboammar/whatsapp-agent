@@ -4,7 +4,7 @@ const taskStates = ['proposed', 'assigned', 'in_progress', 'submitted', 'complet
 const taskHealth = ['on_track', 'at_risk', 'blocked', 'unknown'] as const;
 const evidenceKinds = ['participant_claim', 'message', 'artifact', 'connector', 'reviewer_decision', 'owner_correction'] as const;
 const verificationMethods = ['reviewer_evidence', 'self_attestation'] as const;
-const MAX_TASK_CRITERIA = 100;
+export const MAX_TASK_CRITERIA = 100;
 
 export type TaskState = typeof taskStates[number];
 export type TaskHealth = typeof taskHealth[number];
