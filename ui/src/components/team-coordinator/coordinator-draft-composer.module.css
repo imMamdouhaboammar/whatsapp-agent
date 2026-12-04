@@ -1,0 +1,65 @@
+.composer {
+  color: var(--wa-ink);
+  font-size: .9375rem;
+  line-height: 1.6;
+  max-inline-size: 46rem;
+  padding: 16px;
+  border-block-start: 1px solid var(--wa-line);
+}
+
+.composer h2, .composer h3 {
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+.composer h2 { font-size: 1.25rem; }
+.composer h3 { font-size: 1.125rem; }
+
+.composer form {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.composer form p {
+  margin: 0;
+  color: var(--wa-muted);
+}
+
+.composer textarea, .composer button {
+  border-radius: 8px;
+  border: 1px solid var(--wa-muted);
+  background: var(--wa-surface);
+  color: var(--wa-ink);
+  padding: 8px 12px;
+}
+
+.composer textarea {
+  inline-size: 100%;
+  resize: vertical;
+}
+
+.composer button {
+  min-block-size: 44px;
+}
+
+.composer :is(textarea, button):focus-visible {
+  outline: 3px solid var(--wa-green-dark);
+  outline-offset: 2px;
+}
+
+.composer output:not(:empty) {
+  display: block;
+  margin-block-start: 8px;
+}
+
+.preview {
+  margin-block-start: 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--wa-line);
+  overflow-wrap: anywhere;
+}
+
+.preview :is(ol, ul) { padding-inline-start: 24px; }
+.preview ol { list-style: decimal; }
+.preview ul { list-style: disc; }

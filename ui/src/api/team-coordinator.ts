@@ -76,6 +76,7 @@ const timelineResponse = exact({
 });
 const objectiveResponse = exact({ objectives: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
 const projectResponse = exact({ projects: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
+const contextResponse = exact({ workspaceId: uuid, sessionEpoch: integer });
 const capabilitiesResponse = exact({ objectives: oneOf(true), liveEffects: oneOf(false) });
 
 type Output<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -85,6 +86,7 @@ export type TeamCoordinatorTaskDetail = Output<typeof taskDetailResponse>;
 export type TeamCoordinatorTimeline = Output<typeof timelineResponse>;
 export type TeamCoordinatorProjects = Output<typeof projectResponse>;
 export type TeamCoordinatorObjectives = Output<typeof objectiveResponse>;
+export type TeamCoordinatorBrowserContext = Output<typeof contextResponse>;
 export type TeamCoordinatorMetadataCapabilities = Output<typeof capabilitiesResponse>;
 export type TeamCoordinatorTaskCursor = Output<typeof taskCursor>;
 export type TeamCoordinatorRevisionCursor = Output<typeof revisionCursor>;
@@ -147,6 +149,9 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
   }
 
   return {
+    async getContext(options?: ReadOptions) {
+      return get('/context', new URLSearchParams(), contextResponse, options?.signal);
+    },
     async listProjects(options?: PageOptions<string>) {
       const query = new URLSearchParams();
       const { limit, after } = options ?? {};
@@ -202,3 +207,67 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
 }
 
 export const teamCoordinatorReadApi = createTeamCoordinatorReadClient();
+
+export const TEAM_DRAFT_BRIEF_LIMIT = 4000;
+
+function draftText(max: number): ResponseContract<string> {
+  return (value): value is string => typeof value === 'string' && value.length <= max && Boolean(value.trim());
+}
+const draftHash: ResponseContract<string> = (value): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const draftKey: ResponseContract<string> = (value): value is string => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value);
+const draftTask = exact({
+  key: draftKey, title: draftText(220), assigneeId: nullable(uuid), suggestedCriteria: boundedArray(draftText(400), 10),
+  dueAt: nullable(epoch), deadlineSource: oneOf('owner_confirmed', 'owner_no_deadline', 'unresolved'),
+  unresolved: boundedArray(oneOf('assignee', 'due_date', 'criteria'), 3),
+});
+const draftReview = exact({
+  state: oneOf('draft'), activation: oneOf('approval_required'), narrativeAuthority: oneOf('unconfirmed_model_proposal'),
+  workspaceId: uuid, projectId: uuid, proposedBy: uuid, zone, desiredDueAt: nullable(epoch), objective: draftText(500),
+  tasks: boundedArray(draftTask, 10), dependencies: boundedArray(exact({ prerequisite: draftKey, dependent: draftKey }), 20),
+  provenance: exact({ skillVersion: integer, templateHash: draftHash, outputHash: draftHash }),
+});
+const draftArtifact = exact({ artifactDigest: draftHash, review: draftReview });
+const completedDraft = exact({ status: oneOf('completed'), artifact: draftArtifact });
+const otherDraft = exact({ status: oneOf('pending', 'failed', 'uncertain') });
+export type TeamCoordinatorDraftArtifact = Output<typeof draftArtifact>;
+export type TeamCoordinatorDraftResult = Output<typeof completedDraft> | Output<typeof otherDraft>;
+export interface TeamCoordinatorDraftInput { projectId: string; requestId: string; brief: string }
+interface DraftOptions extends ReadOptions { expectedWorkspaceId: string }
+
+/** Starts or reads one unconfirmed draft request, not the general read client or an activation API. */
+export function createTeamCoordinatorDraftClient(sendDraft: ReadFetch = (url, init) => fetch(url, init)) {
+  return {
+    async propose(input: TeamCoordinatorDraftInput, { signal, expectedWorkspaceId }: DraftOptions): Promise<TeamCoordinatorDraftResult> {
+      const { projectId, requestId, brief } = input;
+      signal?.throwIfAborted();
+      if (!uuid(projectId) || !uuid(requestId) || !uuid(expectedWorkspaceId) || !draftText(TEAM_DRAFT_BRIEF_LIMIT)(brief)) {
+        throw new ApiError('Invalid team draft request', 400);
+      }
+      const response = await sendDraft(BASE + '/objectives/propose', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, requestId, brief }),
+      });
+      signal?.throwIfAborted();
+      if (!response.ok) throw new ApiError('Team draft request unavailable', response.status);
+      const invalid = () => new ApiError('Invalid team draft response', response.status);
+      if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')) throw invalid();
+      let value: unknown;
+      try {
+        value = await response.json();
+      } catch (error: unknown) {
+        signal?.throwIfAborted();
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        throw invalid();
+      }
+      signal?.throwIfAborted();
+      if (otherDraft(value)) return value;
+      if (!completedDraft(value)) throw invalid();
+      const { review } = value.artifact;
+      if (review.workspaceId !== expectedWorkspaceId || review.projectId !== projectId || review.tasks.length === 0
+        || new Set(review.tasks.map(task => task.key)).size !== review.tasks.length) throw invalid();
+      return value;
+    },
+  };
+}
+
+export const teamCoordinatorDraftApi = createTeamCoordinatorDraftClient();
