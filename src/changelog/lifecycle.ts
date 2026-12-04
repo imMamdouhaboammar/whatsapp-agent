@@ -120,6 +120,15 @@ function inferCategoryAndScope(group: CorrelatedChangeGroup): {
   if (isBangBreaking || hasBreakingBody) {
     return { category: "breaking", scope };
   }
+  if (
+    rawType === "chore" ||
+    rawType === "ci" ||
+    rawType === "test" ||
+    rawType === "build" ||
+    rawType === "style"
+  ) {
+    return { category: "internal", scope };
+  }
   if (scope === "security" || SECURITY_HINT_RE.test(group.primaryTitle)) {
     return { category: "security", scope };
   }
@@ -134,15 +143,6 @@ function inferCategoryAndScope(group: CorrelatedChangeGroup): {
   }
   if (rawType === "refactor" || rawType === "docs") {
     return { category: "improvement", scope };
-  }
-  if (
-    rawType === "chore" ||
-    rawType === "ci" ||
-    rawType === "test" ||
-    rawType === "build" ||
-    rawType === "style"
-  ) {
-    return { category: "internal", scope };
   }
 
   return { category: "improvement", scope };
