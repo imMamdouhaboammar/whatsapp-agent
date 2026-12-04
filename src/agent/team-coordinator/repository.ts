@@ -23,7 +23,7 @@ type TaskMutation = MutationMetadata & (
 );
 
 interface TaskMutationResult {
-  status: 'committed' | 'replayed';
+  status: 'committed' | 'replayed' | 'staged' | 'staged_replay';
   revision: number;
 }
 
@@ -158,6 +158,10 @@ export class TeamCoordinatorRepository {
     return row === null ? null : parseEvidenceRef(JSON.parse(readSqliteText(row, 'evidence_json')));
   }
 
+  /**
+   * Inside a caller transaction the mutation and any exact replay are only staged.
+   * The enclosing transaction decides durability; this method does not commit it.
+   */
   commitTask(input: TaskMutation): TaskMutationResult {
     requireCoordinatorForeignKeys(this.db);
     requireIds(input.mutationId, input.actorId, input.outboxId);
@@ -183,13 +187,14 @@ export class TeamCoordinatorRepository {
     const input = initial ?? command;
     if (input === null) throw new Error('Invalid Team Coordinator mutation');
     const fingerprint = digest(input, metadata, key);
+    const enclosingTransaction = this.db.inTransaction;
     return coordinatorTaskTransaction(this.db, () => {
       const existing = this.db.query<{ revision: number; input_digest: string }, [string, string]>(`
         SELECT revision, input_digest FROM tc_events WHERE workspace_id = ? AND event_id = ?
       `).get(scope.workspaceId, metadata.mutationId);
       if (existing !== null) {
         if (existing.input_digest !== fingerprint) throw new Error('Team Coordinator mutation conflict');
-        return { status: 'replayed', revision: existing.revision };
+        return { status: enclosingTransaction ? 'staged_replay' : 'replayed', revision: existing.revision };
       }
       const { task, event } = initial === null
         ? this.transition(scope, taskId, command)
@@ -197,7 +202,7 @@ export class TeamCoordinatorRepository {
       requireEventActor(event, task, metadata.actorId);
       if (command !== null) this.persistTransitionReferences(task, command);
       this.writeEventAndOutbox(task, metadata, fingerprint, event);
-      return { status: 'committed', revision: task.revision };
+      return { status: enclosingTransaction ? 'staged' : 'committed', revision: task.revision };
     });
   }
 
