@@ -91,7 +91,8 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
           expect(campaign.status).toBe('approved');
         }
         await pacingStarted.promise;
-        expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('approved');
+        expect(store.getCampaign(campaign.id)?.status).toBe('running');
+        expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('running');
 
         pacing.reject(interruption);
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -108,13 +109,197 @@ describe('Broadcast Adversarial & Red Behavioral Suite', () => {
           expect.objectContaining({ chatId: sends[0], status: 'sent', providerMessageId: 'sent-1' }),
           expect.objectContaining({ status: 'approved' }),
         ]));
-        expect(store.getCampaign(campaign.id)?.status).toBe('approved');
+        expect(store.getCampaign(campaign.id)?.status).toBe('running');
       } finally {
         diagnostic.mockRestore();
         memoryStore.close();
       }
     },
   );
+
+  test('repeated approval during a running studio dispatch is idempotent and dispatch completes', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const store = memoryStore.getBroadcastStore();
+    const now = Date.now();
+    seedConnectedChat(memoryStore, '201001111111@s.whatsapp.net', 'First', now - 172800000);
+    seedConnectedChat(memoryStore, '201002222222@s.whatsapp.net', 'Second', now - 172800001);
+    const sends: string[] = [];
+    const pacing = Promise.withResolvers<void>();
+    const pacingStarted = Promise.withResolvers<void>();
+    const orchestrator = new BroadcastOrchestrator({
+      store,
+      memoryStore,
+      composer: new BroadcastComposer({
+        gemini: { generateContent: async () => ({ text: 'Reviewed offer.' }) },
+      }),
+      whatsappClient: {
+        getState: () => ({ state: 'connected', updatedAt: now }),
+        sendMessage: async (chatId) => {
+          sends.push(chatId);
+          return { messageId: `sent-${sends.length}` };
+        },
+        sendVoiceNote: async () => ({ messageId: 'voice' }),
+        sendRichMedia: async () => ({ messageId: 'media' }),
+      },
+      sleep: () => {
+        pacingStarted.resolve();
+        return pacing.promise;
+      },
+    });
+    try {
+      const { campaign, recipients } = await orchestrator.createCampaign({
+        name: 'Studio idempotent approval',
+        goal: 'Offer',
+        approvalMode: 'preview_approve',
+        permissionConfirmed: true,
+        audienceFilter: {
+          chatIds: ['201001111111@s.whatsapp.net', '201002222222@s.whatsapp.net'],
+          skipActiveHours: 24,
+        },
+        richContent: { kind: 'text', messageGoal: 'Offer', compositionMode: 'conversation' },
+        pacing: { minDelayMs: 1, maxDelayMs: 1 },
+      });
+      for (const recipient of recipients) {
+        expect(store.updateRecipientDraft(recipient.id, { status: 'approved' })?.status).toBe('approved');
+      }
+      expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('approved');
+      await pacingStarted.promise;
+      expect(sends).toHaveLength(1);
+      expect(store.getCampaign(campaign.id)?.status).toBe('running');
+
+      // Repeated approval while dispatch is running must not rewrite state.
+      expect(orchestrator.approveCampaign(campaign.id)?.status).toBe('running');
+      expect(store.getCampaign(campaign.id)?.status).toBe('running');
+
+      pacing.resolve();
+      await orchestrator.startDispatchInBackground(campaign.id);
+
+      // Each reviewed recipient is sent exactly once and the campaign completes.
+      expect(sends).toHaveLength(2);
+      expect(new Set(sends)).toEqual(
+        new Set(['201001111111@s.whatsapp.net', '201002222222@s.whatsapp.net']),
+      );
+      const finalRecipients = store.listRecipients(campaign.id);
+      expect(finalRecipients.every((r) => r.status === 'sent')).toBe(true);
+      expect(store.getCampaign(campaign.id)?.status).toBe('completed');
+    } finally {
+      memoryStore.close();
+    }
+  });
+
+  test('a confirmed send survives a local history persistence failure', async () => {
+    const memoryStore = new MemoryStore({ dataDir: ':memory:', dbPath: ':memory:' });
+    const store = memoryStore.getBroadcastStore();
+    const now = Date.now();
+    seedConnectedChat(memoryStore, '201001111111@s.whatsapp.net', 'First', now - 1000);
+    const sends: string[] = [];
+    const diagnostic = spyOn(console, 'error').mockImplementation(() => {});
+    const orchestrator = new BroadcastOrchestrator({
+      store,
+      memoryStore,
+      composer: new BroadcastComposer(),
+      whatsappClient: {
+        getState: () => ({ state: 'connected', updatedAt: now }),
+        sendMessage: async (chatId) => {
+          sends.push(chatId);
+          return { messageId: 'confirmed-1' };
+        },
+        sendVoiceNote: async () => ({ messageId: 'voice' }),
+        sendRichMedia: async () => ({ messageId: 'media' }),
+      },
+      sleep: async () => {},
+    });
+    try {
+      const { campaign, recipients } = await orchestrator.createCampaign({
+        name: 'Confirmed send survives bookkeeping failure',
+        goal: 'Hello',
+        approvalMode: 'autonomous',
+        richContent: { kind: 'text', messageGoal: 'Hello' },
+        pacing: { minDelayMs: 0, maxDelayMs: 0 },
+      });
+      const recipient = recipients[0];
+      if (!recipient) throw new Error('expected a recipient');
+      const addMessage = spyOn(memoryStore, 'addMessage').mockImplementation(() => {
+        throw new Error('sqlite disk full');
+      });
+
+      await orchestrator.startDispatchInBackground(campaign.id);
+      addMessage.mockRestore();
+
+      // The transport confirmed acceptance: the recipient stays sent with its
+      // native id and timestamp, exactly one send happened, and the local
+      // failure is observable instead of rewriting delivery state.
+      const final = store.getRecipient(recipient.id);
+      expect(final?.status).toBe('sent');
+      expect(final?.providerMessageId).toBe('confirmed-1');
+      expect(typeof final?.sentAt).toBe('number');
+      expect(Number.isFinite(final?.sentAt)).toBe(true);
+      expect(sends).toEqual(['201001111111@s.whatsapp.net']);
+      expect(diagnostic).toHaveBeenCalledWith(JSON.stringify({
+        campaignId: campaign.id,
+        recipientId: recipient.id,
+        error: 'Error',
+        level: 'error',
+        event: 'broadcast_reconciliation_failed',
+      }));
+      expect(store.getCampaign(campaign.id)?.status).toBe('completed');
+    } finally {
+      diagnostic.mockRestore();
+      memoryStore.close();
+    }
+  });
+
+  test('GET /api/broadcasts validates integer pagination limits before SQLite', async () => {
+    const { app, memoryStore } = createTestApi();
+    const store = memoryStore.getBroadcastStore();
+    for (let i = 0; i < 3; i++) {
+      store.createCampaign({
+        name: `Paginated ${i}`,
+        goal: 'goal',
+        transport: 'baileys',
+        approvalMode: 'preview_approve',
+        status: 'draft',
+        audienceFilter: {},
+        richContent: { kind: 'text', messageGoal: 'hello' },
+        followUp: { enabled: false, delayMinutes: 60, maxFollowUps: 1, triggerOn: 'read_no_reply', messagePrompt: 'check in' },
+        pacing: { minDelayMs: 1, maxDelayMs: 2 },
+        createdBy: 'owner',
+      });
+    }
+    try {
+      const absent = await app.request('/api/broadcasts');
+      expect(absent.status).toBe(200);
+
+      const valid = await app.request('/api/broadcasts?limit=2');
+      expect(valid.status).toBe(200);
+      const validBody: unknown = await valid.json();
+      if (!isRecord(validBody) || !Array.isArray(validBody.campaigns)) throw new Error('expected campaigns array');
+      expect(validBody.campaigns).toHaveLength(2);
+
+      const clamped = await app.request('/api/broadcasts?limit=5000');
+      expect(clamped.status).toBe(200);
+      const clampedBody: unknown = await clamped.json();
+      if (!isRecord(clampedBody) || !Array.isArray(clampedBody.campaigns)) throw new Error('expected campaigns array');
+      expect(clampedBody.campaigns).toHaveLength(3);
+
+      for (const bad of ['1.5', 'abc', '0', '-3', 'NaN', 'Infinity', '2e-1']) {
+        const res = await app.request(`/api/broadcasts?limit=${bad}`);
+        expect(res.status).toBe(400);
+        expect(res.headers.get('content-type') ?? '').toContain('application/json');
+        const body: unknown = await res.json();
+        if (!isRecord(body)) throw new Error('expected an error response object');
+        expect(typeof body.error).toBe('string');
+      }
+
+      // The audience endpoint shares the same boundary semantics.
+      const audBad = await app.request('/api/broadcasts/audience?limit=1.5');
+      expect(audBad.status).toBe(400);
+      const audOk = await app.request('/api/broadcasts/audience?limit=5');
+      expect(audOk.status).toBe(200);
+    } finally {
+      memoryStore.close();
+    }
+  });
 
   test('test_api_unknown_routes_return_404_json_never_html', async () => {
     const { app, memoryStore } = createTestApi();
