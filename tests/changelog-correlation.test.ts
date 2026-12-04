@@ -214,7 +214,7 @@ describe("changelog correlator (PR02)", () => {
 describe("local git history backfill (PR02)", () => {
   test("reads real repository commits and deduplicates v1.5.0 PRs idempotently", () => {
     const repoRoot = path.resolve(import.meta.dir, "..");
-    const history = readLocalGitHistory(repoRoot, { maxCommits: 80 });
+    const history = readLocalGitHistory(repoRoot, { maxCommits: 500 });
     expect(history.commits.length).toBeGreaterThan(0);
 
     const groupsA = correlateChanges({
