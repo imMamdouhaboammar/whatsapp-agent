@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { Context, Hono } from 'hono';
 import { isTeamCoordinatorId } from '../agent/team-coordinator/contracts';
 import { ExecutiveDigestProjection } from '../agent/team-coordinator/reporting';
+import { registerTeamTaskReadRoutes } from './team-coordinator-task-routes';
 
 type DashboardOwner = Readonly<{ actorId: string; workspaceId: string }>;
 type OwnerProject = DashboardOwner & Readonly<{ projectId: string }>;
@@ -46,6 +47,7 @@ export function registerTeamCoordinatorRoutes(
   isVerifiedDashboardOwner: (context: Context) => boolean,
   config?: TeamCoordinatorDigestRoutes,
 ): void {
+  registerTeamTaskReadRoutes(app, isVerifiedDashboardOwner, config);
   const owner = config && Object.freeze({ ...config.dashboardOwner });
   const projector = config && owner && isTeamCoordinatorId(owner.actorId) && isTeamCoordinatorId(owner.workspaceId)
     ? new ExecutiveDigestProjection(config.database, (scope, db) => {
