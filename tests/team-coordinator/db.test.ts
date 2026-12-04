@@ -16,14 +16,18 @@ function id(index: number): string {
 }
 
 const scope = { workspaceId: id(0), projectId: id(1), objectiveId: id(2) };
+const baselineCriterion: Criterion = {
+  ...scope, taskId: id(3), id: crypto.randomUUID(), reviewerId: id(6), verification: 'reviewer_evidence',
+};
 const task: Task = {
   ...scope, id: id(3), assigneeId: id(4), title: 'Prepare report', dueAt: null,
-  zone: 'Africa/Cairo', state: 'proposed', health: 'unknown', revision: 0, criteriaIds: [],
+  zone: 'Africa/Cairo', state: 'proposed', health: 'unknown', revision: 0, criteriaIds: [baselineCriterion.id],
 };
 
 const initial = {
   kind: 'create' as const,
   task,
+  criteria: [baselineCriterion],
   mutationId: id(5),
   actorId: id(6),
   occurredAt: 1000,
@@ -99,8 +103,10 @@ describe('coordinator SQLite persistence', () => {
     const repo = new TeamCoordinatorRepository(db);
     seed(repo);
     repo.createProject(scope.workspaceId, id(8));
-    expect(() => repo.commitTask({ ...initial, task: { ...task, projectId: id(8) } })).toThrow();
-    expect(() => repo.commitTask({ ...initial, task: { ...task, workspaceId: id(9) } })).toThrow();
+    for (const outside of [{ projectId: id(8) }, { workspaceId: id(9) }]) {
+      expect(() => repo.commitTask({ ...initial, task: { ...task, ...outside },
+        criteria: [{ ...baselineCriterion, ...outside }] })).toThrow('FOREIGN KEY constraint failed');
+    }
     expect(count(db, 'SELECT count(*) AS count FROM tc_tasks')).toBe(0);
     expect(count(db, 'SELECT count(*) AS count FROM tc_events')).toBe(0);
     expect(count(db, 'SELECT count(*) AS count FROM tc_outbox')).toBe(0);
@@ -129,6 +135,36 @@ describe('coordinator SQLite persistence', () => {
       .toThrow('stale_revision');
     expect(count(db, 'SELECT count(*) AS count FROM tc_events')).toBe(2);
     expect(count(db, 'SELECT count(*) AS count FROM tc_outbox')).toBe(2);
+  });
+
+  test('rejects creation without one complete, viable reviewer policy', () => {
+    using db = open();
+    const repo = new TeamCoordinatorRepository(db);
+    seed(repo);
+    expect(() => repo.commitTask({ ...initial, task: { ...task, criteriaIds: [] }, criteria: [] }))
+      .toThrow('requires at least one criterion');
+    const differentReviewer = { ...baselineCriterion, id: crypto.randomUUID(), reviewerId: crypto.randomUUID() };
+    expect(() => repo.commitTask({
+      ...initial, task: { ...task, criteriaIds: [baselineCriterion.id, differentReviewer.id] },
+      criteria: [baselineCriterion, differentReviewer],
+    })).toThrow('requires one reviewer');
+    expect(count(db, 'SELECT count(*) AS count FROM tc_tasks')).toBe(0);
+    expect(count(db, 'SELECT count(*) AS count FROM tc_events')).toBe(0);
+    expect(count(db, 'SELECT count(*) AS count FROM tc_outbox')).toBe(0);
+  });
+
+  test('rejects unknown command fields before recording an otherwise-valid transition', () => {
+    using db = open();
+    const repo = new TeamCoordinatorRepository(db);
+    seed(repo);
+    repo.commitTask(initial);
+    const command = { kind: 'assign' as const, expectedRevision: 0, extraneous: 'ordinary extra field' };
+    expect(() => repo.commitTask({ ...scope, kind: 'transition', taskId: task.id,
+      mutationId: id(10), actorId: initial.actorId, outboxId: id(11), occurredAt: 1001, command }))
+      .toThrow('Unknown command field');
+    expect(repo.getTask(scope, task.id)).toMatchObject({ revision: 0, state: 'proposed' });
+    expect(count(db, 'SELECT count(*) AS count FROM tc_events')).toBe(1);
+    expect(count(db, 'SELECT count(*) AS count FROM tc_outbox')).toBe(1);
   });
 
   test('cannot complete a proposed task by supplying a different projection', () => {
@@ -250,6 +286,70 @@ describe('coordinator SQLite persistence', () => {
       expect(reopened.getCriterion({ ...scope, projectId: id(8) }, task.id, criterion.id)).toBeNull();
       expect(reopened.getEvidence({ ...scope, objectiveId: id(9) }, task.id, claim.id)).toBeNull();
       expect(count(reader, 'SELECT count(*) AS count FROM tc_evidence')).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('persists reviewer artifacts and supersedes chain irrespective of check order, and replays canonically', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-tc-evidence-chain-'));
+    const path = join(dir, 'test.sqlite3');
+    const pair = [baselineCriterion, { ...baselineCriterion, id: crypto.randomUUID() }]
+      .toSorted((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const [correctionCriterion, originalCriterion] = pair;
+    if (!correctionCriterion || !originalCriterion) throw new Error('Incomplete criterion fixture');
+    const claim: EvidenceRef = {
+      workspaceId: scope.workspaceId, projectId: scope.projectId, taskId: task.id,
+      authorId: task.assigneeId, id: crypto.randomUUID(), kind: 'participant_claim',
+      sourceId: 'submitted-reference', observedAt: 1, recordedAt: 2, excerptHash: 'b'.repeat(64),
+    };
+    const original: EvidenceRef = {
+      ...claim, id: crypto.randomUUID(), kind: 'artifact', authorId: initial.actorId,
+      sourceId: 'reviewer-original', observedAt: 3, recordedAt: 4, excerptHash: 'c'.repeat(64),
+    };
+    const correction: EvidenceRef = {
+      ...original, id: crypto.randomUUID(), sourceId: 'reviewer-correction',
+      observedAt: 5, recordedAt: 6, excerptHash: 'd'.repeat(64), supersedesId: original.id,
+    };
+    const meta = { ...scope, kind: 'transition' as const, taskId: task.id, occurredAt: 1001,
+      actorId: initial.actorId, mutationId: crypto.randomUUID(), outboxId: crypto.randomUUID() };
+    const checks = [{ criterion: correctionCriterion, evidence: correction }, { criterion: originalCriterion, evidence: original }];
+    const completion = { ...meta, command: { kind: 'complete' as const, expectedRevision: 3,
+      reviewerId: initial.actorId, checks } };
+    try {
+      {
+        using writer = open(path);
+        const repo = new TeamCoordinatorRepository(writer);
+        seed(repo);
+        repo.commitTask({ ...initial, task: { ...task, criteriaIds: pair.map(criterion => criterion.id) },
+          criteria: pair });
+        const commit = (command: TaskCommand, actorId = initial.actorId) => repo.commitTask({
+          ...meta, actorId, mutationId: crypto.randomUUID(), outboxId: crypto.randomUUID(), command,
+        });
+        commit({ kind: 'assign', expectedRevision: 0 });
+        commit({ kind: 'start', expectedRevision: 1 });
+        commit({ kind: 'submit', expectedRevision: 2, claim }, claim.authorId);
+        expect(() => repo.commitTask({ ...completion, command: { ...completion.command, checks: [
+          { criterion: correctionCriterion, evidence: { ...correction, supersedesId: crypto.randomUUID() } },
+          { criterion: originalCriterion, evidence: original },
+        ] } })).toThrow('Missing or cyclic evidence predecessor');
+        expect(repo.getEvidence(scope, task.id, original.id)).toBeNull();
+        expect(repo.getEvidence(scope, task.id, correction.id)).toBeNull();
+        expect(repo.getTask(scope, task.id)).toMatchObject({ state: 'submitted', revision: 3 });
+        expect(count(writer, 'SELECT count(*) AS count FROM tc_events')).toBe(4);
+        expect(count(writer, 'SELECT count(*) AS count FROM tc_outbox')).toBe(4);
+        expect(repo.commitTask(completion)).toEqual({ status: 'committed', revision: 4 });
+      }
+
+      using reader = open(path);
+      const restored = new TeamCoordinatorRepository(reader);
+      expect(restored.getEvidence(scope, task.id, original.id)).toEqual(original);
+      expect(restored.getEvidence(scope, task.id, correction.id)).toEqual(correction);
+      expect(restored.commitTask({ ...completion, command: { ...completion.command, checks: checks.toReversed() } }))
+        .toEqual({ status: 'replayed', revision: 4 });
+      expect(count(reader, 'SELECT count(*) AS count FROM tc_evidence')).toBe(3);
+      expect(count(reader, 'SELECT count(*) AS count FROM tc_events')).toBe(5);
+      expect(count(reader, 'SELECT count(*) AS count FROM tc_outbox')).toBe(5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,4 +1,7 @@
+import { isRecord } from '../../domain/sqlite-values';
 import {
+  isTeamCoordinatorId,
+  MAX_TASK_CRITERIA,
   parseCriterion,
   parseEvidenceRef,
   parseTask,
@@ -19,6 +22,68 @@ export type TaskCommand = { expectedRevision: number } & (
   | { kind: 'complete'; reviewerId: string; checks: CriterionCheck[] }
   | { kind: 'reopen'; reviewerId: string; criterion: Criterion }
 );
+
+const commandFields = ['kind', 'expectedRevision'];
+const criterionFields = ['id', 'workspaceId', 'projectId', 'objectiveId', 'taskId', 'verification', 'reviewerId'];
+const evidenceFields = ['id', 'workspaceId', 'projectId', 'taskId', 'kind', 'sourceId', 'authorId',
+  'observedAt', 'recordedAt', 'excerptHash', 'supersedesId'];
+
+function requireClosedRecord(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  if (!isRecord(value)) throw new TypeError('Invalid command record');
+  for (const key in value) {
+    if (!allowed.includes(key)) throw new TypeError('Unknown command field');
+  }
+  return value;
+}
+
+function commandReviewer(value: unknown): string {
+  if (!isTeamCoordinatorId(value)) throw new TypeError('Invalid command reviewer');
+  return value;
+}
+
+function parseCommandChecks(value: unknown): CriterionCheck[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_TASK_CRITERIA) {
+    throw new TypeError('Invalid command checks');
+  }
+  const checks = Array.from(value, raw => {
+    const check = requireClosedRecord(raw, ['criterion', 'evidence']);
+    return {
+      criterion: parseCriterion(requireClosedRecord(check.criterion, criterionFields)),
+      evidence: parseEvidenceRef(requireClosedRecord(check.evidence, evidenceFields)),
+    };
+  });
+  if (new Set(checks.map(check => check.criterion.id)).size !== checks.length) {
+    throw new TypeError('Duplicate command criterion checks');
+  }
+  return checks.toSorted((a, b) => a.criterion.id < b.criterion.id ? -1 : a.criterion.id > b.criterion.id ? 1 : 0);
+}
+
+export function parseTaskCommand(value: unknown): TaskCommand {
+  if (!isRecord(value)) throw new TypeError('Invalid command');
+  const { kind, expectedRevision } = value;
+  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+    throw new TypeError('Invalid command revision');
+  }
+  switch (kind) {
+    case 'assign':
+    case 'start':
+    case 'cancel':
+      requireClosedRecord(value, commandFields);
+      return { kind, expectedRevision };
+    case 'submit':
+      requireClosedRecord(value, [...commandFields, 'claim']);
+      return { kind, expectedRevision, claim: parseEvidenceRef(requireClosedRecord(value.claim, evidenceFields)) };
+    case 'complete':
+      requireClosedRecord(value, [...commandFields, 'reviewerId', 'checks']);
+      return { kind, expectedRevision, reviewerId: commandReviewer(value.reviewerId), checks: parseCommandChecks(value.checks) };
+    case 'reopen':
+      requireClosedRecord(value, [...commandFields, 'reviewerId', 'criterion']);
+      return { kind, expectedRevision, reviewerId: commandReviewer(value.reviewerId),
+        criterion: parseCriterion(requireClosedRecord(value.criterion, criterionFields)) };
+    default:
+      throw new TypeError('Invalid command kind');
+  }
+}
 
 interface CriterionVerification {
   readonly criterionId: string;
