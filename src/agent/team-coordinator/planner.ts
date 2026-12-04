@@ -24,8 +24,9 @@ interface DraftTask {
   key: string;
   title: string;
   assigneeId: string | null;
-  criteria: string[];
+  suggestedCriteria: string[];
   dueAt: number | null;
+  deadlineSource: 'owner_confirmed' | 'owner_no_deadline' | 'unresolved';
   unresolved: Unresolved[];
 }
 
@@ -41,6 +42,8 @@ interface DraftProposal {
 export interface ObjectiveDraft extends DraftProposal {
   state: 'draft';
   activation: 'approval_required';
+  /** Preview objective, task titles, suggested criteria, and questions as unconfirmed prose, not approved instructions or dates. */
+  narrativeAuthority: 'unconfirmed_model_proposal';
   workspaceId: string;
   projectId: string;
   proposedBy: string;
@@ -58,6 +61,7 @@ export interface ObjectiveDraft extends DraftProposal {
 
 type DraftResult =
   | { status: 'draft'; draft: ObjectiveDraft }
+  | { status: 'deferred'; reason: 'invalid_model_configuration'; attempts: 0 }
   | { status: 'deferred'; reason: 'invalid_proposal' | 'model_unavailable'; attempts: 1 | 2 };
 
 type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input';
@@ -190,16 +194,18 @@ function parseDraftTask(value: unknown, allowedIds: ReadonlySet<string>, date: P
   if (!isRecord(value) || !hasOnlyKeys(value, ['key', 'title', 'assigneeId', 'criteria', 'deadline'])) return null;
   const { key, assigneeId, deadline } = value;
   const title = checkedText(value.title, 220);
-  const criteria = parseTextList(value.criteria, 10);
-  if (typeof key !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(key) || !title || criteria === null) return null;
+  const suggestedCriteria = parseTextList(value.criteria, 10);
+  if (typeof key !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(key) || !title || suggestedCriteria === null) return null;
   if (assigneeId !== null && (!isTeamCoordinatorId(assigneeId) || !allowedIds.has(assigneeId))) return null;
   if (deadline !== 'objective' && deadline !== 'unresolved' && deadline !== 'none') return null;
   const dueAt = deadline === 'objective' ? date.desiredDueAt : null;
+  const deadlineSource = dueAt !== null ? 'owner_confirmed'
+    : deadline === 'none' && date.deadlineNotRequired ? 'owner_no_deadline' : 'unresolved';
   const unresolved: Unresolved[] = [];
   if (assigneeId === null) unresolved.push('assignee');
-  if (dueAt === null && !(deadline === 'none' && date.deadlineNotRequired)) unresolved.push('due_date');
-  if (criteria.length === 0) unresolved.push('criteria');
-  return { key, title, assigneeId, criteria, dueAt, unresolved };
+  if (deadlineSource === 'unresolved') unresolved.push('due_date');
+  unresolved.push('criteria');
+  return { key, title, assigneeId, suggestedCriteria, dueAt, deadlineSource, unresolved };
 }
 
 function parseDependencies(value: unknown, keys: ReadonlySet<string>): Dependency[] | null {
@@ -254,7 +260,9 @@ export class ObjectiveDraftPlanner {
     const { id: projectId, workspaceId, zone } = context.project;
     const proposedBy = context.principal.id;
     const { model, modelId } = this.options;
-    if (!checkedText(modelId, 200) || modelId !== modelId.trim()) throw new ObjectiveDraftInputError('invalid_input');
+    if (!checkedText(modelId, 200) || modelId !== modelId.trim()) {
+      return { status: 'deferred', reason: 'invalid_model_configuration', attempts: 0 };
+    }
     const startedAt = performance.now();
     for (const attempts of [1, 2] as const) {
       const remaining = Math.floor(MAX_MODEL_MS - (performance.now() - startedAt));
@@ -281,6 +289,7 @@ export class ObjectiveDraftPlanner {
         ...proposal,
         state: 'draft',
         activation: 'approval_required',
+        narrativeAuthority: 'unconfirmed_model_proposal',
         workspaceId,
         projectId,
         proposedBy,
