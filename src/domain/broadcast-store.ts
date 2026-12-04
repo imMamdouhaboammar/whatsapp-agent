@@ -50,7 +50,7 @@ export function isRichContent(value: unknown): value is BroadcastRichContent {
         && (button.urlOrPayload === undefined || typeof button.urlOrPayload === 'string'))));
 }
 
-function isFollowUp(value: unknown): value is BroadcastFollowUpConfig {
+export function isFollowUp(value: unknown): value is BroadcastFollowUpConfig {
   return isRecord(value) && typeof value.enabled === 'boolean'
     && typeof value.delayMinutes === 'number' && Number.isFinite(value.delayMinutes)
     && typeof value.maxFollowUps === 'number' && Number.isFinite(value.maxFollowUps)
@@ -67,6 +67,55 @@ export function isPacing(value: unknown): value is BroadcastPacingConfig {
       && typeof value.quietHours.from === 'number' && Number.isInteger(value.quietHours.from) && value.quietHours.from >= 0 && value.quietHours.from <= 23
       && typeof value.quietHours.to === 'number' && Number.isInteger(value.quietHours.to) && value.quietHours.to >= 0 && value.quietHours.to <= 23
       && typeof value.quietHours.timeZone === 'string'));
+}
+
+const CONFIRMED_DELIVERY_STATUSES: ReadonlySet<BroadcastRecipientStatus> = new Set([
+  'sent',
+  'delivered',
+  'read',
+  'replied',
+  'followed_up',
+]);
+
+const TRANSPORTS = ['auto', 'baileys', 'meta-cloud'] as const;
+const APPROVAL_MODES = ['preview_approve', 'autonomous'] as const;
+const CREATORS = ['owner', 'agent'] as const;
+
+type CampaignInsert = Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+type RecipientInsert = {
+  chatId: string;
+  contactName: string;
+  phoneNumber?: string;
+  personalizedText: string;
+  richContent: BroadcastRichContent;
+  status: BroadcastRecipientStatus;
+};
+
+/**
+ * Write-side validation mirroring the read-side decoder (mapCampaign). Runs
+ * BEFORE any persistence so an invalid record can never reach the tables.
+ */
+function assertValidCampaignInput(input: CampaignInsert): void {
+  if (typeof input.name !== 'string' || !input.name.trim()) throw new Error('Invalid broadcast campaign: name is required');
+  if (typeof input.goal !== 'string' || !input.goal.trim()) throw new Error('Invalid broadcast campaign: goal is required');
+  if (!(TRANSPORTS as readonly string[]).includes(input.transport)) throw new Error(`Invalid broadcast transport: ${input.transport}`);
+  if (!(APPROVAL_MODES as readonly string[]).includes(input.approvalMode)) throw new Error(`Invalid broadcast approval mode: ${input.approvalMode}`);
+  if (!(CAMPAIGN_STATUSES as readonly string[]).includes(input.status)) throw new Error(`Invalid broadcast campaign status: ${input.status}`);
+  if (!(CREATORS as readonly string[]).includes(input.createdBy)) throw new Error(`Invalid broadcast creator: ${input.createdBy}`);
+  if (!isAudienceFilter(input.audienceFilter)) throw new Error('Invalid broadcast audience filter');
+  if (!isRichContent(input.richContent)) throw new Error('Invalid broadcast rich content');
+  if (!isFollowUp(input.followUp)) throw new Error('Invalid broadcast follow-up configuration');
+  if (!isPacing(input.pacing)) throw new Error('Invalid broadcast pacing configuration');
+}
+
+function assertValidRecipientInputs(recipients: RecipientInsert[]): void {
+  for (const r of recipients) {
+    if (!r || typeof r.chatId !== 'string' || !r.chatId) throw new Error('Invalid broadcast recipient: chatId is required');
+    if (typeof r.contactName !== 'string') throw new Error('Invalid broadcast recipient: contactName is required');
+    if (typeof r.personalizedText !== 'string') throw new Error('Invalid broadcast recipient: personalizedText is required');
+    if (!(RECIPIENT_STATUSES as readonly string[]).includes(r.status)) throw new Error(`Invalid broadcast recipient status: ${r.status}`);
+    if (!isRichContent(r.richContent)) throw new Error('Invalid broadcast recipient rich content');
+  }
 }
 
 interface AudienceRow {
@@ -333,109 +382,153 @@ export class BroadcastStore {
   }
 
   findEligibleAudience(filter: BroadcastAudienceFilter = {}, now = Date.now()): EligibleContact[] {
-    const excludeOptedOut = true;
     const minMessages = Math.max(1, filter.minMessages ?? 1);
-    const limit = Math.min(Math.max(1, filter.limit ?? (filter.chatIds ? 500 : 100)), 500);
+    const limit = Math.min(Math.max(1, Math.trunc(filter.limit ?? (filter.chatIds ? 500 : 100))), 500);
 
     if (filter.chatIds?.length === 0) return [];
-    const selected = filter.chatIds ? JSON.stringify(filter.chatIds) : null;
-    const rows = this.db.query<unknown, [number, string | null, string | null]>(`
-      SELECT
-        c.id AS chat_id,
-        c.name AS name,
-        c.phone_number AS phone_number,
-        c.last_timestamp AS last_timestamp,
-        c.agent_mode AS agent_mode,
-        COALESCE(d.stage, 'lead') AS stage,
-        COALESCE(d.facts_json, '[]') AS facts_json,
-        d.preferred_tone AS preferred_tone,
-        d.notes AS notes,
-        (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) AS msg_count,
-        (SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id) AS max_msg_ts,
-        (SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id AND m.is_from_me = 0) AS last_inbound_ts
-      FROM chats c
-      LEFT JOIN contact_dossiers d ON d.chat_id = c.id
-      LEFT JOIN broadcast_opt_outs o ON o.chat_id = c.id
-      WHERE c.is_group = 0
-        AND (? = 0 OR o.chat_id IS NULL)
-        AND c.id NOT LIKE '%@g.us' AND c.id NOT LIKE '%@broadcast'
-        AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.is_from_me = 0)
-        AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?)))
-      ORDER BY COALESCE(c.last_timestamp, 0) DESC
-      LIMIT 500
-    `).all(excludeOptedOut ? 1 : 0, selected, selected);
-
-    const stagesFilter = filter.stages?.length ? new Set(filter.stages.map((s) => s.toLowerCase())) : null;
-    const chatIdsFilter = filter.chatIds?.length ? new Set(filter.chatIds) : null;
+    const selected = filter.chatIds?.length ? JSON.stringify(filter.chatIds) : null;
+    const stages = filter.stages?.length ? JSON.stringify(filter.stages.map((s) => s.toLowerCase())) : null;
     const queryTerms = filter.query?.trim()
       ? filter.query.toLowerCase().split(/\s+/).filter((t) => t.length >= 2)
       : [];
 
+    // Every predicate SQLite can evaluate runs BEFORE any LIMIT. Only the
+    // context-dependent text match (memories, facts, history, inferred name)
+    // runs in JavaScript, over stable keyset batches ordered by recency, so
+    // eligible contacts beyond the newest 500 are still found. The result cap,
+    // opt-out exclusion and previous-inbound requirement are unchanged.
+    const conditions: string[] = [
+      'c.is_group = 0',
+      "c.id NOT LIKE '%@g.us' AND c.id NOT LIKE '%@broadcast'",
+      'EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.is_from_me = 0)',
+      '(SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) >= ?',
+      'o.chat_id IS NULL',
+    ];
+    const params: (number | string)[] = [minMessages];
+    if (selected) {
+      conditions.push('c.id IN (SELECT value FROM json_each(?))');
+      params.push(selected);
+    }
+    if (stages) {
+      conditions.push("COALESCE(LOWER(d.stage), 'lead') IN (SELECT value FROM json_each(?))");
+      params.push(stages);
+    }
+    if (filter.chatMode) {
+      conditions.push('c.agent_mode = ?');
+      params.push(filter.chatMode);
+    }
+    if (filter.skipActiveHours !== undefined) {
+      conditions.push('(SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id) <= ?');
+      params.push(now - filter.skipActiveHours * 3600000);
+    }
+    if (filter.activeWithinDays !== undefined) {
+      conditions.push('(SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id) >= ?');
+      params.push(now - filter.activeWithinDays * 86_400_000);
+    }
+    if (filter.inactiveAtLeastDays !== undefined) {
+      conditions.push('(SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id) <= ?');
+      params.push(now - filter.inactiveAtLeastDays * 86_400_000);
+    }
+
+    const batchSize = 500;
     const results: EligibleContact[] = [];
-    for (const value of rows) {
-      const row = readAudienceRow(value);
-      const hasConnection = row.msg_count >= minMessages && row.last_inbound_ts !== null;
-      if (!hasConnection) continue;
-      if (chatIdsFilter && !chatIdsFilter.has(row.chat_id)) continue;
-      if (stagesFilter && !stagesFilter.has(row.stage.toLowerCase())) continue;
-      if (filter.chatMode && row.agent_mode !== filter.chatMode) continue;
+    let afterTs: number | null = null;
+    let afterId = '';
 
-      const lastActivity = row.max_msg_ts ?? row.last_timestamp ?? undefined;
-      if (filter.skipActiveHours !== undefined && lastActivity !== undefined && lastActivity > now - filter.skipActiveHours * 3600000) continue;
-      if (filter.activeWithinDays !== undefined && lastActivity !== undefined) {
-        const cutoff = now - filter.activeWithinDays * 86_400_000;
-        if (lastActivity < cutoff) continue;
+    while (results.length < limit) {
+      const keyset = afterTs !== null
+        ? ' AND (COALESCE(c.last_timestamp, 0) < ? OR (COALESCE(c.last_timestamp, 0) = ? AND c.id < ?))'
+        : '';
+      const batchParams = afterTs !== null ? [...params, afterTs, afterTs, afterId] : params;
+      // Without a text query the SQL predicates are complete, so a single
+      // right-sized batch suffices; a text query scans batch by batch until
+      // the cap is reached or candidates are exhausted.
+      const batchLimit = queryTerms.length > 0 ? batchSize : Math.min(batchSize, limit - results.length);
+      const rows = this.db.query<unknown, (number | string)[]>(`
+        SELECT
+          c.id AS chat_id,
+          c.name AS name,
+          c.phone_number AS phone_number,
+          c.last_timestamp AS last_timestamp,
+          c.agent_mode AS agent_mode,
+          COALESCE(d.stage, 'lead') AS stage,
+          COALESCE(d.facts_json, '[]') AS facts_json,
+          d.preferred_tone AS preferred_tone,
+          d.notes AS notes,
+          (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) AS msg_count,
+          (SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id) AS max_msg_ts,
+          (SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = c.id AND m.is_from_me = 0) AS last_inbound_ts
+        FROM chats c
+        LEFT JOIN contact_dossiers d ON d.chat_id = c.id
+        LEFT JOIN broadcast_opt_outs o ON o.chat_id = c.id
+        WHERE ${conditions.join(' AND ')}${keyset}
+        ORDER BY COALESCE(c.last_timestamp, 0) DESC, c.id DESC
+        LIMIT ?
+      `).all(...batchParams, batchLimit);
+      if (rows.length === 0) break;
+
+      for (const value of rows) {
+        const row = readAudienceRow(value);
+        afterTs = row.last_timestamp ?? 0;
+        afterId = row.chat_id;
+        if (row.msg_count < minMessages || row.last_inbound_ts === null) continue;
+
+        let facts: string[] = [];
+        try {
+          const parsedFacts: unknown = JSON.parse(row.facts_json);
+          if (isStringArray(parsedFacts)) facts = parsedFacts;
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+
+        // Text matching first checks the fields already in hand and only reads
+        // memories/history for rows that still need them.
+        let memories: string[] | null = null;
+        let history: BroadcastHistoryEntry[] | null = null;
+        if (queryTerms.length > 0) {
+          const cheap = [row.name ?? '', row.phone_number ?? '', row.stage, row.notes ?? '', ...facts]
+            .join(' ')
+            .toLowerCase();
+          let matched = queryTerms.some((term) => cheap.includes(term));
+          if (!matched) {
+            memories = this.db
+              .query<unknown, [string, string]>('SELECT content FROM contact_memories WHERE jid = ? AND brand_id = ? ORDER BY created_at DESC LIMIT 10')
+              .all(row.chat_id, this.brandId)
+              .map(memoryRow => readSqliteText(readSqliteRow(memoryRow), 'content'));
+            history = this.getConversationContext(row.chat_id);
+            const rich = [...memories, ...history.map(entry => entry.text)].join(' ').toLowerCase();
+            const inferredName = resolveBroadcastName(row.name, history).name.toLowerCase();
+            matched = queryTerms.some((term) => rich.includes(term) || inferredName.includes(term));
+          }
+          if (!matched) continue;
+        }
+        memories ??= this.db
+          .query<unknown, [string, string]>('SELECT content FROM contact_memories WHERE jid = ? AND brand_id = ? ORDER BY created_at DESC LIMIT 10')
+          .all(row.chat_id, this.brandId)
+          .map(memoryRow => readSqliteText(readSqliteRow(memoryRow), 'content'));
+        history ??= this.getConversationContext(row.chat_id);
+
+        const lastActivity = row.max_msg_ts ?? row.last_timestamp ?? undefined;
+        const identity = resolveBroadcastName(row.name, history);
+        results.push({
+          chatId: row.chat_id,
+          ...identity,
+          nameConfidence: identity.nameSource === "inferred_from_chat" ? 0.85 : identity.nameSource === "contact" ? 0.65 : 0,
+          lastSnippet: history.findLast(entry => entry.role === "customer")?.text.slice(0, 160),
+          ...(row.phone_number ? { phoneNumber: row.phone_number } : {}),
+          stage: row.stage,
+          facts,
+          ...(row.preferred_tone ? { preferredTone: row.preferred_tone } : {}),
+          ...(row.notes ? { notes: row.notes } : {}),
+          memories,
+          messageCount: row.msg_count,
+          ...(lastActivity !== undefined ? { lastMessageAtMs: lastActivity } : {}),
+          lastInboundAtMs: row.last_inbound_ts,
+        });
+
+        if (results.length >= limit) break;
       }
-      if (filter.inactiveAtLeastDays !== undefined && lastActivity !== undefined) {
-        const cutoff = now - filter.inactiveAtLeastDays * 86_400_000;
-        if (lastActivity > cutoff) continue;
-      }
-
-      const memRows = this.db
-        .query<unknown, [string, string]>('SELECT content FROM contact_memories WHERE jid = ? AND brand_id = ? ORDER BY created_at DESC LIMIT 10')
-        .all(row.chat_id, this.brandId);
-      const memories = memRows.map(memoryRow => readSqliteText(readSqliteRow(memoryRow), 'content'));
-      let facts: string[] = [];
-      try {
-        const parsedFacts: unknown = JSON.parse(row.facts_json);
-        if (isStringArray(parsedFacts)) facts = parsedFacts;
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-      }
-
-      const history = this.getConversationContext(row.chat_id);
-      const identity = resolveBroadcastName(row.name, history);
-      if (queryTerms.length > 0) {
-        const searchable = [
-          identity.name,
-          row.phone_number ?? '',
-          row.stage,
-          row.notes ?? '',
-          ...facts,
-          ...memories,
-          ...history.map(entry => entry.text),
-        ].join(' ').toLowerCase();
-        const matches = queryTerms.some((term) => searchable.includes(term));
-        if (!matches) continue;
-      }
-
-      results.push({
-        chatId: row.chat_id,
-        ...identity,
-        nameConfidence: identity.nameSource === "inferred_from_chat" ? 0.85 : identity.nameSource === "contact" ? 0.65 : 0,
-        lastSnippet: history.findLast(entry => entry.role === "customer")?.text.slice(0, 160),
-        ...(row.phone_number ? { phoneNumber: row.phone_number } : {}),
-        stage: row.stage,
-        facts,
-        ...(row.preferred_tone ? { preferredTone: row.preferred_tone } : {}),
-        ...(row.notes ? { notes: row.notes } : {}),
-        memories,
-        messageCount: row.msg_count,
-        ...(lastActivity !== undefined ? { lastMessageAtMs: lastActivity } : {}),
-        ...(row.last_inbound_ts !== null ? { lastInboundAtMs: row.last_inbound_ts } : {}),
-      });
-
-      if (results.length >= limit) break;
+      if (rows.length < batchLimit) break;
     }
 
     return results;
@@ -461,6 +554,9 @@ export class BroadcastStore {
   }
 
   createCampaign(input: Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): BroadcastCampaign {
+    // Validate against the read-side schema BEFORE writing: an invalid record
+    // must leave zero rows, not a persistent row the decoder later rejects.
+    assertValidCampaignInput(input);
     const now = Date.now();
     const id = input.id ?? randomUUID();
     this.db.query(`
@@ -499,13 +595,35 @@ export class BroadcastStore {
   }
 
   listCampaigns(limit = 50): BroadcastCampaignSummary[] {
-    const rows = this.db
-      .query<unknown, [number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ?')
-      .all(Math.min(Math.max(1, limit), 200));
-    return rows.map((row) => {
-      const campaign = this.mapCampaign(row);
-      return Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) });
-    });
+    // Integer bounds at the store boundary: SQLite's bound LIMIT rejects
+    // fractional or non-finite values outright, so normalize before querying.
+    const bounded = Number.isFinite(limit) ? Math.min(Math.max(1, Math.trunc(limit)), 200) : 50;
+    const campaigns: BroadcastCampaignSummary[] = [];
+    let offset = 0;
+    while (campaigns.length < bounded) {
+      const rows = this.db
+        .query<unknown, [number, number]>('SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT ? OFFSET ?')
+        .all(bounded, offset);
+      if (rows.length === 0) break;
+      offset += rows.length;
+      for (const row of rows) {
+        // A malformed pre-existing row must not break listing for every other
+        // campaign. It is surfaced loudly here and via findMalformedCampaigns().
+        try {
+          const campaign = this.mapCampaign(row);
+          campaigns.push(Object.assign(campaign, { stats: this.getCampaignStats(campaign.id) }));
+          if (campaigns.length >= bounded) break;
+        } catch (err) {
+          let id = '(unreadable row)';
+          try {
+            id = readCampaignRow(row).id;
+          } catch { /* keep placeholder */ }
+          console.warn(`[BroadcastStore] Skipping malformed campaign ${id}:`, err instanceof Error ? err.message : err);
+        }
+      }
+      if (rows.length < bounded) break;
+    }
+    return campaigns;
   }
 
   updateCampaignStatus(campaignId: string, status: BroadcastCampaignStatus, timestamps?: { startedAt?: number; completedAt?: number }): BroadcastCampaign | null {
@@ -519,6 +637,101 @@ export class BroadcastStore {
       WHERE id = ?
     `).run(status, now, timestamps?.startedAt ?? null, timestamps?.completedAt ?? null, campaignId);
     return this.getCampaign(campaignId);
+  }
+
+  /**
+   * Atomic creation: the parent campaign and its recipients commit in a single
+   * transaction, after full write-side validation. A failure anywhere leaves
+   * neither campaign nor recipient rows.
+   */
+  createCampaignWithRecipients(
+    input: Omit<BroadcastCampaign, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+    recipients: Array<{
+      chatId: string;
+      contactName: string;
+      phoneNumber?: string;
+      personalizedText: string;
+      richContent: BroadcastRichContent;
+      status: BroadcastRecipientStatus;
+    }>
+  ): { campaign: BroadcastCampaign; recipients: BroadcastRecipient[] } {
+    assertValidCampaignInput(input);
+    assertValidRecipientInputs(recipients);
+    const now = Date.now();
+    const id = input.id ?? randomUUID();
+    const insertCampaign = this.db.query(`
+      INSERT INTO broadcast_campaigns (
+        id, name, goal, transport, approval_mode, status,
+        audience_filter_json, rich_content_json, follow_up_json, pacing_json,
+        created_by, created_at, updated_at, started_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertRecipient = this.db.query(`
+      INSERT OR IGNORE INTO broadcast_recipients (
+        id, campaign_id, chat_id, contact_name, phone_number,
+        personalized_text, rich_content_json, status, follow_up_count,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `);
+    const tx = this.db.transaction(() => {
+      insertCampaign.run(
+        id,
+        input.name,
+        input.goal,
+        input.transport,
+        input.approvalMode,
+        input.status,
+        JSON.stringify(input.audienceFilter),
+        JSON.stringify(input.richContent),
+        JSON.stringify(input.followUp),
+        JSON.stringify(input.pacing),
+        input.createdBy,
+        now,
+        now,
+        input.startedAt ?? null,
+        input.completedAt ?? null
+      );
+      for (const r of recipients) {
+        insertRecipient.run(
+          randomUUID(),
+          id,
+          r.chatId,
+          r.contactName,
+          r.phoneNumber ?? null,
+          r.personalizedText,
+          JSON.stringify(r.richContent),
+          r.status,
+          now,
+          now
+        );
+      }
+      const loadedCampaign = this.getCampaign(id);
+      if (!loadedCampaign) throw new Error(`Failed to load created broadcast campaign ${id}`);
+      return { campaign: loadedCampaign, recipients: this.listRecipients(id) };
+    });
+    return tx();
+  }
+
+  /**
+   * Explicit recovery surface for rows written before write-side validation
+   * existed: returns every persisted campaign the decoder rejects, with the
+   * reason. Rows are reported, never silently altered or deleted.
+   */
+  findMalformedCampaigns(): Array<{ id: string; error: string }> {
+    const rows = this.db.query('SELECT * FROM broadcast_campaigns').all();
+    const malformed: Array<{ id: string; error: string }> = [];
+    for (const row of rows) {
+      try {
+        this.mapCampaign(row);
+      } catch (err) {
+        let id = '(unreadable row)';
+        try {
+          id = readCampaignRow(row).id;
+        } catch { /* keep placeholder */ }
+        malformed.push({ id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return malformed;
   }
 
   addRecipients(
@@ -655,6 +868,12 @@ export class BroadcastStore {
   ): BroadcastRecipient | null {
     const current = this.getRecipient(recipientId);
     if (!current) return null;
+    // Monotonic delivery state: once the transport confirmed acceptance (sent
+    // or beyond), a later failure must not downgrade the recipient back to
+    // failed. The error detail is still recorded for reconciliation.
+    const status = patch.status === 'failed' && CONFIRMED_DELIVERY_STATUSES.has(current.status)
+      ? current.status
+      : patch.status;
     const now = Date.now();
     this.db.query(`
       UPDATE broadcast_recipients
@@ -671,7 +890,7 @@ export class BroadcastStore {
           updated_at = ?
       WHERE id = ?
     `).run(
-      patch.status,
+      status,
       patch.transportUsed ?? null,
       patch.providerMessageId ?? null,
       patch.sentAt ?? null,

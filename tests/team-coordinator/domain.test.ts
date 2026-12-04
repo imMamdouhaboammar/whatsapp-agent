@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { parseEvidenceRef, parseTask, type Criterion, type EvidenceRef, type Task } from '../../src/agent/team-coordinator/contracts';
-import { reduceTask, reduceTaskTransition, TaskTransitionError, type TaskCommand } from '../../src/agent/team-coordinator/reducer';
+import { MAX_TASK_CRITERIA, parseEvidenceRef, parseTask, type Criterion, type EvidenceRef, type Task } from '../../src/agent/team-coordinator/contracts';
+import { parseTaskCommand, reduceTask, reduceTaskTransition, TaskTransitionError, type TaskCommand } from '../../src/agent/team-coordinator/reducer';
 
 const id = () => crypto.randomUUID();
 const workspaceId = id();
@@ -94,6 +94,25 @@ describe('team coordinator task state', () => {
     expect(transitionCode(() => reduceTask(task, {
       kind: 'submit', expectedRevision: 4, claim: { ...claim, authorId: id() },
     }))).toBe('invalid_evidence');
+  });
+
+  test('parses dense review checks at the exact bound and rejects sparse or excessive checks', () => {
+    const checks = Array.from({ length: MAX_TASK_CRITERIA }, () => ({
+      criterion: { ...criterion, id: id() }, evidence,
+    }));
+    const dense = { ...approval, checks };
+    const parsed = parseTaskCommand(dense);
+    if (parsed.kind !== 'complete') throw new Error('Expected completion command');
+    expect(parsed.checks.map(check => check.criterion.id)).toEqual(checks.map(check => check.criterion.id).toSorted());
+    const applicable = { ...submitted, criteriaIds: checks.map(check => check.criterion.id) };
+    expect(reduceTask(applicable, dense).state).toBe('completed');
+    expect(() => parseTaskCommand({ ...dense, checks: [...checks, { criterion, evidence }] }))
+      .toThrow('Invalid command checks');
+    const sparse = approval.checks.slice();
+    Reflect.deleteProperty(sparse, '0');
+    const sparseReview = { ...approval, checks: sparse };
+    expect(() => parseTaskCommand(sparseReview)).toThrow('Invalid command checks');
+    expect(transitionCode(() => reduceTask(submitted, sparseReview))).toBe('insufficient_evidence');
   });
 
   test('completion requires an explicit configured reviewer and one valid check for every criterion', () => {
