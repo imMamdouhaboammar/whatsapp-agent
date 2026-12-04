@@ -75,6 +75,7 @@ const timelineResponse = exact({
   }), LIMIT),
 });
 const objectiveResponse = exact({ objectives: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
+const projectResponse = exact({ projects: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
 const capabilitiesResponse = exact({ objectives: oneOf(true), liveEffects: oneOf(false) });
 
 type Output<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -82,6 +83,7 @@ export type TeamCoordinatorDigest = Output<typeof digestResponse>;
 export type TeamCoordinatorTaskList = Output<typeof taskListResponse>;
 export type TeamCoordinatorTaskDetail = Output<typeof taskDetailResponse>;
 export type TeamCoordinatorTimeline = Output<typeof timelineResponse>;
+export type TeamCoordinatorProjects = Output<typeof projectResponse>;
 export type TeamCoordinatorObjectives = Output<typeof objectiveResponse>;
 export type TeamCoordinatorMetadataCapabilities = Output<typeof capabilitiesResponse>;
 export type TeamCoordinatorTaskCursor = Output<typeof taskCursor>;
@@ -122,7 +124,8 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
     path: string, query: URLSearchParams, matches: ResponseContract<T>, signal?: AbortSignal, relevant?: (value: T) => boolean,
   ): Promise<T> {
     signal?.throwIfAborted();
-    const res = await readFetch(`${BASE}${path}?${query.toString()}`, {
+    const search = query.toString();
+    const res = await readFetch(`${BASE}${path}${search ? '?' + search : ''}`, {
       method: 'GET', cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal,
     });
     signal?.throwIfAborted();
@@ -144,6 +147,27 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
   }
 
   return {
+    async listProjects(options?: PageOptions<string>) {
+      const query = new URLSearchParams();
+      const { limit, after } = options ?? {};
+      if (limit !== undefined) {
+        if (!integer(limit) || limit < 1 || limit > LIMIT) invalidRequest();
+        query.set('limit', String(limit));
+      }
+      if (after !== undefined) {
+        if (!uuid(after)) invalidRequest();
+        query.set('afterProjectId', after);
+      }
+      return get('/projects', query, projectResponse, options?.signal, page => {
+        let previous = after ?? '';
+        for (const project of page.projects) {
+          if (project.id <= previous) return false;
+          previous = project.id;
+        }
+        return page.projects.length <= (limit ?? LIMIT)
+          && (page.nextCursor === null || page.nextCursor === page.projects.at(-1)?.id);
+      });
+    },
     async digest(projectId: string, options?: PageOptions<TeamCoordinatorTaskCursor>) {
       return get('/digest', taskPageQuery(projectId, options), digestResponse, options?.signal, value => value.projectId === projectId);
     },
