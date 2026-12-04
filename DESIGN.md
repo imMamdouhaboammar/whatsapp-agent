@@ -57,6 +57,7 @@ Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub
 ## Typography
 
 ### Type Scale & Hierarchy
+
 - Inter Variable for body, labels, and controls; Geist Variable for headings. IBM Plex Sans Arabic supports Arabic in both stacks.
 - H1: 24–30px, weight 600, line-height 1.25. H2: 18–20px, weight 600. H3: 15–18px, weight 600.
 - Body: 14–15px, weight 400, line-height 1.5; Arabic 1.6. Bound long prose to 45–75ch and campaign brief inputs to 600px.
@@ -64,6 +65,7 @@ Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub
 - Use tabular numerals for timestamps, counts, and numeric values. Secondary text #525b55; field surface #f5f7f5 and visible field border #849188.
 
 ### Arabic Typography & Directionality
+
 - Keep Arabic glyphs in IBM Plex Sans Arabic; load weights 400, 500 and 600.
 - Use native directionality, logical CSS properties and isolated mixed-direction text.
 
