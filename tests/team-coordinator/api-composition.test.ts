@@ -8,6 +8,7 @@ import { TeamCoordinatorRepository } from '../../src/agent/team-coordinator/repo
 import { GeminiClient } from '../../src/ai/gemini-client';
 import { ModeratorAgent } from '../../src/ai/moderator-agent';
 import { MemoryStore } from '../../src/domain/memory-store';
+import { isRecord } from '../../src/domain/sqlite-values';
 import { ContactIdentityDirectory } from '../../src/identity/contact-directory';
 import { createApiServer } from '../../src/server/api';
 import type { TeamCoordinatorApprovalRoutes } from '../../src/server/team-coordinator-approval-routes';
@@ -94,7 +95,7 @@ function fixture() {
     }
   };
 
-  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean; candidateProjectIds?: readonly string[]; preview?: boolean; denyRead?: boolean; denyDecide?: boolean } = {}) {
+  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean; context?: boolean; candidateProjectIds?: readonly string[]; preview?: boolean; denyRead?: boolean; denyDecide?: boolean } = {}) {
     return createApiServer({
       dashboardToken: options.token ?? token,
       memoryStore,
@@ -106,6 +107,7 @@ function fixture() {
       },
       teamCoordinatorMetadata: options.enabled === true,
       teamCoordinatorRoster: options.roster === true,
+      teamCoordinatorContext: options.context === true,
       teamCoordinatorProjects: options.candidateProjectIds === undefined
         ? undefined
         : { candidateProjectIds: options.candidateProjectIds },
@@ -122,7 +124,7 @@ function fixture() {
   const outbox = () => db.query('SELECT * FROM tc_outbox ORDER BY rowid').all();
   return {
     app, approvals, input, runtime, resolves: () => resolves, readGrants: () => readGrants, path, body, query, outbox,
-    projectId: scope.projectId, objectiveId: scope.objectiveId, foreignObjectiveId, deniedProjectId
+    workspaceId: scope.workspaceId, projectId: scope.projectId, objectiveId: scope.objectiveId, foreignObjectiveId, deniedProjectId
   };
 }
 
@@ -284,5 +286,54 @@ test('configured catalog uses the actual owner session and shared project grant 
   expect((await post(app, f.path, f.body, headers)).status).toBe(503);
   await app.request('/api/auth/session', { method: 'DELETE', headers });
   expect((await app.request(catalog, { headers })).status).toBe(401);
+  expect(f.resolves()).toBe(0);
+});
+
+test('browser context mount requires its own opt-in, shared owner mapping, and a configured dashboard credential', async () => {
+  const f = fixture();
+  const context = prefix + '/context';
+  for (const app of [
+    f.app(), f.app({ enabled: true, roster: true, preview: true, candidateProjectIds: [f.projectId] }),
+    f.app({ context: true, mapped: false }), f.app({ context: true, token: '' })
+  ]) {
+    const unavailable = await app.request(context, { headers: bearer });
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get('cache-control')).toBe('no-store');
+  }
+  expect(f.readGrants()).toBe(0);
+  expect(f.resolves()).toBe(0);
+});
+
+test('context reports only the exact configured workspace and a live browser epoch independent of adjacent routes', async () => {
+  const f = fixture();
+  const context = prefix + '/context';
+  const app = f.app({ context: true });
+  expect((await app.request(context)).status).toBe(401);
+  expect((await app.request(context, { headers: bearer })).status).toBe(401);
+  const login = await app.request('/api/auth/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token })
+  });
+  expect(login.status).toBe(200);
+  const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+  expect(cookie).not.toBe('');
+  const headers = { cookie };
+  const response = await app.request(context, { headers });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(response.headers.get('set-cookie')).toBeNull();
+  const result: unknown = await response.json();
+  if (!isRecord(result)) throw new Error('Expected browser context');
+  expect(Number.isSafeInteger(result.sessionEpoch)).toBe(true);
+  expect(result).toEqual({ workspaceId: f.workspaceId, sessionEpoch: result.sessionEpoch });
+  expect(await (await app.request(context, { headers })).json()).toEqual(result);
+  expect(f.readGrants()).toBe(0);
+  for (const adjacent of ['/projects', '/objectives' + f.query, '/members' + f.query,
+    '/approvals/' + f.input.team.approvalId + f.query]) {
+    expect((await app.request(prefix + adjacent, { headers })).status).toBe(503);
+  }
+  expect(await (await app.request(prefix + '/digest' + f.query, { headers })).json())
+    .toMatchObject({ workspaceId: f.workspaceId, projectId: f.projectId });
+  await app.request('/api/auth/session', { method: 'DELETE', headers });
+  expect((await app.request(context, { headers: { ...bearer, cookie } })).status).toBe(401);
   expect(f.resolves()).toBe(0);
 });
