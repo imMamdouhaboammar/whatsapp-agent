@@ -1,0 +1,306 @@
+import { createHash } from 'node:crypto';
+import { scrubCredentials } from '../../domain/credential-scrubber';
+import { isRecord } from '../../domain/sqlite-values';
+import { isEpochMillis, isTeamCoordinatorId } from './contracts';
+import { objectiveDecompositionSkill } from './skills/objective-decomposition';
+
+interface AllowedPerson { id: string; displayName: string }
+
+export interface TrustedObjectiveDraftContext {
+  principal: { role: string; id: string; workspaceId: string };
+  project: { id: string; workspaceId: string; zone: string };
+  allowedPeople: readonly AllowedPerson[];
+}
+
+interface DraftInput {
+  brief: string;
+  desiredDueAt: number | null;
+  deadlineNotRequired: boolean;
+  allowedPeople: AllowedPerson[];
+}
+
+type Unresolved = 'assignee' | 'due_date' | 'criteria';
+interface DraftTask {
+  key: string;
+  title: string;
+  assigneeId: string | null;
+  criteria: string[];
+  dueAt: number | null;
+  unresolved: Unresolved[];
+}
+
+interface Dependency { prerequisite: string; dependent: string }
+
+interface DraftProposal {
+  objective: string;
+  tasks: DraftTask[];
+  dependencies: Dependency[];
+  questions: string[];
+}
+
+export interface ObjectiveDraft extends DraftProposal {
+  state: 'draft';
+  activation: 'approval_required';
+  workspaceId: string;
+  projectId: string;
+  proposedBy: string;
+  zone: string;
+  desiredDueAt: number | null;
+  provenance: {
+    modelId: string;
+    skillVersion: number;
+    templateHash: string;
+    outputHash: string;
+    attempts: 1 | 2;
+    elapsedMs: number;
+  };
+}
+
+type DraftResult =
+  | { status: 'draft'; draft: ObjectiveDraft }
+  | { status: 'deferred'; reason: 'invalid_proposal' | 'model_unavailable'; attempts: 1 | 2 };
+
+type InputErrorCode = 'owner_required' | 'scope_mismatch' | 'invalid_input';
+
+export class ObjectiveDraftInputError extends Error {
+  constructor(readonly code: InputErrorCode) {
+    super(code);
+    this.name = 'ObjectiveDraftInputError';
+  }
+}
+
+export interface DraftModelRequest {
+  modelId: string;
+  inputJson: string;
+  systemInstruction: string;
+  responseFormat: 'json';
+  temperature: 0;
+  maxOutputTokens: number;
+  deadlineMs: number;
+  signal: AbortSignal;
+}
+
+interface DraftModelResponse {
+  text: string;
+  actualModelId: string;
+  functionCalls?: readonly unknown[];
+}
+
+export interface ObjectiveDraftModel {
+  /** An approved adapter must honor the deadline, make no fallback calls, and report the actual model identity. */
+  generateOnce(request: DraftModelRequest): Promise<DraftModelResponse>;
+}
+
+interface PlannerOptions {
+  readonly modelId: string;
+  readonly model: ObjectiveDraftModel;
+}
+
+const MAX_MODEL_MS = 15_000;
+const MAX_PEOPLE = 30;
+
+function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function hasOnlyKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(record).every(key => keys.includes(key));
+}
+
+function checkedText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== 'string' || value.length > maxLength) return null;
+  const clean = value.trim();
+  return clean && scrubCredentials(clean) === clean ? clean : null;
+}
+
+function validZone(value: string): boolean {
+  try {
+    return /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) && !!Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return false;
+  }
+}
+
+function admit(context: TrustedObjectiveDraftContext, value: unknown): DraftInput {
+  const { principal, project, allowedPeople } = context;
+  if (principal.role !== 'owner' || !isTeamCoordinatorId(principal.id) || !isTeamCoordinatorId(principal.workspaceId)) {
+    throw new ObjectiveDraftInputError('owner_required');
+  }
+  if (!isTeamCoordinatorId(project.id) || principal.workspaceId !== project.workspaceId) {
+    throw new ObjectiveDraftInputError('scope_mismatch');
+  }
+  if (!isRecord(value) || !hasOnlyKeys(value, ['brief', 'projectId', 'desiredDueAt', 'deadlineNotRequired', 'allowedPersonIds'])) {
+    throw new ObjectiveDraftInputError('invalid_input');
+  }
+  if (value.projectId !== project.id) throw new ObjectiveDraftInputError('scope_mismatch');
+  const rawBrief = value.brief;
+  const desiredDueAt = value.desiredDueAt ?? null;
+  const deadlineNotRequired = value.deadlineNotRequired ?? false;
+  if (typeof deadlineNotRequired !== 'boolean' || (deadlineNotRequired && desiredDueAt !== null)) {
+    throw new ObjectiveDraftInputError('invalid_input');
+  }
+  if (typeof rawBrief !== 'string' || rawBrief.length > 4000 || !rawBrief.trim() ||
+      (desiredDueAt !== null && !isEpochMillis(desiredDueAt)) || !validZone(project.zone)) {
+    throw new ObjectiveDraftInputError('invalid_input');
+  }
+  const requested = value.allowedPersonIds;
+  if (allowedPeople.length > MAX_PEOPLE || (requested !== undefined && (!Array.isArray(requested) || requested.length > MAX_PEOPLE))) {
+    throw new ObjectiveDraftInputError('invalid_input');
+  }
+  return {
+    brief: scrubCredentials(rawBrief.trim()),
+    desiredDueAt,
+    deadlineNotRequired,
+    allowedPeople: selectPeople(allowedPeople, requested),
+  };
+}
+
+function selectPeople(allowedPeople: readonly AllowedPerson[], requested: unknown): AllowedPerson[] {
+  const directory = new Map<string, AllowedPerson>();
+  for (const person of allowedPeople) {
+    const displayName = checkedText(person.displayName, 100);
+    if (!displayName || !isTeamCoordinatorId(person.id) || directory.has(person.id)) {
+      throw new ObjectiveDraftInputError('invalid_input');
+    }
+    directory.set(person.id, { id: person.id, displayName });
+  }
+  if (requested === undefined) return [...directory.values()];
+  if (!Array.isArray(requested)) throw new ObjectiveDraftInputError('invalid_input');
+  const selected = new Set<AllowedPerson>();
+  for (const id of requested) {
+    const person = isTeamCoordinatorId(id) ? directory.get(id) : undefined;
+    if (!person || selected.has(person)) throw new ObjectiveDraftInputError('invalid_input');
+    selected.add(person);
+  }
+  return [...selected];
+}
+
+function parseTextList(value: unknown, limit: number): string[] | null {
+  if (!Array.isArray(value) || value.length > limit) return null;
+  const texts: string[] = [];
+  for (const entry of value) {
+    const text = checkedText(entry, 400);
+    if (!text || texts.includes(text)) return null;
+    texts.push(text);
+  }
+  return texts;
+}
+
+function parseDraftTask(value: unknown, allowedIds: ReadonlySet<string>, date: Pick<DraftInput, 'desiredDueAt' | 'deadlineNotRequired'>): DraftTask | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['key', 'title', 'assigneeId', 'criteria', 'deadline'])) return null;
+  const { key, assigneeId, deadline } = value;
+  const title = checkedText(value.title, 220);
+  const criteria = parseTextList(value.criteria, 10);
+  if (typeof key !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(key) || !title || criteria === null) return null;
+  if (assigneeId !== null && (!isTeamCoordinatorId(assigneeId) || !allowedIds.has(assigneeId))) return null;
+  if (deadline !== 'objective' && deadline !== 'unresolved' && deadline !== 'none') return null;
+  const dueAt = deadline === 'objective' ? date.desiredDueAt : null;
+  const unresolved: Unresolved[] = [];
+  if (assigneeId === null) unresolved.push('assignee');
+  if (dueAt === null && !(deadline === 'none' && date.deadlineNotRequired)) unresolved.push('due_date');
+  if (criteria.length === 0) unresolved.push('criteria');
+  return { key, title, assigneeId, criteria, dueAt, unresolved };
+}
+
+function parseDependencies(value: unknown, keys: ReadonlySet<string>): Dependency[] | null {
+  if (!Array.isArray(value) || value.length > 20) return null;
+  const result: Dependency[] = [];
+  const outgoing = new Map<string, string[]>();
+  const reaches = (node: string, destination: string): boolean =>
+    node === destination || (outgoing.get(node) ?? []).some(next => reaches(next, destination));
+  for (const edge of value) {
+    if (!isRecord(edge) || !hasOnlyKeys(edge, ['prerequisite', 'dependent'])) return null;
+    const { prerequisite, dependent } = edge;
+    if (typeof prerequisite !== 'string' || typeof dependent !== 'string' || !keys.has(prerequisite) || !keys.has(dependent)) return null;
+    const neighbors = outgoing.get(prerequisite) ?? [];
+    if (neighbors.includes(dependent) || reaches(dependent, prerequisite)) return null;
+    outgoing.set(prerequisite, [...neighbors, dependent]);
+    result.push({ prerequisite, dependent });
+  }
+  return result;
+}
+
+function parseProposal(text: string, input: DraftInput): DraftProposal | null {
+  if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 20_000) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || !hasOnlyKeys(value, ['objective', 'tasks', 'dependencies', 'questions'])) return null;
+  const objective = checkedText(value.objective, 500);
+  const questions = parseTextList(value.questions, 5);
+  if (!objective || questions === null || !Array.isArray(value.tasks) || value.tasks.length === 0 || value.tasks.length > 10) return null;
+  const allowedIds = new Set(input.allowedPeople.map(person => person.id));
+  const keys = new Set<string>();
+  const tasks: DraftTask[] = [];
+  for (const entry of value.tasks) {
+    const task = parseDraftTask(entry, allowedIds, input);
+    if (!task || keys.has(task.key)) return null;
+    keys.add(task.key);
+    tasks.push(task);
+  }
+  const dependencies = parseDependencies(value.dependencies, keys);
+  return dependencies === null ? null : { objective, questions, tasks, dependencies };
+}
+
+export class ObjectiveDraftPlanner {
+  constructor(private readonly options: PlannerOptions) {}
+
+  /** Context must be created by an authenticated caller from authorized project records, never from a request or model. */
+  async proposeObjective(context: TrustedObjectiveDraftContext, value: unknown): Promise<DraftResult> {
+    const input = admit(context, value);
+    const { id: projectId, workspaceId, zone } = context.project;
+    const proposedBy = context.principal.id;
+    const { model, modelId } = this.options;
+    if (!checkedText(modelId, 200) || modelId !== modelId.trim()) throw new ObjectiveDraftInputError('invalid_input');
+    const startedAt = performance.now();
+    for (const attempts of [1, 2] as const) {
+      const remaining = Math.floor(MAX_MODEL_MS - (performance.now() - startedAt));
+      if (remaining <= 0) return { status: 'deferred', reason: 'model_unavailable', attempts: 1 };
+      const template = this.template(attempts);
+      let response: DraftModelResponse;
+      try {
+        response = await model.generateOnce({
+          modelId,
+          inputJson: JSON.stringify({ ...input, zone }),
+          systemInstruction: template,
+          responseFormat: 'json',
+          maxOutputTokens: 2600,
+          temperature: 0,
+          deadlineMs: remaining,
+          signal: AbortSignal.timeout(remaining),
+        });
+      } catch {
+        return { status: 'deferred', reason: 'model_unavailable', attempts };
+      }
+      if (response.actualModelId !== modelId) return { status: 'deferred', reason: 'model_unavailable', attempts };
+      const proposal = response.functionCalls?.length ? null : parseProposal(response.text, input);
+      if (proposal) return { status: 'draft', draft: {
+        ...proposal,
+        state: 'draft',
+        activation: 'approval_required',
+        workspaceId,
+        projectId,
+        proposedBy,
+        zone,
+        desiredDueAt: input.desiredDueAt,
+        provenance: {
+          modelId: response.actualModelId,
+          skillVersion: objectiveDecompositionSkill.version,
+          templateHash: hash(template),
+          outputHash: hash(response.text),
+          attempts,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        },
+      } };
+    }
+    return { status: 'deferred', reason: 'invalid_proposal', attempts: 2 };
+  }
+
+  private template(attempts: 1 | 2): string {
+    const { instruction, correction } = objectiveDecompositionSkill;
+    return attempts === 2 ? `${instruction}\n${correction}` : instruction;
+  }
+}

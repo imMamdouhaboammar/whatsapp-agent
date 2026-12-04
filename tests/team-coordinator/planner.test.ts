@@ -1,0 +1,161 @@
+import { describe, expect, test } from 'bun:test';
+import { ObjectiveDraftInputError, ObjectiveDraftPlanner, type DraftModelRequest } from '../../src/agent/team-coordinator/planner';
+
+const workspaceId = crypto.randomUUID();
+const projectId = crypto.randomUUID();
+const memberId = crypto.randomUUID();
+const ownerId = crypto.randomUUID();
+const anotherMemberId = crypto.randomUUID();
+const dueAt = 1_798_797_601_000;
+
+const context = {
+  principal: { role: 'owner', id: ownerId, workspaceId },
+  project: { id: projectId, workspaceId, zone: 'Africa/Cairo' },
+  allowedPeople: [{ id: memberId, displayName: 'Ahmed' }, { id: anotherMemberId, displayName: 'Salma' }],
+};
+const input = { projectId, brief: 'جهز عرض الأسعار وراجعه مع أحمد', desiredDueAt: dueAt, allowedPersonIds: [memberId] };
+const proposal = {
+  objective: 'Review the pricing deck',
+  tasks: [
+    { key: 'prepare', title: 'Prepare pricing', assigneeId: memberId, criteria: ['Price sheet attached'], deadline: 'objective' },
+    { key: 'review', title: 'Review pricing', assigneeId: null, criteria: [], deadline: 'unresolved' },
+  ],
+  dependencies: [{ prerequisite: 'prepare', dependent: 'review' }],
+  questions: ['Who should review the pricing?'],
+};
+
+type Reply = { actualModelId?: string; text: string; functionCalls?: { name: string; args: Record<string, unknown> }[] };
+const textReply = (value: unknown): Reply => ({ text: JSON.stringify(value) });
+function planner(...replies: (Reply | Error)[]) {
+  const calls: DraftModelRequest[] = [];
+  const instance = new ObjectiveDraftPlanner({
+    modelId: 'configured-model',
+    model: {
+      async generateOnce(request: DraftModelRequest) {
+        calls.push(request);
+        const reply = replies.shift();
+        if (!reply || reply instanceof Error) throw reply ?? new Error('unexpected model call');
+        return { ...reply, actualModelId: reply.actualModelId ?? 'configured-model' };
+      },
+    },
+  });
+  return { instance, calls };
+}
+
+async function inputError(promise: Promise<unknown>) {
+  try {
+    await promise;
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof ObjectiveDraftInputError)) throw error;
+    return error.code;
+  }
+}
+
+describe('objective draft planner', () => {
+  test('uses closed configured model options and projects unresolved decisions without activation', async () => {
+    const { instance, calls } = planner(textReply(proposal));
+    const result = await instance.proposeObjective(context, input);
+    expect(result.status).toBe('draft');
+    if (result.status !== 'draft') return;
+    expect(result.draft).toMatchObject({
+      state: 'draft', activation: 'approval_required', workspaceId, projectId, proposedBy: ownerId,
+      zone: 'Africa/Cairo', desiredDueAt: dueAt, objective: 'Review the pricing deck',
+      tasks: [
+        { key: 'prepare', assigneeId: memberId, dueAt, unresolved: [] },
+        { key: 'review', assigneeId: null, dueAt: null, unresolved: ['assignee', 'due_date', 'criteria'] },
+      ],
+      dependencies: proposal.dependencies,
+      questions: proposal.questions,
+      provenance: { modelId: 'configured-model', skillVersion: 1, attempts: 1 },
+    });
+    expect(result.draft.provenance.templateHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.draft.provenance.outputHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ modelId: 'configured-model', responseFormat: 'json', temperature: 0 });
+    expect(calls[0]).not.toHaveProperty('functionDeclarations');
+    expect(calls[0]).not.toHaveProperty('googleSearch');
+    expect(calls[0]?.inputJson).not.toContain(anotherMemberId);
+  });
+
+  test('validates owner, project scope, and request allowlist before the model can run', async () => {
+    const { instance, calls } = planner();
+    expect(await inputError(instance.proposeObjective({ ...context, principal: { ...context.principal, role: 'member' } }, input))).toBe('owner_required');
+    expect(await inputError(instance.proposeObjective({ ...context, project: { ...context.project, workspaceId: crypto.randomUUID() } }, input))).toBe('scope_mismatch');
+    expect(await inputError(instance.proposeObjective(context, { ...input, ownerId }))).toBe('invalid_input');
+    expect(await inputError(instance.proposeObjective(context, { ...input, allowedPersonIds: [crypto.randomUUID()] }))).toBe('invalid_input');
+    expect(await inputError(instance.proposeObjective(context, { ...input, desiredDueAt: 12.3 }))).toBe('invalid_input');
+    expect(await inputError(instance.proposeObjective(context, { ...input, brief: '  ' }))).toBe('invalid_input');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('does not let an unresolved due date become a model-chosen timestamp', async () => {
+    const { instance } = planner(textReply(proposal));
+    const result = await instance.proposeObjective(context, { projectId, brief: 'Review the offer tomorrow' });
+    expect(result.status).toBe('draft');
+    if (result.status !== 'draft') return;
+    expect(result.draft.desiredDueAt).toBeNull();
+    expect(result.draft.tasks[0]).toMatchObject({ dueAt: null, unresolved: ['due_date'] });
+  });
+
+  test('tries at most one schema correction without echoing the invalid model output', async () => {
+    const rejected = { ...proposal, tasks: [{ ...proposal.tasks[0], assigneeId: anotherMemberId }], arbitraryField: 'untrusted-output-marker' };
+    const { instance, calls } = planner(textReply(rejected), textReply(proposal));
+    const result = await instance.proposeObjective(context, input);
+    expect(result.status).toBe('draft');
+    if (result.status !== 'draft') return;
+    expect(result.draft.provenance.attempts).toBe(2);
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[1])).not.toContain('untrusted-output-marker');
+  });
+
+  test.each([
+    { ...proposal, activation: 'active' },
+    { ...proposal, tasks: [{ ...proposal.tasks[0], assigneeId: anotherMemberId }] },
+    { ...proposal, tasks: [{ ...proposal.tasks[0], criteria: Array.from({ length: 11 }, () => 'too many') }] },
+    { ...proposal, tasks: [{ ...proposal.tasks[0], dueAt }] },
+    { ...proposal, tasks: [proposal.tasks[0], proposal.tasks[0]] },
+    { ...proposal, dependencies: [{ prerequisite: 'prepare', dependent: 'missing' }] },
+    { ...proposal, dependencies: [{ prerequisite: 'prepare', dependent: 'review' }, { prerequisite: 'review', dependent: 'prepare' }] },
+  ])('defers a repeatedly invalid typed proposal', async invalid => {
+    const { instance, calls } = planner(textReply(invalid), textReply(invalid), textReply(proposal));
+    expect(await instance.proposeObjective(context, input)).toEqual({ status: 'deferred', reason: 'invalid_proposal', attempts: 2 });
+    expect(calls).toHaveLength(2);
+  });
+
+  test('fails closed on model failure without another attempt or leaked error', async () => {
+    const { instance, calls } = planner(new Error('401 secret diagnostic'), textReply(proposal));
+    expect(await instance.proposeObjective(context, input)).toEqual({ status: 'deferred', reason: 'model_unavailable', attempts: 1 });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('redacts input before calling the configured model and rejects output that proposes tool calls', async () => {
+    const fragment = ['sk', 'syntheticvalue'.repeat(4)].join('-');
+    const reply = { ...textReply(proposal), functionCalls: [{ name: 'send_message', args: {} }] };
+    const { instance, calls } = planner(reply, reply);
+    expect(await instance.proposeObjective(context, { ...input, brief: `Review this offer. ${fragment}` })).toEqual({
+      status: 'deferred', reason: 'invalid_proposal', attempts: 2,
+    });
+    expect(JSON.stringify(calls)).not.toContain(fragment);
+  });
+});
+
+test('fails closed instead of attributing a response from a substituted model to the configured model', async () => {
+  const { instance, calls } = planner({ ...textReply(proposal), actualModelId: 'unapproved-model' }, textReply(proposal));
+  expect(await instance.proposeObjective(context, input)).toEqual({
+    status: 'deferred', reason: 'model_unavailable', attempts: 1,
+  });
+  expect(calls).toHaveLength(1);
+});
+
+test('only a trusted explicit no-deadline statement may suppress unresolved dates', async () => {
+  const output = textReply({ ...proposal, tasks: [{ ...proposal.tasks[0], deadline: 'none' }], dependencies: [] });
+  const { instance, calls } = planner(output, output);
+  const noDate = { projectId, brief: 'Review it tomorrow' };
+  const unresolved = await instance.proposeObjective(context, noDate);
+  const confirmed = await instance.proposeObjective(context, { ...noDate, brief: 'Review it whenever ready', deadlineNotRequired: true });
+  expect(unresolved.status === 'draft' && unresolved.draft.tasks[0]?.unresolved).toEqual(['due_date']);
+  expect(confirmed.status === 'draft' && confirmed.draft.tasks[0]?.unresolved).toEqual([]);
+  expect(await inputError(instance.proposeObjective(context, { ...input, deadlineNotRequired: true }))).toBe('invalid_input');
+  expect(calls).toHaveLength(2);
+});
