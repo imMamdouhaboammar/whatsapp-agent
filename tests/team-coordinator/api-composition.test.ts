@@ -94,7 +94,7 @@ function fixture() {
     }
   };
 
-  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean } = {}) {
+  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean } = {}) {
     return createApiServer({
       dashboardToken: options.token ?? token,
       memoryStore,
@@ -105,6 +105,7 @@ function fixture() {
         canReadProject(candidate, txn) { readGrants++; return matched(candidate, txn); }
       },
       teamCoordinatorMetadata: options.enabled === true,
+      teamCoordinatorRoster: options.roster === true,
       teamCoordinatorApproval: options.enabled === true ? {
         ...approval, authority: options.mismatchedAuthority ? { ...authority, ownerId: id() } : authority
       } : undefined
@@ -177,4 +178,23 @@ test('mapped auth is shared by digest, tasks, metadata and decisions; only an ap
   await app.request('/api/auth/session', { method: 'DELETE', headers });
   expect((await app.request(prefix + '/objectives' + f.query, { headers })).status).toBe(401);
   expect((await post(app, f.path, f.body, headers)).status).toBe(401);
+});
+
+test('roster has an independent default-off flag and uses the mapped dashboard and project read grant', async () => {
+  const f = fixture();
+  const roster = prefix + '/members' + f.query;
+  const off = f.app({ enabled: true });
+  expect((await off.request(roster, { headers: bearer })).status).toBe(503);
+  const noMapping = f.app({ roster: true, mapped: false });
+  expect((await noMapping.request(roster, { headers: bearer })).status).toBe(503);
+  const app = f.app({ roster: true });
+  expect((await app.request(roster)).status).toBe(401);
+  const response = await app.request(roster, { headers: bearer });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.json()).toEqual({
+    members: [{ memberId: f.input.team.memberId, revision: 1, revoked: false }], nextCursor: null
+  });
+  expect((await app.request(prefix + '/members?projectId=' + f.deniedProjectId, { headers: bearer })).status).toBe(404);
+  expect((await app.request(prefix + '/objectives' + f.query, { headers: bearer })).status).toBe(503);
 });

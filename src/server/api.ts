@@ -18,6 +18,7 @@ import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
@@ -57,6 +58,8 @@ export interface ApiDependencies {
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
   /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
   teamCoordinatorMetadata?: boolean;
+  /** Member roster is a separate opt-in using the same exact project read grant. */
+  teamCoordinatorRoster?: boolean;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
@@ -124,6 +127,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
   registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
     deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorRoster ? sharedCoordinatorScope : undefined);
   registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
       ...deps.teamCoordinatorApproval,
