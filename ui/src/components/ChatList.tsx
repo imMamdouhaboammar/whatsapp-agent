@@ -124,6 +124,16 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
                       {tr('بانتظار موافقة', 'Awaiting approval')}
                     </Tag>
                   )}
+                  {chat.predictiveClassification === 'hot_lead' && (
+                    <Tag size="small" variant="filled" color="green" className="wa-predictive-hot">
+                      {tr('عميل جاهز', 'Hot Lead')}
+                    </Tag>
+                  )}
+                  {chat.predictiveClassification === 'churn_risk' && (
+                    <Tag size="small" variant="filled" color="red" className="wa-predictive-churn">
+                      {tr('خطر اختفاء', 'Churn Risk')}
+                    </Tag>
+                  )}
                   {chat.unreadCount > 0 && <span className="wa-count"><Badge count={chat.unreadCount} size="small" /></span>}
                 </span>
               </span>

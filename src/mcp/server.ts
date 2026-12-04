@@ -29,6 +29,7 @@ type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 
 /** Tools with no persistent or outbound effect. `whatsapp_get_messages` skips its mark-as-read side effect in read-only mode. */
 const READ_ONLY_TOOLS = new Set([
   'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory',
+  'whatsapp_search_enterprise_memory', 'whatsapp_get_memory_graph',
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
   'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness'
 ]);
@@ -111,6 +112,47 @@ export function createWhatsAppMcpServer(deps: {
               limit: { type: 'number', description: 'Maximum results per source (1-50)' }
             },
             required: ['chatId', 'query']
+          }
+        },
+        {
+          name: 'whatsapp_search_enterprise_memory',
+          description: 'Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              scopeId: { type: 'string', description: 'Chat JID or scope identifier' },
+              query: { type: 'string', description: 'Search query in Arabic or English' },
+              scope: { type: 'string', enum: ['contact', 'chat', 'agent', 'brand'], description: 'Memory scope (default: contact)' },
+              limit: { type: 'number', description: 'Maximum results (1-50)' }
+            },
+            required: ['scopeId', 'query']
+          }
+        },
+        {
+          name: 'whatsapp_consolidate_memory',
+          description: 'Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              scopeId: { type: 'string', description: 'Chat JID or scope identifier' },
+              text: { type: 'string', description: 'Fact or preference text to consolidate' },
+              scope: { type: 'string', enum: ['contact', 'chat', 'agent', 'brand'] },
+              category: { type: 'string', enum: ['fact', 'preference', 'entity', 'event', 'procedure'] }
+            },
+            required: ['scopeId', 'text']
+          }
+        },
+        {
+          name: 'whatsapp_get_memory_graph',
+          description: 'Traverse temporal entity-relationship graph neighborhood for a contact or chat.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              scopeId: { type: 'string', description: 'Chat JID or scope identifier' },
+              query: { type: 'string', description: 'Entity or topic query' },
+              depth: { type: 'number', description: 'Traversal depth (1-3)' }
+            },
+            required: ['scopeId', 'query']
           }
         },
         {
@@ -424,6 +466,41 @@ export function createWhatsAppMcpServer(deps: {
         const limit = Math.max(1, Math.min(50, Math.floor(Number(args?.limit ?? 25)) || 25));
         return {
           content: [{ type: 'text', text: JSON.stringify(deps.memoryStore.searchMemory(chatId, query, limit)) }]
+        };
+      }
+
+      case 'whatsapp_search_enterprise_memory': {
+        const scopeId = requiredString(args?.scopeId, 'scopeId').trim();
+        const query = requiredString(args?.query, 'query').trim();
+        const scope = optionalString(args?.scope, 'scope');
+        const validScope = scope === 'contact' || scope === 'chat' || scope === 'agent' || scope === 'brand' ? scope : 'contact';
+        const limit = Math.max(1, Math.min(50, Math.floor(Number(args?.limit ?? 10)) || 10));
+        const results = await deps.memoryStore.searchEnterpriseMemory({ scope: validScope, scopeId, query, limit });
+        return {
+          content: [{ type: 'text', text: JSON.stringify(results) }]
+        };
+      }
+
+      case 'whatsapp_consolidate_memory': {
+        const scopeId = requiredString(args?.scopeId, 'scopeId').trim();
+        const text = requiredString(args?.text, 'text').trim();
+        const scope = optionalString(args?.scope, 'scope');
+        const validScope = scope === 'contact' || scope === 'chat' || scope === 'agent' || scope === 'brand' ? scope : 'contact';
+        const category = optionalString(args?.category, 'category');
+        const validCategory = category === 'fact' || category === 'preference' || category === 'entity' || category === 'event' || category === 'procedure' ? category : 'fact';
+        const decision = await deps.memoryStore.consolidateMemory({ scope: validScope, scopeId, text, category: validCategory });
+        return {
+          content: [{ type: 'text', text: JSON.stringify(decision) }]
+        };
+      }
+
+      case 'whatsapp_get_memory_graph': {
+        const scopeId = requiredString(args?.scopeId, 'scopeId').trim();
+        const query = requiredString(args?.query, 'query').trim();
+        const depth = Math.max(1, Math.min(3, Math.floor(Number(args?.depth ?? 2)) || 2));
+        const neighborhood = deps.memoryStore.getMemoryGraphNeighbors('default', scopeId, query, depth, 30);
+        return {
+          content: [{ type: 'text', text: JSON.stringify(neighborhood) }]
         };
       }
 

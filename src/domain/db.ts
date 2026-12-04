@@ -4,8 +4,14 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SendLedger } from './send-ledger';
 import { FoldRepository } from './fold-repository';
+import { EntityGraphStore } from './entity-graph';
+import { PredictiveScoreStore } from '../sales/predictive-scorer';
+import { EnterpriseMemoryStore } from './enterprise-memory';
+import { AspectMemoryStore } from './aspect-memory';
+import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { resolveDataPath } from './data-dir';
 import { scrubCredentials } from './learning-memory';
 import type {
   AgentDraft,
@@ -197,11 +203,16 @@ export class SqliteStore {
   private sendLedger: SendLedger;
   private inboundJobLedger: InboundJobLedger;
   private foldRepository: FoldRepository;
+  private enterpriseMemory: EnterpriseMemoryStore;
+  private entityGraph: EntityGraphStore;
+  private predictiveScores: PredictiveScoreStore;
+  private mclBus: MetadataChangeLogBus;
+  private aspectMemory: AspectMemoryStore;
   private broadcastStore: BroadcastStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
-    this.dbPath = options.dbPath ?? './data/fable_whatsapp.db';
+    this.dbPath = options.dbPath ?? resolveDataPath('fable_whatsapp.db');
     if (this.dbPath !== ':memory:') {
       const dir = dirname(this.dbPath);
       if (!existsSync(dir)) {
@@ -214,6 +225,11 @@ export class SqliteStore {
     this.sendLedger = new SendLedger(this.db);
     this.inboundJobLedger = new InboundJobLedger(this.db);
     this.foldRepository = new FoldRepository(this.db);
+    this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
+    this.entityGraph = new EntityGraphStore(this.db);
+    this.predictiveScores = new PredictiveScoreStore(this.db);
+    this.mclBus = new MetadataChangeLogBus();
+    this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
     this.broadcastStore = new BroadcastStore(this.db, options.brandId);
 
     if (options.legacyDataDir) {
@@ -522,10 +538,15 @@ export class SqliteStore {
     return next;
   }
 
-  getMessages(chatId: string, limit = 50): ChatMessage[] {
-    const rows = this.db.query(
-      'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT ?;'
-    ).all(chatId, limit);
+  getMessages(chatId: string, limit = 50, asOfTimestamp?: number): ChatMessage[] {
+    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
+    const rows = hasCutoff
+      ? this.db.query(
+          'SELECT * FROM messages WHERE chat_id = ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT ?;'
+        ).all(chatId, asOfTimestamp, limit)
+      : this.db.query(
+          'SELECT * FROM messages WHERE chat_id = ? ORDER BY timestamp DESC LIMIT ?;'
+        ).all(chatId, limit);
     return rows.toReversed().map(decodeMessage);
   }
 
@@ -583,8 +604,11 @@ export class SqliteStore {
     });
   }
 
-  getDossier(chatId: string): ContactDossier | undefined {
-    const result = this.db.query('SELECT * FROM contact_dossiers WHERE chat_id = ? LIMIT 1;').get(chatId);
+  getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {
+    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
+    const result = hasCutoff
+      ? this.db.query('SELECT * FROM contact_dossiers WHERE chat_id = ? AND updated_at <= ? LIMIT 1;').get(chatId, asOfTimestamp)
+      : this.db.query('SELECT * FROM contact_dossiers WHERE chat_id = ? LIMIT 1;').get(chatId);
     if (result === null) return undefined;
     const row = sqliteRow(result);
     return {
@@ -726,9 +750,13 @@ export class SqliteStore {
     return this.getDraft(id);
   }
 
-  saveContactMemory(brandId: string, jid: string, content: string): { id: string; brand_id: string; jid: string; content: string; created_at: number } {
+  saveContactMemory(
+    brandId: string,
+    jid: string,
+    content: string,
+    createdAt: number = Date.now()
+  ): { id: string; brand_id: string; jid: string; content: string; created_at: number } {
     const id = crypto.randomUUID();
-    const createdAt = Date.now();
     this.db.run(
       'INSERT INTO contact_memories (id, brand_id, jid, content, created_at) VALUES (?, ?, ?, ?, ?);',
       [id, brandId, jid, content, createdAt]
@@ -736,10 +764,19 @@ export class SqliteStore {
     return { id, brand_id: brandId, jid, content, created_at: createdAt };
   }
 
-  getContactMemories(brandId: string, jid: string): Array<{ id: string; brand_id: string; jid: string; content: string; created_at: number }> {
-    const rows = this.db.query(
-      'SELECT * FROM contact_memories WHERE brand_id = ? AND jid = ? ORDER BY created_at ASC;'
-    ).all(brandId, jid);
+  getContactMemories(
+    brandId: string,
+    jid: string,
+    asOfTimestamp?: number
+  ): Array<{ id: string; brand_id: string; jid: string; content: string; created_at: number }> {
+    const hasCutoff = typeof asOfTimestamp === 'number' && Number.isFinite(asOfTimestamp);
+    const rows = hasCutoff
+      ? this.db.query(
+          'SELECT * FROM contact_memories WHERE brand_id = ? AND jid = ? AND created_at <= ? ORDER BY created_at ASC;'
+        ).all(brandId, jid, asOfTimestamp)
+      : this.db.query(
+          'SELECT * FROM contact_memories WHERE brand_id = ? AND jid = ? ORDER BY created_at ASC;'
+        ).all(brandId, jid);
 
     return rows.map((value) => {
       const row = sqliteRow(value);
@@ -861,6 +898,26 @@ export class SqliteStore {
 
   getFoldRepository(): FoldRepository {
     return this.foldRepository;
+  }
+
+  getEnterpriseMemoryStore(): EnterpriseMemoryStore {
+    return this.enterpriseMemory;
+  }
+
+  getEntityGraphStore(): EntityGraphStore {
+    return this.entityGraph;
+  }
+
+  getPredictiveScoreStore(): PredictiveScoreStore {
+    return this.predictiveScores;
+  }
+
+  getMclBus(): MetadataChangeLogBus {
+    return this.mclBus;
+  }
+
+  getAspectMemoryStore(): AspectMemoryStore {
+    return this.aspectMemory;
   }
 
   getSendLedger(): SendLedger {
@@ -1073,6 +1130,7 @@ export class SqliteStore {
       'learning_states',
       'learning_reflections',
       'send_intents',
+      'entity_aspects',
       'chats'
     ];
 
@@ -1085,6 +1143,7 @@ export class SqliteStore {
       this.db.prepare('DELETE FROM learning_states;').run();
       this.db.prepare('DELETE FROM learning_reflections;').run();
       this.db.prepare('DELETE FROM send_intents;').run();
+      this.db.prepare('DELETE FROM entity_aspects;').run();
       this.db.prepare('DELETE FROM chats;').run();
       return true;
     });
@@ -1095,6 +1154,7 @@ export class SqliteStore {
   }
 
   close() {
+    this.enterpriseMemory.close();
     try {
       if (this.dbPath !== ':memory:') {
         this.db.run('PRAGMA wal_checkpoint(TRUNCATE);');

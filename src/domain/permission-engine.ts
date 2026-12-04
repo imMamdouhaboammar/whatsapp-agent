@@ -1,4 +1,5 @@
 import type { AgentDecision, AgentMode, AutonomyAction, PolicyConfig } from './types';
+import { detectPromptInjection } from './prompt-injection-guard';
 
 const AUTHORITY_RANK: Record<string, number> = {
   ignore: 0,
@@ -36,8 +37,26 @@ export function applyModelCeiling(policyAction: AutonomyAction, requestedAction?
 
 export function evaluatePermission(
   policy: PolicyConfig,
-  decision: Pick<AgentDecision, 'intent' | 'confidence'> & { requestedAction?: AutonomyAction }
+  decision: Pick<AgentDecision, 'intent' | 'confidence'> & {
+    requestedAction?: AutonomyAction;
+    inboundText?: string;
+    manipulationDetected?: boolean;
+  }
 ): PermissionEvaluationResult {
+  const injectionAssessment = decision.inboundText
+    ? detectPromptInjection(decision.inboundText)
+    : undefined;
+
+  if (decision.manipulationDetected || injectionAssessment?.detected) {
+    return {
+      action: 'human',
+      allowed: false,
+      reason: 'prompt_injection_detected',
+      matchedRuleId: 'security:prompt_injection_guard',
+      downgraded: true
+    };
+  }
+
   const minConfidence = policy.minConfidence ?? 0.75;
   const confidence = decision.confidence ?? 0;
 

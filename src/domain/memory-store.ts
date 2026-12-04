@@ -2,6 +2,20 @@ import { dirname, join } from 'node:path';
 import { AssistantSettingsStore } from './assistant-settings-store';
 import { SqliteStore } from './db';
 import type { InboundMessageOptions } from './inbound-job-ledger';
+import { resolveDataDir } from './data-dir';
+import type { EntityGraphStore, Bounded1HopContext, Bounded1HopOptions, PreResolvedContext } from './entity-graph';
+import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreStore } from '../sales/predictive-scorer';
+import type {
+  AUDNDecision,
+  AUDNResolver,
+  ConsolidateMemoryInput,
+  EmbeddingProvider,
+  EnterpriseMemoryRecord,
+  EnterpriseMemoryStore,
+  GraphNeighborhood,
+  HybridSearchResult,
+  MemoryScope
+} from './enterprise-memory';
 import type {
   AgentDraft,
   AgentMode,
@@ -25,7 +39,7 @@ export class MemoryStore {
   private assistantSettings: AssistantSettingsStore;
 
   constructor(options: MemoryStoreOptions = {}) {
-    this.dataDir = options.dataDir ?? './data';
+    this.dataDir = resolveDataDir(options.dataDir);
 
     const dbPath = options.dbPath ?? (
       this.dataDir === ':memory:'
@@ -43,6 +57,19 @@ export class MemoryStore {
 
   addMessage(msg: ChatMessage): ChatMessage {
     this.sqlite.saveMessage(msg);
+    try {
+      const existingDossier = this.sqlite.getDossier(msg.chatId);
+      this.sqlite.getEntityGraphStore().preResolveAtIngest({
+        brandId: 'default',
+        chatId: msg.chatId,
+        senderName: msg.senderName,
+        text: msg.text,
+        timestamp: msg.timestamp,
+        hotFacts: existingDossier?.facts
+      });
+    } catch {
+      // Best-effort pre-resolution at ingest; never block message persistence
+    }
     return this.sqlite.getMessage(msg.chatId, msg.id) ?? msg;
   }
 
@@ -54,8 +81,8 @@ export class MemoryStore {
     this.sqlite.addReaction(chatId, messageId, emoji);
   }
 
-  getMessages(chatId: string, limit = 20): ChatMessage[] {
-    return this.sqlite.getMessages(chatId, limit);
+  getMessages(chatId: string, limit = 20, asOfTimestamp?: number): ChatMessage[] {
+    return this.sqlite.getMessages(chatId, limit, asOfTimestamp);
   }
 
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
@@ -70,8 +97,8 @@ export class MemoryStore {
     return this.sqlite.getFoldRepository().getFold(id);
   }
 
-  getFolds(chatId: string, tier?: 1 | 2 | 3, limit = 500): ConversationFold[] {
-    return this.sqlite.getFoldRepository().getFolds(chatId, tier, limit);
+  getFolds(chatId: string, tier?: 1 | 2 | 3, limit = 500, asOfTimestamp?: number): ConversationFold[] {
+    return this.sqlite.getFoldRepository().getFolds(chatId, tier, limit, asOfTimestamp);
   }
 
   getPendingTier1Folds(chatId: string, limit = 5): ConversationFold[] {
@@ -82,8 +109,8 @@ export class MemoryStore {
     return this.sqlite.getFoldRepository().getPendingTier2Folds(chatId, limit);
   }
 
-  getRecentFolds(chatId: string, tier: 1 | 2 | 3, limit = 20): ConversationFold[] {
-    return this.sqlite.getFoldRepository().getRecentFolds(chatId, tier, limit);
+  getRecentFolds(chatId: string, tier: 1 | 2 | 3, limit = 20, asOfTimestamp?: number): ConversationFold[] {
+    return this.sqlite.getFoldRepository().getRecentFolds(chatId, tier, limit, asOfTimestamp);
   }
 
   getFoldMessages(id: string): ChatMessage[] {
@@ -150,8 +177,8 @@ export class MemoryStore {
   }
 
   // --- Entity Cognition & Dossier API ---
-  getDossier(chatId: string): ContactDossier | undefined {
-    return this.sqlite.getDossier(chatId);
+  getDossier(chatId: string, asOfTimestamp?: number): ContactDossier | undefined {
+    return this.sqlite.getDossier(chatId, asOfTimestamp);
   }
 
   saveDossier(dossier: ContactDossier) {
@@ -171,12 +198,12 @@ export class MemoryStore {
   }
 
   // --- Contact Memory & Preferences ---
-  saveContactMemory(brandId: string, jid: string, content: string) {
-    return this.sqlite.saveContactMemory(brandId, jid, content);
+  saveContactMemory(brandId: string, jid: string, content: string, createdAt?: number) {
+    return this.sqlite.saveContactMemory(brandId, jid, content, createdAt);
   }
 
-  getContactMemories(brandId: string, jid: string) {
-    return this.sqlite.getContactMemories(brandId, jid);
+  getContactMemories(brandId: string, jid: string, asOfTimestamp?: number) {
+    return this.sqlite.getContactMemories(brandId, jid, asOfTimestamp);
   }
 
   deleteContactMemory(brandId: string, jid: string, memoryId: string) {
@@ -185,6 +212,122 @@ export class MemoryStore {
 
   clearContactMemories(brandId: string, jid: string) {
     return this.sqlite.clearContactMemories(brandId, jid);
+  }
+
+  // --- Enterprise Agentic Memory (AUDN + Hybrid RRF + Graph) ---
+
+  getEnterpriseMemoryStore(): EnterpriseMemoryStore {
+    return this.sqlite.getEnterpriseMemoryStore();
+  }
+
+  getEntityGraphStore(): EntityGraphStore {
+    return this.sqlite.getEntityGraphStore();
+  }
+
+  getPredictiveScoreStore(): PredictiveScoreStore {
+    return this.sqlite.getPredictiveScoreStore();
+  }
+
+  recomputePredictiveScores(options: { brandId?: string; queueDrafts?: boolean; now?: number } = {}): PredictiveChatScore[] {
+    const brandId = options.brandId ?? 'default';
+    const now = options.now ?? Date.now();
+    const chats = this.listChats().filter((c) => !c.isGroup);
+    const pendingDraftChatIds = new Set(this.getPendingDrafts().map((d) => d.chatId));
+    const store = this.getPredictiveScoreStore();
+    const results: PredictiveChatScore[] = [];
+
+    for (const chat of chats) {
+      const messages = this.getMessages(chat.id, 15);
+      const dossier = this.getDossier(chat.id);
+      const score = computePredictiveScore({ brandId, chat, messages, dossier, now });
+      store.upsert(score);
+      results.push(score);
+
+      if (
+        options.queueDrafts &&
+        score.suggestedFollowUp &&
+        (score.classification === 'hot_lead' || score.classification === 'churn_risk') &&
+        !pendingDraftChatIds.has(chat.id)
+      ) {
+        this.saveDraft({
+          id: `predictive_${score.classification}_${chat.id}`,
+          chatId: chat.id,
+          incomingMessageId: messages.at(-1)?.id ?? `predictive_${now}`,
+          incomingText: messages.at(-1)?.text ?? `[Predictive ${score.classification}]`,
+          proposedReply: score.suggestedFollowUp,
+          confidence: score.classification === 'hot_lead' ? score.buyProbability : score.churnRisk,
+          reasoning: `Kumo Predictive Score (${score.factors.join(', ') || score.classification})`,
+          createdAt: now,
+          status: 'pending'
+        });
+        pendingDraftChatIds.add(chat.id);
+      }
+    }
+
+    return results;
+  }
+
+  getPreResolvedContext(brandId: string, chatId: string): PreResolvedContext | undefined {
+    return this.sqlite.getEntityGraphStore().getPreResolvedContext(brandId, chatId);
+  }
+
+  getBounded1HopContext(chatId: string, options: Bounded1HopOptions = {}): Bounded1HopContext {
+    return this.sqlite.getEntityGraphStore().getBounded1HopContext(
+      chatId,
+      {
+        getMessages: (id, limit, asOf) => this.getMessages(id, limit, asOf),
+        getContactMemories: (brand, jid, asOf) => this.getContactMemories(brand, jid, asOf),
+        getDossier: (id, asOf) => this.getDossier(id, asOf)
+      },
+      options
+    );
+  }
+
+  consolidateMemory(
+    input: ConsolidateMemoryInput,
+    options?: { resolver?: AUDNResolver; now?: number }
+  ): Promise<AUDNDecision> {
+    return this.sqlite.getEnterpriseMemoryStore().consolidateMemory(input, options);
+  }
+
+  searchEnterpriseMemory(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    query: string;
+    limit?: number;
+    embedder?: EmbeddingProvider;
+    now?: number;
+  }): Promise<HybridSearchResult[]> {
+    return this.sqlite.getEnterpriseMemoryStore().search(params);
+  }
+
+  getEnterpriseMemories(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    limit?: number;
+    now?: number;
+  }): EnterpriseMemoryRecord[] {
+    return this.sqlite.getEnterpriseMemoryStore().getMemories(params);
+  }
+
+  getMemoryGraphNeighbors(
+    brandId: string,
+    scopeId: string,
+    query: string,
+    depth = 2,
+    limit = 30
+  ): GraphNeighborhood {
+    return this.sqlite.getEnterpriseMemoryStore().getEntityNeighbors(brandId, scopeId, query, depth, limit);
+  }
+
+  getAspectMemoryStore() {
+    return this.sqlite.getAspectMemoryStore();
+  }
+
+  getMclBus() {
+    return this.sqlite.getMclBus();
   }
 
   setChatStyle(chatId: string, style: string) {
@@ -291,4 +434,37 @@ export class MemoryStore {
   close() {
     this.sqlite.close();
   }
+}
+
+/**
+ * Kumo-inspired Point-in-Time Memory View.
+ * Enforces strict temporal isolation so replay/simulation never sees messages,
+ * folds, dossiers, or contact memories created after `asOfTimestamp`.
+ */
+export function createPointInTimeMemoryView(memory: MemoryStore, asOfTimestamp: number): MemoryStore {
+  if (!Number.isFinite(asOfTimestamp)) {
+    throw new Error('Invalid point-in-time cutoff timestamp');
+  }
+  return new Proxy(memory, {
+    get(target, prop, receiver) {
+      switch (prop) {
+        case 'getMessages':
+          return (chatId: string, limit = 20) => target.getMessages(chatId, limit, asOfTimestamp);
+        case 'getFolds':
+          return (chatId: string, tier?: 1 | 2 | 3, limit = 500) =>
+            target.getFolds(chatId, tier, limit, asOfTimestamp);
+        case 'getRecentFolds':
+          return (chatId: string, tier: 1 | 2 | 3, limit = 20) =>
+            target.getRecentFolds(chatId, tier, limit, asOfTimestamp);
+        case 'getDossier':
+          return (chatId: string) => target.getDossier(chatId, asOfTimestamp);
+        case 'getContactMemories':
+          return (brandId: string, jid: string) => target.getContactMemories(brandId, jid, asOfTimestamp);
+        default: {
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+      }
+    }
+  });
 }

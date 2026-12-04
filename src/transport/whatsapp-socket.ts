@@ -19,6 +19,7 @@ import pino from 'pino';
 import { rmSync, mkdirSync } from 'node:fs';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import { resolveDataPath } from '../domain/data-dir';
 
 export interface WhatsAppReactionEvent {
   chatId: string;
@@ -189,7 +190,7 @@ export class WhatsAppSocketClient {
   private readonly mediaDownloader: (message: WAMessage) => Promise<Readable>;
 
   constructor(options: WhatsAppSocketOptions = {}) {
-    this.sessionDir = options.sessionDir ?? './data/session';
+    this.sessionDir = options.sessionDir ?? resolveDataPath('session');
     this.audioTranscriber = options.audioTranscriber;
     this.onStateChange = options.onStateChange;
     this.onMessageCallback = options.onMessage;

@@ -8,9 +8,7 @@ docker build -t whatsapp-agent .
 
 The image is reproducible: both stages run `bun install --frozen-lockfile`
 against the committed `bun.lock` / `ui/bun.lock`. There is no unlocked
-fallback; a dependency drift fails the build loudly. Base images are
-`oven/bun:1.3` / `oven/bun:1.3-slim`, matching `package.json` engines
-(`bun >=1.3.0`).
+fallback; a dependency drift fails the build loudly. Base images are `oven/bun:1.4` / `oven/bun:1.4-slim`, matching `package.json` engines (`bun >=1.3.0`).
 
 ## Run
 
@@ -29,7 +27,7 @@ never boot without dashboard auth or a model credential.
 - Persistence: the named volume `whatsapp-agent-data` is mounted at `/app/data`
   with `bun:bun` ownership; SQLite state survives `docker restart` and rebuilds.
 - Probes: Docker HEALTHCHECK and the compose healthcheck both hit
-  `GET /healthz` (liveness, no auth) every 30s with a 5s timeout.
+  `GET /health` (liveness, no auth; `/healthz` is also kept for compatibility) every 30s with a 5s timeout.
 - Resources: compose caps the service at 1.5 CPU / 1024M, reserving 0.25 CPU /
   256M, matching the low-spec VPS target.
 
@@ -42,3 +40,15 @@ never boot without dashboard auth or a model credential.
   this image; media features degrade gracefully when it is absent.
 - `DATABASE_URL` switches persistence from local SQLite WAL to PostgreSQL;
   see `docs/POSTGRES_MIGRATION.md`.
+
+## RepoCloud / One-Click Docker Deployment
+
+Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsapp-agent:latest`) or via `docker-compose.yml`:
+
+1. **Image & Port**: `ghcr.io/immamdouhaboammar/whatsapp-agent:latest`, container port `3000`, healthcheck path `GET /health`.
+2. **Persistent Volume**: Mount a persistent volume to `/app/data` (`DATA_DIR=/app/data`) so SQLite databases and `./data/session` Baileys credentials survive restarts and redeploys.
+3. **Required Environment Variables**:
+   - `GEMINI_API_KEY`: Your Google Gemini API key.
+   - `AGENT_DASHBOARD_TOKEN`: Random secret (`>= 24` chars, e.g. `openssl rand -hex 32`) required because `HOST=0.0.0.0`.
+   - `HOST=0.0.0.0`, `PORT=3000`, `DATA_DIR=/app/data`.
+4. **Reverse Proxy**: RepoCloud's HTTPS proxy forwards `X-Forwarded-Proto` and `X-Forwarded-Host`, which the server honors for `Secure` `HttpOnly` `SameSite=Strict` session cookies and same-origin requests. If using an additional custom domain, add it to `AGENT_ALLOWED_ORIGINS`.

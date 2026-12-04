@@ -85,6 +85,7 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `AGENT_ALLOWED_ORIGINS` | string | | Comma-separated allowed origins when running behind a reverse proxy |
 | `DATABASE_URL` | string | | PostgreSQL connection string (Supavisor pooler port 5432) |
 | `DATABASE_TRANSACTION_URL` | string | | Supabase transaction pooler connection string (port 6543) |
+| `REDIS_URL` | string | | Optional Redis URL for L2 Semantic Memory Cache (auto-wired to `redis://redis:6379` in `docker-compose.yml`) |
 | `AGENT_CAPABILITIES_OWNER_TOKEN` | string | | Secret token protecting Brand Brain capability endpoints |
 | `AGENT_AUTOPILOT_BRAND_ID` | string | `default` | Tenant identifier for multi-brand memory isolation |
 | `MIN_TYPING_DELAY_MS` | number | `2000` | Minimum simulated typing delay |
@@ -236,6 +237,21 @@ cd ui && bun run build
 # Run vulnerability scan across all package lockfiles
 bun run security:audit
 ```
+
+## Self-hosting with Docker & Redis
+
+`docker-compose.yml` automatically provisions both `whatsapp-agent` and a bounded `redis:7-alpine` service (`128 MB` `allkeys-lru` with AOF persistence) and wires `REDIS_URL=redis://redis:6379` out of the box:
+
+```bash
+cp .env.example .env
+# Set AGENT_DASHBOARD_TOKEN (min 24 chars) and GEMINI_API_KEY in .env
+docker compose up -d --build
+```
+
+How Redis supports Agentic Memory:
+
+- **L2 Distributed Semantic Cache**: `EnterpriseMemoryStore` uses Bun's native `RedisClient` (`src/domain/redis-cache.ts`) as a persistent L2 cache for AUDN consolidation decisions (`ADD`/`UPDATE`/`DELETE`/`NOOP`), surviving container restarts and avoiding redundant LLM calls.
+- **Zero-Config Graceful Fallback**: When `REDIS_URL` is unset (such as local `bun run dev`) or Redis is unreachable, the agent fails open to its in-memory $O(1)$ LRU `SemanticMemoryCache` with exponential backoff + jitter.
 
 ## Migration and enterprise storage
 

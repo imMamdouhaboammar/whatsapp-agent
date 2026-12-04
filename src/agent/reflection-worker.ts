@@ -5,6 +5,7 @@ import type { PostgresLearningStore } from '../persistence/postgres/learning-sto
 import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 import { AutoRefineTrigger } from './auto-refine-trigger';
 import { extractConversationalFeedback } from '../ai/conversational-feedback';
+import { StatefulCheckpointStore } from './mcl-pipeline';
 
 export interface ReflectionWorkerOptions {
   memoryStore: MemoryStore;
@@ -34,7 +35,13 @@ export class ReflectionWorker {
   private activityMap = new Map<string, ThreadActivityRecord>();
   private pendingFeedback = new Map<string, ModerationFeedbackEvent[]>();
   private refineTrigger: AutoRefineTrigger;
-  private sweepTimer?: ReturnType<typeof setInterval>;
+  private checkpointStore = new StatefulCheckpointStore();
+  private sweepTimer?: ReturnType<typeof setTimeout>;
+  private loopActive = false;
+  private minIntervalMs = 60_000;
+  private maxIntervalMs = 300_000;
+  private errorRecoveryMs = 5_000;
+  private currentBackoffMs = 60_000;
   private inFlightSweep?: Promise<{ evaluatedCount: number; results: ReflectionResult[] }>;
   private static readonly MAX_PENDING_FEEDBACK_PER_CHAT = 50;
 
@@ -99,6 +106,7 @@ export class ReflectionWorker {
     }
     this.pendingFeedback.set(feedback.chatId, list);
     this.recordActivity(feedback.chatId, Date.now());
+    this.nudgeSweep();
 
     // Mirror to Postgres/Supabase store if available
     const pg = this.persistenceStore;
@@ -188,6 +196,13 @@ export class ReflectionWorker {
       }
     }
 
+    // Recompute Kumo-inspired Predictive Lead & Churn Scores on sweep
+    try {
+      this.memoryStore.recomputePredictiveScores({ brandId: this.brandId, queueDrafts: false, now });
+    } catch {
+      // Best-effort predictive scoring; never break reflection sweep
+    }
+
     return {
       evaluatedCount: results.length,
       results
@@ -238,12 +253,25 @@ export class ReflectionWorker {
         }
       }
 
-      // 3. Run high-reasoning reflection in background
+      // 3. Stateful checkpoint (DataHub Stateful Ingestion): skip redundant LLM evaluation
+      // when no explicit feedback is pending and the message window is unchanged since last commit.
+      const stateHash = StatefulCheckpointStore.hashState({
+        messageIds: messages.map((m) => m.id),
+        feedback
+      });
+      if (feedback.length === 0 && !this.checkpointStore.hasChanged('reflection_worker', chatId, stateHash)) {
+        const evaluatedUpTo = messages.reduce((max, m) => Math.max(max, m.timestamp), 0);
+        record.lastReflectedAt = evaluatedUpTo;
+        return null;
+      }
+
+      // 4. Run high-reasoning reflection in background
       const result = await this.reflectionEngine.evaluateThread({
         chatId,
         messages,
         moderationFeedback: feedback
       });
+      this.checkpointStore.commit('reflection_worker', chatId, stateHash);
 
       // WA-018: acknowledge exactly what was evaluated. Wall-clock completion would ack
       // messages that arrived during the evaluation without ever being reflected on.
@@ -301,23 +329,74 @@ export class ReflectionWorker {
   }
 
   /**
-   * Starts periodic timer for background sweep.
+   * Starts adaptive background sweep loop (DataHub PgQueue empty-poll backoff pattern):
+   * resets to minIntervalMs when work is found, doubles on empty polls up to maxIntervalMs,
+   * and uses errorRecoveryMs on failures without inflating empty-poll backoff.
    */
-  startPeriodicSweep(intervalMs = 60_000): void {
-    if (this.sweepTimer) return;
-    this.sweepTimer = setInterval(() => {
-      this.sweepColdThreads().catch((err) => {
-        console.warn('⚠️ [ReflectionWorker] Periodic sweep error:', describeError(err));
-      });
-    }, intervalMs);
+  startPeriodicSweep(
+    intervalMs = 60_000,
+    options: { maxIntervalMs?: number; errorRecoveryMs?: number } = {}
+  ): void {
+    if (this.loopActive) return;
+    this.minIntervalMs = Math.max(10, intervalMs);
+    this.maxIntervalMs = Math.max(this.minIntervalMs, options.maxIntervalMs ?? this.minIntervalMs * 5);
+    this.errorRecoveryMs = Math.max(10, options.errorRecoveryMs ?? Math.min(5_000, this.minIntervalMs));
+    this.currentBackoffMs = this.minIntervalMs;
+    this.loopActive = true;
+    this.scheduleNextSweep(this.currentBackoffMs);
+  }
+
+  private scheduleNextSweep(delayMs: number): void {
+    if (!this.loopActive) return;
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
+    this.sweepTimer = setTimeout(() => {
+      this.sweepColdThreads()
+        .then((res) => {
+          if (!this.loopActive) return;
+          this.currentBackoffMs = res.evaluatedCount > 0
+            ? this.minIntervalMs
+            : Math.min(this.maxIntervalMs, this.currentBackoffMs * 2);
+          this.scheduleNextSweep(this.currentBackoffMs);
+        })
+        .catch((err) => {
+          console.warn('⚠️ [ReflectionWorker] Periodic sweep error:', describeError(err));
+          if (this.loopActive) {
+            this.scheduleNextSweep(this.errorRecoveryMs);
+          }
+        });
+    }, delayMs);
+  }
+
+  /**
+   * Wakes an idle adaptive loop early when new feedback or high-priority activity arrives.
+   */
+  nudgeSweep(): void {
+    if (!this.loopActive) return;
+    this.currentBackoffMs = this.minIntervalMs;
+    this.scheduleNextSweep(this.minIntervalMs);
+  }
+
+  getLoopDiagnostics(): {
+    loopActive: boolean;
+    currentBackoffMs: number;
+    minIntervalMs: number;
+    maxIntervalMs: number;
+  } {
+    return {
+      loopActive: this.loopActive,
+      currentBackoffMs: this.currentBackoffMs,
+      minIntervalMs: this.minIntervalMs,
+      maxIntervalMs: this.maxIntervalMs
+    };
   }
 
   /**
    * Stops periodic timer and drains any in-flight sweep before returning.
    */
   async stopPeriodicSweep(): Promise<void> {
+    this.loopActive = false;
     if (this.sweepTimer) {
-      clearInterval(this.sweepTimer);
+      clearTimeout(this.sweepTimer);
       this.sweepTimer = undefined;
     }
     if (this.inFlightSweep) {

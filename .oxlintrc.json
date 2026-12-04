@@ -55,6 +55,15 @@
           }
         ]
       }
+    },
+    {
+      "files": [
+        "ui/src/components/ui/**/*.tsx",
+        "ui/src/components/ui/**/*.ts"
+      ],
+      "rules": {
+        "react/only-export-components": "off"
+      }
     }
   ],
   "ignorePatterns": [
