@@ -21,6 +21,7 @@ import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
+import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
@@ -61,6 +62,8 @@ export interface ApiDependencies {
   teamCoordinatorMetadata?: boolean;
   /** Member roster is a separate opt-in using the same exact project read grant. */
   teamCoordinatorRoster?: boolean;
+  /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
+  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'>;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   /** Exact pending preview only, using the same initialized store and resolver as decisions. */
@@ -132,6 +135,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
   registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
     deps.teamCoordinatorRoster ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorProjectRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorProjects ? {
+      ...sharedCoordinatorScope,
+      candidateProjectIds: deps.teamCoordinatorProjects.candidateProjectIds
+    } : undefined);
   const approvalConfig = sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
     ...deps.teamCoordinatorApproval,
     database: sharedCoordinatorScope.database,

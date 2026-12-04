@@ -94,7 +94,7 @@ function fixture() {
     }
   };
 
-  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean; preview?: boolean; denyRead?: boolean; denyDecide?: boolean } = {}) {
+  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean; candidateProjectIds?: readonly string[]; preview?: boolean; denyRead?: boolean; denyDecide?: boolean } = {}) {
     return createApiServer({
       dashboardToken: options.token ?? token,
       memoryStore,
@@ -106,6 +106,9 @@ function fixture() {
       },
       teamCoordinatorMetadata: options.enabled === true,
       teamCoordinatorRoster: options.roster === true,
+      teamCoordinatorProjects: options.candidateProjectIds === undefined
+        ? undefined
+        : { candidateProjectIds: options.candidateProjectIds },
       teamCoordinatorApprovalPreview: options.preview === true,
       teamCoordinatorApproval: options.enabled === true ? {
         ...approval, authority: options.mismatchedAuthority ? { ...authority, ownerId: id() } : authority,
@@ -119,7 +122,7 @@ function fixture() {
   const outbox = () => db.query('SELECT * FROM tc_outbox ORDER BY rowid').all();
   return {
     app, approvals, input, runtime, resolves: () => resolves, readGrants: () => readGrants, path, body, query, outbox,
-    objectiveId: scope.objectiveId, foreignObjectiveId, deniedProjectId
+    projectId: scope.projectId, objectiveId: scope.objectiveId, foreignObjectiveId, deniedProjectId
   };
 }
 
@@ -230,4 +233,56 @@ test('approval preview explicitly shares decision scope, hides inactive proposal
   expect((await post(app, f.path, f.body, bearer)).status).toBe(200);
   expect((await app.request(path + f.query, { headers: bearer })).status).toBe(404);
   expect(f.outbox()).toEqual(outbox);
+});
+
+test('catalog is a separate candidate-list opt-in; no owner mapping or token leaves it unavailable', async () => {
+  const f = fixture();
+  const catalog = prefix + '/projects';
+  const candidateProjectIds = [f.projectId];
+  for (const app of [
+    f.app(), f.app({ enabled: true, roster: true, preview: true }),
+    f.app({ candidateProjectIds, mapped: false }), f.app({ candidateProjectIds, token: '' }),
+  ]) {
+    const unavailable = await app.request(catalog, { headers: bearer });
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get('cache-control')).toBe('no-store');
+  }
+  const empty = f.app({ candidateProjectIds: [] });
+  expect((await empty.request(catalog)).status).toBe(401);
+  const response = await empty.request(catalog, { headers: bearer });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ projects: [], nextCursor: null });
+  expect(f.readGrants()).toBe(0);
+  expect(f.resolves()).toBe(0);
+});
+
+test('configured catalog uses the actual owner session and shared project grant without enabling adjacent routes', async () => {
+  const f = fixture();
+  const catalog = prefix + '/projects';
+  const candidateProjectIds = [f.projectId, f.deniedProjectId, id(), f.projectId];
+  const app = f.app({ candidateProjectIds });
+  expect((await app.request(catalog)).status).toBe(401);
+  expect(f.readGrants()).toBe(0);
+  const login = await app.request('/api/auth/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token })
+  });
+  expect(login.status).toBe(200);
+  const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+  expect(cookie).not.toBe('');
+  const headers = { cookie };
+  const visible = await app.request(catalog, { headers });
+  expect(visible.status).toBe(200);
+  expect(visible.headers.get('cache-control')).toBe('no-store');
+  expect(await visible.json()).toEqual({ projects: [{ id: f.projectId }], nextCursor: null });
+  expect((await app.request(catalog + '?afterProjectId=' + f.deniedProjectId, { headers })).status).toBe(404);
+  const denied = await f.app({ candidateProjectIds, denyRead: true }).request(catalog, { headers: bearer });
+  expect(denied.status).toBe(200);
+  expect(await denied.json()).toEqual({ projects: [], nextCursor: null });
+  for (const adjacent of ['/objectives', '/members', '/approvals/' + f.input.team.approvalId]) {
+    expect((await app.request(prefix + adjacent + f.query, { headers })).status).toBe(503);
+  }
+  expect((await post(app, f.path, f.body, headers)).status).toBe(503);
+  await app.request('/api/auth/session', { method: 'DELETE', headers });
+  expect((await app.request(catalog, { headers })).status).toBe(401);
+  expect(f.resolves()).toBe(0);
 });
