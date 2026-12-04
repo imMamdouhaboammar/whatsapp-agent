@@ -2,15 +2,50 @@ import type { Hono } from 'hono';
 import { isRecord } from '../domain/sqlite-values';
 import type { BroadcastOrchestrator, CreateBroadcastInput } from '../agent/broadcast-orchestrator';
 import { isAudienceFilter, isRichContent, type BroadcastStore } from '../domain/broadcast-store';
+import type { BroadcastFollowUpConfig, BroadcastPacingConfig } from '../domain/broadcast-types';
+
+// Boundary validation for optional partial configs: every present field must be
+// valid before the orchestrator normalizes it, so bad input never reaches a write.
+function isFollowUpInput(value: unknown): value is Partial<BroadcastFollowUpConfig> {
+  return isRecord(value)
+    && (value.enabled === undefined || typeof value.enabled === 'boolean')
+    && (value.delayMinutes === undefined || (typeof value.delayMinutes === 'number' && Number.isFinite(value.delayMinutes)))
+    && (value.maxFollowUps === undefined || (typeof value.maxFollowUps === 'number' && Number.isFinite(value.maxFollowUps)))
+    && (value.triggerOn === undefined || value.triggerOn === 'read_no_reply' || value.triggerOn === 'delivered_no_reply')
+    && (value.messagePrompt === undefined || typeof value.messagePrompt === 'string');
+}
+
+function isPacingInput(value: unknown): value is Partial<BroadcastPacingConfig> {
+  return isRecord(value)
+    && (value.minDelayMs === undefined || (typeof value.minDelayMs === 'number' && Number.isFinite(value.minDelayMs)))
+    && (value.maxDelayMs === undefined || (typeof value.maxDelayMs === 'number' && Number.isFinite(value.maxDelayMs)))
+    && (value.maxWindowMinutes === undefined || (typeof value.maxWindowMinutes === 'number' && Number.isInteger(value.maxWindowMinutes)))
+    && (value.quietHours === undefined || (isRecord(value.quietHours)
+      && typeof value.quietHours.from === 'number' && Number.isInteger(value.quietHours.from) && value.quietHours.from >= 0 && value.quietHours.from <= 23
+      && typeof value.quietHours.to === 'number' && Number.isInteger(value.quietHours.to) && value.quietHours.to >= 0 && value.quietHours.to <= 23
+      && typeof value.quietHours.timeZone === 'string'));
+}
 import type { BroadcastAudienceFilter } from '../domain/broadcast-types';
+
+// Pagination limits must be positive integers before they reach SQLite's
+// bound LIMIT, which rejects fractional values with a datatype mismatch.
+// Absent parameter falls back to the default; present-but-invalid is a 400.
+// Integers above the store's cap are clamped there (currently 200).
+function parseLimitParam(raw: string | undefined, fallback: number): { ok: true; value: number } | { ok: false } {
+  if (raw === undefined || raw === '') return { ok: true, value: fallback };
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) return { ok: false };
+  return { ok: true, value };
+}
 
 export function registerBroadcastRoutes(
   app: Hono,
   deps: { store: BroadcastStore; orchestrator: BroadcastOrchestrator }
 ): void {
   app.get('/api/broadcasts', (c) => {
-    const limit = Number(c.req.query('limit') || '50');
-    const campaigns = deps.store.listCampaigns(Number.isFinite(limit) ? limit : 50);
+    const parsed = parseLimitParam(c.req.query('limit'), 50);
+    if (!parsed.ok) return c.json({ error: 'Invalid limit: expected a positive integer' }, 400);
+    const campaigns = deps.store.listCampaigns(parsed.value);
     return c.json({ campaigns });
   });
 
@@ -23,9 +58,10 @@ export function registerBroadcastRoutes(
 
   app.get('/api/broadcasts/audience', async (c) => {
     const query = c.req.query('query');
-    const limit = Number(c.req.query('limit') || '100');
+    const parsed = parseLimitParam(c.req.query('limit'), 100);
+    if (!parsed.ok) return c.json({ error: 'Invalid limit: expected a positive integer' }, 400);
     const result = await deps.orchestrator.previewAudience(
-      { ...(query ? { query } : {}), limit: Number.isFinite(limit) ? limit : 100 },
+      { ...(query ? { query } : {}), limit: parsed.value },
       query
     );
     return c.json(result);
@@ -35,6 +71,12 @@ export function registerBroadcastRoutes(
     const body = await c.req.json<CreateBroadcastInput>().catch(() => null);
     if (!body || typeof body.name !== 'string' || !body.name.trim() || typeof body.goal !== 'string' || !body.goal.trim() || !isRichContent(body.richContent) || (body.audienceFilter !== undefined && !isAudienceFilter(body.audienceFilter)) || (body.audiencePrompt !== undefined && typeof body.audiencePrompt !== 'string') || (body.permissionConfirmed !== undefined && typeof body.permissionConfirmed !== 'boolean')) {
       return c.json({ error: 'Invalid broadcast payload: name and richContent.messageGoal are required' }, 400);
+    }
+    if (body.followUp !== undefined && !isFollowUpInput(body.followUp)) {
+      return c.json({ error: 'Invalid followUp configuration' }, 400);
+    }
+    if (body.pacing !== undefined && !isPacingInput(body.pacing)) {
+      return c.json({ error: 'Invalid pacing configuration' }, 400);
     }
     try {
       const created = await deps.orchestrator.createCampaign({...body,signal:c.req.raw.signal});
