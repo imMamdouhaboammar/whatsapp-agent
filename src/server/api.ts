@@ -21,6 +21,7 @@ import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
+import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
@@ -71,6 +72,7 @@ export interface ApiDependencies {
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   /** Exact pending preview only, using the same initialized store and resolver as decisions. */
   teamCoordinatorApprovalPreview?: boolean;
+  teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -157,6 +159,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       resolveApproval: approvalConfig.resolveApproval,
       canReadProject: (scope, db) => Object.is(sharedCoordinatorScope.canReadProject(scope, db), true)
         && Object.is(approvalConfig.canDecideProject(scope, db), true)
+    } : undefined);
+  registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
+      ...deps.teamCoordinatorMutation,
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner,
     } : undefined);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.

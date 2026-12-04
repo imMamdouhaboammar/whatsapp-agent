@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { BookOpen, CheckCheck, ContactRound, MessageCircle, Network, Radio, Settings2, Smartphone, Smile, Wifi, WifiOff, X } from 'lucide-react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { BookOpen, CheckCheck, ContactRound, MessageCircle, Network, Radio, Settings2, Smartphone, Smile, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { WhatsApp } from '@lobehub/ui/icons';
 import { Badge as AstryxBadge } from '@astryxdesign/core/Badge';
@@ -21,6 +21,10 @@ import { StickerStudioModal } from './StickerStudioModal';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
+
+const LazyTeamCoordinatorPage = lazy(() =>
+  import('./team-coordinator/TeamCoordinatorPage').then(mod => ({ default: mod.TeamCoordinatorPage })),
+);
 
 
 const handleConnect = async (phone?: string, refresh?: boolean) => {
@@ -161,11 +165,12 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast' | 'team'>(() =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/settings/') ? 'settings' :
     typeof window !== 'undefined' && window.location.pathname === '/brand-brain' ? 'brain' :
     typeof window !== 'undefined' && window.location.pathname === '/funnel' ? 'funnel' :
-    typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' : 'chats'
+    typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
+    typeof window !== 'undefined' && window.location.pathname === '/team-coordinator' ? 'team' : 'chats'
   );
   const [isStickerStudioOpen, setIsStickerStudioOpen] = useState(false);
   const [inspectorView, setInspectorView] = useState<'assistant' | 'drafts' | 'memory'>('assistant');
@@ -181,7 +186,8 @@ export function DashboardCockpit() {
       const nextPage = targetPath.startsWith('/settings/') ? 'settings' :
       window.location.pathname === '/brand-brain' ? 'brain' :
       window.location.pathname === '/funnel' ? 'funnel' :
-      window.location.pathname === '/broadcast' ? 'broadcast' : 'chats';
+      window.location.pathname === '/broadcast' ? 'broadcast' :
+      window.location.pathname === '/team-coordinator' ? 'team' : 'chats';
       if (nextPage !== 'settings' && leaveGuardRef.current) {
         const targetState = window.history.state;
         let approved = false;
@@ -669,6 +675,14 @@ export function DashboardCockpit() {
     if (window.history.state?.waBroadcast) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
+  const openTeam = () => {
+    window.history.pushState({ waTeam: true }, '', '/team-coordinator');
+    setPage('team');
+  };
+  const closeTeam = () => {
+    if (window.history.state?.waTeam) window.history.back();
+    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
+  };
   const closeSettings = () => {
     window.history.replaceState(null, '', '/');
     setPage('chats');
@@ -693,6 +707,7 @@ export function DashboardCockpit() {
           <span className="wa-header-separator" aria-hidden="true" />
           <button type="button" className="wa-icon-button" onClick={() => setIsStickerStudioOpen(true)} aria-label={tr('استوديو الملصقات', 'Sticker Studio')} title={tr('استوديو الملصقات', 'Sticker Studio')}><Smile size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'broadcast' ? 'is-active' : '')} onClick={() => guardNavigation(openBroadcast)} aria-label={tr('البث الذكي', 'Smart Broadcast')} title={tr('البث الذكي', 'Smart Broadcast')}><Radio size={19} /></button>
+          <button type="button" className={'wa-icon-button ' + (page === 'team' ? 'is-active' : '')} onClick={() => guardNavigation(openTeam)} aria-label={tr('مساعد الفريق', 'Team Coordinator')} title={tr('مساعد الفريق', 'Team Coordinator')}><Users size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('ذاكرة البراند', 'Brand Brain')} title={tr('ذاكرة البراند', 'Brand Brain')}><BookOpen size={19} /></button>
           <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('إعدادات المساعد', 'Assistant settings')} title={tr('إعدادات المساعد', 'Assistant settings')}><Settings2 size={19} /></button>
@@ -715,6 +730,8 @@ export function DashboardCockpit() {
         <FunnelPage onClose={closeFunnel} />
       ) : page === 'broadcast' ? (
         <BroadcastPage onClose={closeBroadcast} />
+      ) : page === 'team' ? (
+        <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
       ) : (
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         {syncHealth !== 'live' && syncHealth !== 'loading' && (
