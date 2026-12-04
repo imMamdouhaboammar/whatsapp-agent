@@ -94,6 +94,26 @@ function requireEventActor(event: TaskEvent, task: Task, actorId: string): void 
   }
 }
 
+/** The caller may retry the whole transaction with the same mutation identifiers after contention clears. */
+export class TeamCoordinatorBusyError extends Error {
+  constructor(cause: Error) {
+    super('Team Coordinator storage is busy', { cause });
+    this.name = 'TeamCoordinatorBusyError';
+  }
+}
+
+function coordinatorTaskTransaction<T>(db: Database, work: () => T): T {
+  try {
+    return sqliteTransaction(db, 'immediate', work);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string'
+      && (error.code === 'SQLITE_BUSY' || error.code.startsWith('SQLITE_BUSY_'))) {
+      throw new TeamCoordinatorBusyError(error);
+    }
+    throw error;
+  }
+}
+
 export class TeamCoordinatorRepository {
   constructor(private readonly db: Database) {
     migrateCoordinatorSchema(db);
@@ -163,7 +183,7 @@ export class TeamCoordinatorRepository {
     const input = initial ?? command;
     if (input === null) throw new Error('Invalid Team Coordinator mutation');
     const fingerprint = digest(input, metadata, key);
-    return sqliteTransaction(this.db, 'immediate', () => {
+    return coordinatorTaskTransaction(this.db, () => {
       const existing = this.db.query<{ revision: number; input_digest: string }, [string, string]>(`
         SELECT revision, input_digest FROM tc_events WHERE workspace_id = ? AND event_id = ?
       `).get(scope.workspaceId, metadata.mutationId);
