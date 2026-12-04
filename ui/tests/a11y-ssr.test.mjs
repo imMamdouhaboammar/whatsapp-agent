@@ -146,9 +146,18 @@ const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].toSor
 
 await test('message timestamps meet AA contrast on the outgoing bubble', () => {
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const tokens = readFileSync(new URL('../src/fernly-tokens.css', import.meta.url), 'utf8');
   const stylesheet = parseCSS(css);
-  const outgoing = stylesheet.getPropertyValue(':root', '--wa-outgoing');
-  const meta = stylesheet.getPropertyValue('.wa-message-meta', 'color');
+  const palette = parseCSS(tokens);
+  const resolve = (value, seen = new Set()) => {
+    const variable = /^var\((--[\w-]+)\)$/.exec(value ?? '')?.[1];
+    if (!variable) return value;
+    assert.ok(!seen.has(variable), 'circular CSS token: ' + variable);
+    seen.add(variable);
+    return resolve(stylesheet.getPropertyValue(':root', variable) ?? palette.getPropertyValue(':root', variable), seen);
+  };
+  const outgoing = resolve(stylesheet.getPropertyValue(':root', '--wa-outgoing'));
+  const meta = resolve(stylesheet.getPropertyValue('.wa-message-meta', 'color'));
   assert.ok(outgoing, 'missing --wa-outgoing declaration in :root');
   assert.ok(meta, 'missing color declaration in .wa-message-meta');
   assert.ok(contrast(meta, outgoing) >= 4.5, `${meta} on ${outgoing} is ${contrast(meta, outgoing).toFixed(2)}:1`);

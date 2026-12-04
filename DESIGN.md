@@ -57,18 +57,17 @@ Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub
 ## Typography
 
 ### Type Scale & Hierarchy
-- Display / H1: clamp(1.5rem, 2.5vw, 1.875rem) (24px - 30px), line-height: 1.25, font-weight: 800, letter-spacing: -0.03em. Used for primary workspace section headings.
-- Headline / H2: 1.125rem (18px), line-height: 1.35, font-weight: 750. Used for drawer titles and modal headers.
-- Title / H3: 0.9375rem (15px), line-height: 1.4, font-weight: 700. Used for card headers and contact names.
-- Body Text: 0.875rem (14px), line-height: 1.55, font-weight: 400. Used for chat messages, incoming context, and notes. Max 75 characters per line for optimal readability.
-- Label / Meta: 0.75rem (12px), line-height: 1.4, font-weight: 650. Used for status tags, filter chips, and timestamps.
-- Helper Text & Error: 0.6875rem (11px), line-height: 1.35, font-weight: 600. Used for field microcopy and validation errors.
+
+- Inter Variable for body, labels, and controls; Geist Variable for headings. IBM Plex Sans Arabic supports Arabic in both stacks.
+- H1: 24–30px, weight 600, line-height 1.25. H2: 18–20px, weight 600. H3: 15–18px, weight 600.
+- Body: 14–15px, weight 400, line-height 1.5; Arabic 1.6. Bound long prose to 45–75ch and campaign brief inputs to 600px.
+- Labels and buttons: 14px, weight 500. Dense metadata: 12–13px, with readable contrast. No negative letter spacing in product typography.
+- Use tabular numerals for timestamps, counts, and numeric values. Secondary text #525b55; field surface #f5f7f5 and visible field border #849188.
 
 ### Arabic Typography & Directionality
-- Font stack: "IBM Plex Sans Arabic", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif.
-- Directionality rules: Native bidirectional support (dir="rtl" for Arabic, dir="ltr" for English).
-- Always use logical CSS properties (margin-inline-start, padding-inline-end, border-inline-start, text-align: start).
-- Arabic line-height is bumped by +15% over Latin equivalents to accommodate extended vertical diacritics and calligraphic glyph heights.
+
+- Keep Arabic glyphs in IBM Plex Sans Arabic; load weights 400, 500 and 600.
+- Use native directionality, logical CSS properties and isolated mixed-direction text.
 
 ## Elevation
 

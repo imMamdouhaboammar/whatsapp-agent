@@ -11,7 +11,7 @@ async function main() {
   resolveRuntimeDatastore();
   const dataDir = resolveDataDir();
   const memoryStore = new MemoryStore({ dataDir });
-  const geminiClient = new GeminiClient();
+  const geminiClient = new GeminiClient({ provider: 'vertex' });
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore);
 
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.

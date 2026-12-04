@@ -116,6 +116,7 @@ const persona = fields({
   name: string, language: string, tone: string, systemPrompt: string, rules: strings, model: string,
   temperature: number, minConfidence: number, simulateTypingDelay: boolean, minTypingDelayMs: number,
   maxTypingDelayMs: number, voiceName: optionalString,
+  voiceProfiles: optional(array(fields({id:string,name:string,voice:string,model:oneOf("gemini-3.8-flash-tts","gemini-3.8-flash-lite-tts"),style:string,enabled:boolean}))),
 });
 const policy = fields({
   version: number, defaultAction: string, minConfidence: number,

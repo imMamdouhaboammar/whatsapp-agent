@@ -46,7 +46,7 @@ export interface BroadcastOrchestratorDeps {
   whatsappClient?: Pick<WhatsAppSocketClient, 'sendMessage' | 'sendRichMedia' | 'sendVoiceNote' | 'getState'>;
   metaClient?: Pick<MetaCloudApi, 'sendText' | 'sendRichMedia' | 'sendTemplate'>;
   voiceSynthesizer?: Pick<VoiceSynthesizer, 'synthesizeVoice'>;
-  voiceName?: () => string | undefined;
+  voiceName?: (chatId: string) => Parameters<VoiceSynthesizer['synthesizeVoice']>[1];
   defaultTransport?: 'baileys' | 'meta-cloud';
   publish?: (event: 'broadcast_updated' | 'broadcast_recipient_updated', data: unknown) => void;
   now?: () => number;
@@ -467,7 +467,7 @@ export class BroadcastOrchestrator {
 
       if (richContent.kind === 'voice_note' && !this.deps.voiceSynthesizer) throw new Error('Voice synthesis unavailable');
       if (richContent.kind === 'voice_note' && this.deps.voiceSynthesizer) {
-        const audio = await this.deps.voiceSynthesizer.synthesizeVoice(text, this.deps.voiceName?.() ?? 'Kore');
+        const audio = await this.deps.voiceSynthesizer.synthesizeVoice(text, this.deps.voiceName?.(recipient.chatId) ?? 'Kore');
         this.assertStudioSendAllowed(campaign, recipient);
         const res = await wa.sendVoiceNote(recipient.chatId, audio);
         return { messageId: res.messageId, transportUsed };

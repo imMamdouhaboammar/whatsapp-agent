@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import { useLocale } from '../locale-context';
 import { OwnerAccessContext } from './owner-access-context';
 import { isPublicMarketingRoute } from '../marketing/routing';
-import ownerAccessStyles from './owner-access.css?url';
 
 type AccessState = 'checking' | 'ready' | 'locked' | 'error';
 
@@ -73,7 +72,7 @@ export function OwnerAccessGate({ children, currentPath }: { children: ReactNode
   if (isPublic || access === 'ready') return <OwnerAccessContext.Provider value={contextValue}>{children}</OwnerAccessContext.Provider>;
   if (access === 'checking') {
     return <main className="wa-owner-access-screen" dir={direction}>
-      <link rel="stylesheet" href={ownerAccessStyles} precedence="default" />
+
       <output className="wa-owner-loading"><LockKeyhole size={22} /><span>{tr('جارٍ فتح مساحة العمل', 'Opening your workspace')}</span></output>
     </main>;
   }
@@ -117,7 +116,7 @@ export function OwnerAccessLogin({
 
   return (
     <main className="wa-owner-access-screen" dir={direction}>
-      <link rel="stylesheet" href={ownerAccessStyles} precedence="default" />
+
       <div className="wa-owner-access-card">
         <aside className="wa-owner-access-brand">
           <div className="wa-owner-brand-logo" dir="ltr"><MessageCircle size={21} /><span>WhatsApp <strong>Agent</strong></span></div>

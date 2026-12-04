@@ -194,6 +194,15 @@ export const SUPPORTED_GEMINI_MODELS: readonly GeminiModelOption[] = [
   }
 ];
 
+export interface VoiceProfile {
+  id: string;
+  name: string;
+  voice: string;
+  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
+  style: string;
+  enabled: boolean;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -207,6 +216,7 @@ export interface ModeratorPersona {
   minTypingDelayMs: number;
   maxTypingDelayMs: number;
   voiceName?: string;
+  voiceProfiles?: VoiceProfile[];
 }
 
 export interface PolicyConfig {

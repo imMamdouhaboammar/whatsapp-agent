@@ -7,7 +7,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
 ## Core capabilities
 
 - **Socket transport**: Browserless WebSocket engine powered by `@whiskeysockets/baileys` directly over the Noise Protocol (no browser engine; measured about 96 MiB resident at idle, unpaired, with no traffic, see docs/ENDPOINTS_AND_ENVIRONMENT.md). Supports QR and 8-digit phone pairing.
-- **Multi-model fallback**: Full support for Google Gemini 4 generation (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-flash`, `gemini-4-pro`) as well as Gemini 3 (`gemini-3.1-pro`, `gemini-3.8-flash`) via `gcloud` Application Default Credentials (ADC) or `GEMINI_API_KEY`. Fails closed on authentication errors (401/403); falls back automatically on rate limits (429) and upstream server errors (5xx).
+- **Multi-model fallback**: Full support for Google Gemini 4 generation (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-flash`, `gemini-4-pro`) as well as Gemini 3 (`gemini-3.1-pro`, `gemini-3.8-flash`) via Vertex AI using the local gcloud CLI. Fails closed on authentication errors (401/403); falls back automatically on rate limits (429) and upstream server errors (5xx).
 - **Human cadence simulation**: Inbound burst accumulator fuses rapid sequential messages into a single turn. Multi-bubble message splitting and randomized typing delays (1500 to 4500 ms) reflect natural conversational pacing.
 - **Push-to-talk voice notes**: Inbound audio notes (`audio/ogg`) are transcribed directly via Gemini. Outbound voice synthesis generates authentic WhatsApp voice notes (`ptt: true`) using Google Cloud Text-to-Speech.
 - **Continuous learning engine**: Background reflection worker runs structured synthesis after 15 minutes of thread inactivity, extracting procedural rules and semantic contact preferences into durable memory with automatic distillation and fail-closed credential scrubbing.
@@ -26,7 +26,7 @@ New here? Follow the [Onboarding guide](docs/ONBOARDING.md) for first run, linki
 ### Prerequisites
 
 - [Bun](https://bun.sh) (v1.3.0 or later, matching `package.json`)
-- Google Cloud SDK authenticated (`gcloud auth login`) or a `GEMINI_API_KEY`
+- Google Cloud SDK authenticated (`gcloud auth login`) with a configured project
 - Writable SQLite storage for the current chat/draft/capability runtime; a PostgreSQL URL is optional for learning memory and migration operations
 - Optional: Python 3.9+ for bounded document extraction (`workers/media-python`)
 
@@ -75,7 +75,8 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `PORT` | number | `3000` | HTTP port for REST API and web UI |
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
 | `DATA_DIR` | string | `./data` | Listed for reference only: the current runtime always uses `./data` and does not read this variable |
-| `GEMINI_API_KEY` | string | | Google Gemini Developer API key (optional if using `gcloud` ADC) |
+| `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
+| `GEMINI_PROVIDER` | string | vertex | Runtime model calls use Vertex AI; no Developer API fallback |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | string | `us-central1` | Regional location for Vertex AI endpoints |
 | `GEMINI_MODEL` | string | `gemini-4-argon` | Primary model identifier (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, etc.) |

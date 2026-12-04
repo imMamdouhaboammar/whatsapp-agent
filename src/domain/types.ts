@@ -171,6 +171,15 @@ export interface PolicyConfig {
   rules: PolicyRule[];
 }
 
+export interface VoiceProfile {
+  id: string;
+  name: string;
+  voice: string;
+  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
+  style: string;
+  enabled: boolean;
+}
+
 export interface ModeratorPersona {
   name: string;
   language: string;
@@ -184,6 +193,7 @@ export interface ModeratorPersona {
   minTypingDelayMs: number;
   maxTypingDelayMs: number;
   voiceName?: string;
+  voiceProfiles?: VoiceProfile[];
 }
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'qr_ready' | 'pairing_code_ready' | 'connected' | 'failed';

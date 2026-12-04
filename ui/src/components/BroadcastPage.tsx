@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import type { BroadcastAudienceFilter, BroadcastCampaignSummary, BroadcastRecipient, BroadcastRichKind, EligibleBroadcastContact } from '../api/types';
 import { ConfirmAction } from './ToolDialog';
 import { useLocale } from '../locale-context';
-import studioCss from './broadcast-studio.css?url';
 
 type Detail = Awaited<ReturnType<typeof api.getBroadcast>>;
 type Step = 1 | 2 | 3 | 4;
@@ -149,19 +148,19 @@ export function BroadcastPage({onClose}: {onClose: () => void}) {
   const canLaunch=Boolean(campaign&&['draft','paused'].includes(campaign.status)&&!drafts&&approved>0&&!hasEdits);
   const steps=[tr('موجز الحملة','Campaign brief'),tr('اختيار الجمهور','Audience'),tr('مراجعة الرسائل','Review drafts'),tr('الإطلاق والمتابعة','Launch & monitor')];
   return <main className="wa-broadcast-page bs-page" dir={direction}>
-    <link rel="stylesheet" href={studioCss} precedence="page"/>
+
     <div className="bs-inner">
       <header className="wa-broadcast-header"><div><button className="wa-broadcast-back" type="button" onClick={onClose}>{direction==='rtl'?<ArrowRight size={17}/>:<ArrowLeft size={17}/>} {tr('المحادثات','Back to chats')}</button><h1>{tr('استوديو الحملات','Campaign Studio')}</h1><p>{tr('موجز واحد، ورسالة مختلفة لكل عميل سبق له التواصل معك.','One brief, individual messages for customers who have contacted you before.')}</p></div><button className="wa-tool-button" type="button" disabled={busy} onClick={()=>void run(()=>refresh(detailId))}><RefreshCw size={16}/>{tr('تحديث','Refresh')}</button></header>
       {error&&<p className="wa-tool-error" role="alert">{error}</p>}
       {notice&&<output className="wa-tool-status">{notice}</output>}
       <div className="wa-broadcast-layout bs-layout">
         <section className="wa-broadcast-panel bs-workspace" aria-labelledby="broadcast-compose-title" aria-busy={busy}>
-          <div className="bs-work-head"><h2 id="broadcast-compose-title">{detail?detail.campaign.name:tr('حملة جديدة','New campaign')}</h2><span className="wa-tool-note">{tr('الخطوة','Step')} {step}/4</span></div>
+          <div className="bs-work-head"><h2 id="broadcast-compose-title" className={detail?"":"sr-only"}>{detail?detail.campaign.name:tr('حملة جديدة','New campaign')}</h2><span className="wa-tool-note">{tr('الخطوة','Step')} {step}/4</span></div>
           <ol className="bs-steps">{steps.map((label,index)=><li key={label} aria-current={step===index+1?'step':undefined}><span>{index+1<step?<Check size={15}/>:index+1}</span><strong>{label}</strong></li>)}</ol>
-          {step===1&&<div className="bs-form">
+          {step===1&&<div className="bs-form bs-brief">
             <h3>{tr('ما الذي تريد إخبار عملائك به؟','What would you like to tell your customers?')}</h3>
             <p className="wa-tool-note">{tr('اكتب السياق العام والحقائق المؤكدة، واترك صياغة كل رسالة للذكاء الاصطناعي.','Provide the overall context and confirmed facts. AI drafts each individual message.')}</p>
-            <div className="bs-presets">{[tr('إعادة التواصل','Re-engagement'),tr('عرض جديد','New offer'),tr('متابعة العملاء المميزين','VIP check-in')].map(preset=><button className="wa-tool-button" key={preset} disabled={busy} type="button" onClick={()=>{setName(preset);setGoal('');setCta('');}}>{preset}</button>)}</div>
+            <div className="bs-presets bs-brief-presets">{[tr('إعادة التواصل','Re-engagement'),tr('عرض جديد','New offer'),tr('متابعة العملاء المميزين','VIP check-in')].map(preset=><button className="bs-preset-chip" key={preset} disabled={busy} type="button" onClick={()=>{setName(preset);setGoal('');setCta('');}}>{preset}</button>)}</div>
             <fieldset className="wa-broadcast-fields" disabled={busy}><label className="wa-tool-field">{tr('اسم الحملة','Campaign name')}<input value={name} maxLength={120} onChange={e=>setName(e.target.value)}/></label>
               <label className="wa-tool-field">{tr('موضوع الحملة والعرض','Campaign topic & offer')}<textarea dir="auto" rows={5} maxLength={6000} value={goal} onChange={e=>setGoal(e.target.value)} placeholder={tr('ما الجديد؟ لمن يفيد؟ ما الحقائق التي يمكن ذكرها؟','What is new, who benefits, and what confirmed facts can be used?')}/></label>
               <label className="wa-tool-field">{tr('الإجراء المطلوب من العميل','Desired customer action')}<input value={cta} maxLength={300} onChange={e=>setCta(e.target.value)} placeholder={tr('مثلاً: الرد للاستفسار عن العرض','E.g. reply to ask about the offer')}/></label>
@@ -211,7 +210,7 @@ export function BroadcastPage({onClose}: {onClose: () => void}) {
             <div className="bs-deliveries">{recipients.filter(r=>deliveryFilter==='all'||(deliveryFilter==='read_no_reply'?r.readAt!==undefined&&r.repliedAt===undefined:r.status===deliveryFilter)).map(r=><div key={r.id}><strong dir="auto">{r.contactName}</strong><span>{status(r.status)}</span>{r.error&&<small>{r.error}</small>}</div>)}</div>
           </div>}
         </section>
-        <aside className="wa-broadcast-panel bs-history" aria-labelledby="broadcast-history-title"><div className="bs-work-head"><h2 id="broadcast-history-title">{tr('الحملات','Campaigns')}</h2><span className="wa-tool-note">{campaigns.length}</span></div><button type="button" className="wa-tool-button" disabled={busy||hasEdits} onClick={()=>{setDetail(null);setEdits({});setStep(1);invalidateAudience();setName('');setGoal('');setCta('');setNotice('');}}>{tr('حملة جديدة','New campaign')}</button>
+        <aside className="wa-broadcast-panel bs-history" aria-labelledby="broadcast-history-title"><div className="bs-work-head"><h2 id="broadcast-history-title">{tr('الحملات','Campaigns')}</h2><span className="wa-tool-note">{campaigns.length}</span></div><button type="button" className={"wa-tool-button bs-new-campaign"+(detail?" wa-tool-primary":"")} disabled={busy||hasEdits} onClick={()=>{setDetail(null);setEdits({});setStep(1);invalidateAudience();setName('');setGoal('');setCta('');setNotice('');}}>{tr('حملة جديدة','New campaign')}</button>
           {loading?<output className="wa-tool-note">{tr('جارٍ التحميل…','Loading…')}</output>:campaigns.length===0?<div className="bs-empty"><Radio size={25}/><p>{tr('لا توجد حملات بعد','No campaigns yet')}</p></div>:campaigns.map(c=><button type="button" className="wa-broadcast-campaign" key={c.id} aria-pressed={detailId===c.id} disabled={busy||hasEdits} onClick={()=>openCampaign(c.id)}><span><strong dir="auto">{c.name}</strong><small>{status(c.status)}</small></span><MessageSquare size={16}/></button>)}
         </aside>
       </div>

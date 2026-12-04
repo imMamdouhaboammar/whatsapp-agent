@@ -1,3 +1,4 @@
+import type { VoiceProfile } from './types';
 import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -375,6 +376,41 @@ export const api = {
   async rejectDraft(draftId: string): Promise<{ success: boolean }> {
     const res = await fetch(`${BASE_URL}/drafts/${draftId}/reject`, { method: 'POST' });
     return handleResponse(res, 'Failed to reject draft', responseContracts.success);
+  },
+
+  async previewVoice(profile: VoiceProfile, text: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(BASE_URL + '/persona/voice-preview', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({profile,text}), signal
+    });
+    if (!res.ok) {
+      const body:unknown = await res.json().catch(()=>null);
+      throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice preview failed',res.status);
+    }
+    if (!res.headers.get('Content-Type')?.startsWith('audio/ogg')) throw new ApiError('Unexpected voice preview format');
+    return res.blob();
+  },
+
+  async designVoice(name: string, description: string, baseVoice?: string): Promise<string> {
+    const res = await fetch(BASE_URL + '/persona/voice-design', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,description,baseVoice})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error === 'string' ? body.error : 'Voice creation could not be confirmed',res.status);
+    if (!record(body) || typeof body.voiceId !== 'string' || !/^voice_[A-Za-z0-9_-]{1,154}$/.test(body.voiceId)) throw new ApiError('Voice creation returned an invalid ID');
+    return body.voiceId;
+  },
+
+  async designVoiceWithAI(description: string): Promise<{voice:string;name:string;style:string}> {
+    const res = await fetch(BASE_URL + '/persona/voice-design/ai', {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})
+    });
+    const body:unknown = await res.json().catch(()=>null);
+    if (!res.ok) throw new ApiError(record(body) && typeof body.error==='string' ? body.error : 'AI voice creation failed',res.status);
+    if (!record(body) || typeof body.voice!=='string' || !/^[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(body.voice) ||
+        typeof body.name!=='string' || !body.name.trim() || body.name.length>120 || typeof body.style!=='string' || body.style.length>240) {
+      throw new ApiError('Invalid AI voice design response');
+    }
+    return {voice:body.voice,name:body.name,style:body.style};
   },
 
   async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig }> {

@@ -112,13 +112,15 @@ async function readGeminiResponse(response: Response): Promise<{
 
 export class GeminiClient {
   private apiKey?: string;
+  private readonly vertexOnly: boolean;
   private project?: string;
   private location = 'global';
   private accessToken?: string;
   private tokenExpiresAt = 0;
 
-  constructor(options: { apiKey?: string; project?: string; location?: string } = {}) {
-    this.apiKey = options.apiKey || process.env.GEMINI_API_KEY;
+  constructor(options: { apiKey?: string; project?: string; location?: string; provider?: 'vertex' | 'auto' } = {}) {
+    this.vertexOnly = (options.provider ?? process.env.GEMINI_PROVIDER) === 'vertex';
+    this.apiKey = this.vertexOnly ? undefined : options.apiKey || process.env.GEMINI_API_KEY;
     this.project = options.project || process.env.GOOGLE_CLOUD_PROJECT;
     this.location = options.location || process.env.GOOGLE_CLOUD_LOCATION || 'global';
   }
@@ -140,11 +142,14 @@ export class GeminiClient {
           timeout: 15_000,
           killSignal: 'SIGKILL'
         });
-        this.project = (await new Response(proc.stdout).text()).trim() || undefined;
+        const project = (await new Response(proc.stdout).text()).trim();
+        if (await proc.exited !== 0 || !project || project === '(unset)') throw new Error('gcloud project unavailable');
+        this.project = project;
       }
 
       // Fetch access token via gcloud CLI (active session)
-      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token'], {
+      const account = process.env.GOOGLE_CLOUD_ACCOUNT?.trim();
+      const tokenProc = Bun.spawn(['gcloud', 'auth', 'print-access-token', ...(account ? ['--account', account] : [])], {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: 15_000,
@@ -152,7 +157,7 @@ export class GeminiClient {
       });
       const token = (await new Response(tokenProc.stdout).text()).trim();
 
-      if (token && token.length > 20) {
+      if (await tokenProc.exited === 0 && token.length > 20) {
         this.accessToken = token;
         this.tokenExpiresAt = now + 50 * 60 * 1000; // 50 minutes
         return { type: 'vertex', tokenOrKey: this.accessToken, project: this.project };
@@ -161,6 +166,7 @@ export class GeminiClient {
       // Ignore gcloud error if fallback available
     }
 
+    if (this.vertexOnly) throw new Error('Vertex AI authentication failed. Check the configured gcloud account and project.');
     if (this.apiKey) {
       return { type: 'api_key', tokenOrKey: this.apiKey };
     }

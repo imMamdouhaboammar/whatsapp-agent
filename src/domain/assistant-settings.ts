@@ -1,5 +1,5 @@
 import { isRecord } from './sqlite-values';
-import type { ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction } from './types';
+import type { ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -7,6 +7,20 @@ const action = (value: unknown): value is AutonomyAction => value === 'reply' ||
 const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded(value.id, 120) && bounded(value.intent, 120) &&
   (value.effect === 'allow' || value.effect === 'require_approval' || value.effect === 'deny') &&
   (value.action === undefined || action(value.action)) && (value.minConfidence === undefined || numeric(value.minConfidence,0,1));
+
+export function isVoiceProfile(value: unknown): value is VoiceProfile {
+  return isRecord(value) && Object.keys(value).every(key => ['id','name','voice','model','style','enabled'].includes(key)) &&
+    bounded(value.id,120) && bounded(value.name,120) && bounded(value.voice,160) &&
+    /^[A-Za-z][A-Za-z0-9_-]*$/.test(value.voice) &&
+    (value.model === 'gemini-3.8-flash-tts' || value.model === 'gemini-3.8-flash-lite-tts') &&
+    typeof value.style === 'string' && value.style.length <= 240 && typeof value.enabled === 'boolean';
+}
+
+export function isVoiceProfiles(value: unknown): value is VoiceProfile[] {
+  return Array.isArray(value) && value.length <= 20 && value.every(isVoiceProfile) &&
+    new Set(value.map(profile => profile.id)).size === value.length &&
+    (value.length === 0 || value.some(profile => profile.enabled));
+}
 
 export function isPersonaPatch(value: unknown): value is Partial<ModeratorPersona> {
   if (!isRecord(value)) return false;
@@ -17,6 +31,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'systemPrompt': return bounded(v,30000);
       case 'rules': return Array.isArray(v) && v.length <= 100 && v.every((item: unknown) => bounded(item,2000));
       case 'model': case 'voiceName': return bounded(v,160);
+      case 'voiceProfiles': return isVoiceProfiles(v);
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

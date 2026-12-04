@@ -24,7 +24,7 @@ async function doctor(flags: string[]) {
   const dataDir = resolveDataDir();
   const report = await runDoctor({
     bunVersion: Bun.version,
-    env: process.env,
+    env: { ...process.env, GEMINI_PROVIDER: 'vertex' },
     openStorage: () => new MemoryStore({ dataDir }).listChats().length,
     // WA-011: prove a write commits instead of trusting a stats read.
     testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
@@ -48,7 +48,7 @@ async function doctor(flags: string[]) {
     uiBuilt: () => existsSync('./ui/dist/index.html'),
     gcloudAuthenticated: async () => {
       // Same path GeminiClient uses: active gcloud account token plus a project. Bounded so a stuck helper cannot hang the doctor.
-      const [token, tokenExit] = await runGcloud(['auth', 'print-access-token']);
+      const [token, tokenExit] = await runGcloud(['auth', 'print-access-token', ...(process.env.GOOGLE_CLOUD_ACCOUNT?.trim() ? ['--account',process.env.GOOGLE_CLOUD_ACCOUNT.trim()] : [])]);
       if (tokenExit !== 0 || token.trim().length < 20) throw new Error('gcloud could not print an access token (or timed out)');
       if (process.env.GOOGLE_CLOUD_PROJECT) return true;
       const [project] = await runGcloud(['config', 'get-value', 'project']);
@@ -115,7 +115,7 @@ async function simulate(rawArgs: string[]) {
     const visibleFolds = memory.getFolds(chatId).length;
     console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
   }
-  const gemini = new GeminiClient();
+  const gemini = new GeminiClient({ provider: 'vertex' });
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
   const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });

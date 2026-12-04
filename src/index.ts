@@ -12,7 +12,7 @@ import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
-import { VoiceSynthesizer } from './ai/voice-synthesizer';
+import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
@@ -24,6 +24,7 @@ import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer } from './server/api';
+import { planVoiceDesign } from './ai/voice-design-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
@@ -99,10 +100,10 @@ export async function createFableWhatsAppAgent(options: {
   const sse = new SSEBroadcaster();
   const memoryStore = new MemoryStore({ dataDir, brandId });
   const diagnostics = new DiagnosticsCore();
-  const geminiClient = new GeminiClient();
+  const geminiClient = new GeminiClient({provider:'vertex'});
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient);
   const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer() : undefined;
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly:true}) : undefined;
   const rateLimiter = new HumanRateLimiter({
     minDelayMs: 1500,
     maxDelayMs: 4500
@@ -604,7 +605,7 @@ export async function createFableWhatsAppAgent(options: {
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
     prepareVoice: transportMode === 'baileys' && voiceSynthesizer
-      ? (text) => voiceSynthesizer.synthesizeVoice(text, moderatorAgent.getPersona().voiceName)
+      ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
       : undefined,
     sendVoice: transportMode === 'baileys' && voiceSynthesizer && whatsappClient
       ? (chatId, audio, sendOptions) => whatsappClient.sendVoiceNote(chatId, audio, {
@@ -694,7 +695,7 @@ export async function createFableWhatsAppAgent(options: {
     whatsappClient,
     metaClient,
     voiceSynthesizer,
-    voiceName: () => moderatorAgent.getPersona().voiceName,
+    voiceName: (chatId) => selectVoiceProfile(moderatorAgent.getPersona(), chatId),
     defaultTransport: transportMode,
     publish: (event, data) => sse.broadcast(event, data),
   });
@@ -721,6 +722,7 @@ export async function createFableWhatsAppAgent(options: {
     sse,
     audioTranscriber,
     voiceSynthesizer,
+    voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
     funnelEngine,
     dashboardToken: options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '',
     dualMemoryManager,

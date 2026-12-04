@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { MessageCircle, Search } from 'lucide-react';
-import { Avatar, Badge, Tag } from '@lobehub/ui';
+import { ChatAvatar } from './ChatAvatar';
 import type { ChatSummary } from '../api/types';
 import { useLocale, type Language } from '../locale-context';
 
@@ -97,45 +97,22 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
               onClick={() => onSelectChat(chat.id)}
               aria-current={selected ? 'true' : undefined}
             >
-              <span className="wa-avatar wa-avatar-chat">
-                {chat.avatarUrl ? (
-                  <Avatar avatar={chat.avatarUrl} alt={chat.name} size={46} shape="circle" />
-                ) : (
-                  chat.name.slice(0, 1)
-                )}
-              </span>
+              <ChatAvatar chat={chat} variant="chat" />
               <span className="wa-chat-content">
                 <span className="wa-chat-primary">
-                  <strong title={chat.name}>{chat.name}</strong>
+                  <strong title={chat.name}><bdi dir="auto">{chat.name}</bdi></strong>
                   <time dir="auto">{displayTime(chat.lastTimestamp, language)}</time>
                 </span>
-                <span className="wa-chat-preview" dir="auto">{chat.lastMessage || tr('لا توجد رسائل بعد', 'No messages yet')}</span>
-                <span className="wa-chat-bottom">
-                  <Tag
-                    size="small"
-                    variant="filled"
-                    color={chat.agentMode === 'autopilot' ? 'geekblue' : chat.agentMode === 'copilot' ? 'orange' : 'gray'}
-                    className={'wa-mode-chip wa-mode-' + chat.agentMode}
-                  >
-                    {chat.agentMode === 'autopilot' ? tr('تلقائي', 'Auto-Pilot') : chat.agentMode === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}
-                  </Tag>
-                  {hasDraft && (
-                    <Tag size="small" variant="outlined" color="volcano" className="wa-needs-review">
-                      {tr('بانتظار موافقة', 'Awaiting approval')}
-                    </Tag>
-                  )}
-                  {chat.predictiveClassification === 'hot_lead' && (
-                    <Tag size="small" variant="filled" color="green" className="wa-predictive-hot">
-                      {tr('عميل جاهز', 'Hot Lead')}
-                    </Tag>
-                  )}
-                  {chat.predictiveClassification === 'churn_risk' && (
-                    <Tag size="small" variant="filled" color="red" className="wa-predictive-churn">
-                      {tr('خطر اختفاء', 'Churn Risk')}
-                    </Tag>
-                  )}
-                  {chat.unreadCount > 0 && <span className="wa-count"><Badge count={chat.unreadCount} size="small" /></span>}
+                <span className="wa-chat-preview-line">
+                  <span className="wa-chat-preview"><bdi dir="auto">{chat.lastMessage || tr('لا توجد رسائل بعد', 'No messages yet')}</bdi></span>
+                  {chat.unreadCount > 0 && <span className="wa-count" aria-label={chat.unreadCount+' '+tr('غير مقروءة','unread')}>{chat.unreadCount}</span>}
                 </span>
+                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk') && <span className="wa-chat-bottom">
+                  {chat.agentMode !== 'autopilot' && <span className={'wa-mode-chip wa-mode-' + chat.agentMode}>{chat.agentMode === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</span>}
+                  {hasDraft && <span className="wa-needs-review">{tr('بانتظار موافقة', 'Awaiting approval')}</span>}
+                  {chat.predictiveClassification === 'hot_lead' && <span className="wa-mode-chip wa-predictive-hot">{tr('عميل جاهز', 'Hot Lead')}</span>}
+                  {chat.predictiveClassification === 'churn_risk' && <span className="wa-mode-chip wa-predictive-churn">{tr('خطر اختفاء', 'Churn Risk')}</span>}
+                </span>}
               </span>
             </button>
           );

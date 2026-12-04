@@ -234,8 +234,12 @@ await test('Models & providers is directly accessible with existing controls', (
     }));
     assert.match(html, /Primary AI model/);
     assert.match(html, /Voice notes/);
+    assert.match(html, /Let AI design the voiceprint/);
+    assert.match(html, /Design voice prompt/);
     assert.match(html, /Minimum confidence/);
     assert.match(html, /Natural typing delay/);
+    assert.match(html, /Active voice profiles<\/span><strong>0<\/strong>/);
+    assert.match(html, /Default voice<\/span><strong dir="ltr">kore<\/strong>/);
     assert.match(html, /85%/);
     assert.match(html, /gemini-3.1-pro/);
   } finally {
@@ -243,10 +247,10 @@ await test('Models & providers is directly accessible with existing controls', (
   }
 });
 
-await test('Only one assistant settings entry and collapsible inspector exist in the workspace', () => {
+await test('Only one settings entry and collapsible inspector exist in the workspace', () => {
   const html = render('en', React.createElement(App));
-  assert.equal((html.match(/aria-label="Assistant settings"/g) || []).length, 1);
-  assert.match(html, /aria-label="AI assistant, collapse panel"/);
+  assert.equal((html.match(/aria-label="Settings"/g) || []).length, 1);
+  assert.match(html, /aria-label="Hide assistant"/);
   assert.match(html, /aria-controls="wa-agent-panel"/);
 });
 
@@ -298,4 +302,84 @@ await test('assistant editor exposes saved rules in both languages without place
     assert.match(html,locale==='en'?/Add rule/:/إضافة قاعدة/);
     assert.doesNotMatch(html,/wa-ps-nav-link is-future|bg-slate-900/);
   }
+});
+
+await test('General settings opens directly without loading assistant persona and shows real connection states', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { pathname: '/settings/general' } };
+  try {
+    for (const [language, title, label] of [['en', 'General', 'Interface language'], ['ar', 'عام', 'لغة الواجهة']]) {
+      const html = render(language, React.createElement(PersonaSettingsPage, {
+        error: true, connectionState: 'connecting', onClose: () => {}, onSave: noop, onOpenConnection: () => {}
+      }));
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.match(html, new RegExp(label));
+      assert.match(html, language === 'en' ? /Connecting/ : /جارٍ الاتصال/);
+      assert.doesNotMatch(html, /Save changes|حفظ التغييرات|Could not load settings|تعذّر تحميل الإعدادات/);
+    }
+    for (const [state, label] of [[undefined, 'Status unavailable'], ['connected', 'Connected'], ['disconnected', 'Not connected'], ['qr_ready', 'Waiting for phone confirmation'], ['pairing_code_ready', 'Waiting for phone confirmation'], ['failed', 'Connection failed'], ['disabled', 'Pairing unavailable']]) {
+      const html = render('en', React.createElement(PersonaSettingsPage, { connectionState: state, onClose: () => {}, onSave: noop, onOpenConnection: () => {} }));
+      assert.match(html, new RegExp(label));
+      assert.match(html, /Manage connection/);
+    }
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+await test('Voice profiles render the design, remix and preview controls in both locales', () => {
+  const persona = {
+    name:'Assistant',language:'ar-EG',tone:'Natural',systemPrompt:'Help',rules:[],
+    model:'gemini-3.8-flash',temperature:0.5,minConfidence:0.8,
+    simulateTypingDelay:false,minTypingDelayMs:200,maxTypingDelayMs:600,
+    voiceProfiles:[{id:'a',name:'Ahmed',voice:'voice_test-id',model:'gemini-3.8-flash-tts',style:'warm',enabled:true}]
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = {location:{pathname:'/settings/models'}};
+  try {
+    const props = {initialPersona:persona,onClose:()=>{},onSave:noop};
+    const en = render('en',React.createElement(PersonaSettingsPage,props));
+    const ar = render('ar',React.createElement(PersonaSettingsPage,props));
+    assert.match(en,/Design new voice/);
+    assert.match(en,/Remix current voice/);
+    assert.match(en,/Generate preview/);
+    assert.match(en,/voice_test-id/);
+    assert.match(en,/Voice source/);
+    assert.match(en,/Custom voice ID/);
+    assert.match(en,/<option value="custom" selected="">/);
+    assert.doesNotMatch(en,/<datalist/);
+    const preset = render('en',React.createElement(PersonaSettingsPage,{...props,initialPersona:{...persona,voiceProfiles:[{...persona.voiceProfiles[0],voice:'Kore'}]}}));
+    assert.match(preset,/<option value="Kore" selected="">Kore/);
+    assert.doesNotMatch(preset,/aria-label="Custom voice ID"/);
+    assert.match(ar,/تصميم صوت جديد/);
+    assert.match(ar,/تعديل الصوت الحالي/);
+    assert.match(ar,/توليد تجربة/);
+  } finally {globalThis.window=previousWindow;}
+});
+
+await test('phone-only contacts use a user icon and omit duplicate identity and default mode labels', () => {
+  const phone = {...chat,name:'+12025550123',phoneNumber:'+12025550123',agentMode:'autopilot',unreadCount:0};
+  const inbox=render('en',React.createElement(ChatList,{chats:[phone],selectedChatId:phone.id,pendingDraftChatIds:[],onSelectChat:noop}));
+  assert.match(inbox,/lucide-user-round/);
+  assert.doesNotMatch(inbox,/wa-mode-autopilot/);
+  assert.doesNotMatch(inbox,/wa-chat-bottom/);
+  const header=render('en',React.createElement(ChatThread,{chat:phone,messages:[],onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop})).match(/<header class="wa-thread-header">[\s\S]*?<\/header>/)?.[0];
+  assert.ok(header);
+  assert.equal((header.match(/\+12025550123/g)||[]).length,1);
+  assert.match(header,/lucide-user-round/);
+  assert.match(header,/wa-segmented/);
+  assert.match(header,/Manage chat data/);
+  assert.doesNotMatch(header,/lucide-trash-2/);
+});
+
+await test('media placeholders and mixed-direction phone numbers are rendered without raw attachment markers', () => {
+  const messages=[
+    {id:'image',chatId:chat.id,sender:chat.id,text:'📷 [صورة]',timestamp:1,isFromMe:false,type:'image'},
+    {id:'text',chatId:chat.id,sender:chat.id,text:'أهلاً +12025550123.',timestamp:2,isFromMe:true,type:'text'}
+  ];
+  const html=render('en',React.createElement(ChatThread,{chat,messages,onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop}));
+  assert.match(html,/wa-media-placeholder/);
+  assert.match(html,/Preview unavailable/);
+  assert.doesNotMatch(html,/📷 \[صورة\]/);
+  assert.match(html,/<bdi dir="ltr">\+12025550123<\/bdi>/);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, expect, test } from 'bun:test';
+import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -144,4 +145,77 @@ test('persona settings survive recreation of the moderator', async () => {
   expect(res.status).toBe(200);
   const recreated = new ModeratorAgent(new GeminiClient({apiKey:'test-key'}),deps.memoryStore);
   expect(recreated.getPersona()).toMatchObject({name:'Support assistant',language:'en',minConfidence:0.95,rules:['Confirm stock before promising']});
+});
+
+test('voice preview validates input and returns audio without changing the persona', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  let calls = 0;
+  const audio = Buffer.from(await Bun.file(new URL('./fixtures/valid-silence-opus.ogg',import.meta.url)).arrayBuffer());
+  synth.synthesizeVoice = async () => { calls++; return audio; };
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const before = deps.moderatorAgent.getPersona();
+  const profile = {id:'preview',name:'Preview',voice:'Kore',model:'gemini-3.8-flash-tts',style:'warm',enabled:true};
+  const request = (body: unknown) => app.request('/api/persona/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  expect((await request({text:'',profile})).status).toBe(400);
+  expect((await request({text:'x'.repeat(10000),profile})).status).toBe(413);
+  expect(calls).toBe(0);
+  const result = await request({text:'Hello',profile});
+  expect(result.status).toBe(200);
+  expect(result.headers.get('Content-Type')).toBe('audio/ogg');
+  expect(Buffer.from(await result.arrayBuffer())).toEqual(audio);
+  expect(calls).toBe(1);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('voice design returns a stored ID without applying unsaved persona changes', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  const calls:unknown[] = [];
+  synth.createDesignedVoice = async (...args) => { calls.push(args); return 'voice_test-id'; };
+  const app = createApiServer({...deps,voiceSynthesizer:synth});
+  const before = deps.moderatorAgent.getPersona();
+  const request = (body: unknown) => app.request('/api/persona/voice-design',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  expect((await request({name:'Ahmed',description:''})).status).toBe(400);
+  expect((await request({name:'Ahmed',description:'Warm',baseVoice:'https://bad.test'})).status).toBe(400);
+  expect(calls).toHaveLength(0);
+  const result = await request({name:'Ahmed',description:'Egyptian accent',baseVoice:'Kore'});
+  expect(result.status).toBe(201);
+  expect(await result.json()).toEqual({voiceId:'voice_test-id'});
+  expect(calls).toEqual([['Ahmed','Egyptian accent','Kore']]);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('AI voiceprint generates a preset and prompt without creating a cloud voice or activating it', async () => {
+  const deps = createTestDeps();
+  const synth = new VoiceSynthesizer();
+  const calls:unknown[] = [];
+  synth.createDesignedVoice = async (...args) => {calls.push(args);return 'voice_ai-test';};
+  const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Cairo advisor',voice:'Kore',style:'Measured pace'})});
+  const before=deps.moderatorAgent.getPersona();
+  const request=(description:string)=>app.request('/api/persona/voice-design/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description})});
+  expect((await request('')).status).toBe(400);
+  const res=await request('عايز صوت مصري هادي');
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({voice:'Kore',name:'Cairo advisor',style:'Measured pace'});
+  expect(calls).toEqual([]);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
+});
+
+test('voice creation reports provider quota rejection distinctly without retry or activation', async () => {
+  const deps=createTestDeps();
+  let calls=0;
+  const synth=new VoiceSynthesizer({
+    authProvider:async()=>({token:'fixture',project:'fixture'}),
+    fetcher:async()=>{calls++;return Response.json({error:{code:429,status:'RESOURCE_EXHAUSTED',message:'Private project details'}},{status:429});}
+  });
+  const app=createApiServer({...deps,voiceSynthesizer:synth,voiceDesignPlanner:async()=>({name:'Advisor',voice:'Kore',style:'Friendly'})});
+  const before=deps.moderatorAgent.getPersona();
+  for(const [path,body] of [['/api/persona/voice-design',{name:'Advisor',description:'Warm'}]] as const) {
+    const response=await app.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({error:'Google Cloud rejected voice creation: project voice-creation quota exhausted or unavailable. Check the Voices API quota before retrying.',code:'VOICE_CREATION_QUOTA'});
+  }
+  expect(calls).toBe(1);
+  expect(deps.moderatorAgent.getPersona()).toEqual(before);
 });
