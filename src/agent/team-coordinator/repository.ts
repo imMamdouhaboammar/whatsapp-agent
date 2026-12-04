@@ -6,7 +6,7 @@ import {
   type Criterion, type EvidenceRef, type Task, type TaskScope,
 } from './contracts';
 import {
-  reduceTaskTransition, type TaskCommand, type TaskTransition, type TaskTransitionEvent,
+  parseTaskCommand, reduceTaskTransition, type TaskCommand, type TaskTransition, type TaskTransitionEvent,
 } from './reducer';
 import { migrateCoordinatorSchema, requireCoordinatorForeignKeys } from './schema';
 
@@ -18,7 +18,7 @@ interface MutationMetadata {
 }
 
 type TaskMutation = MutationMetadata & (
-  | { kind: 'create'; task: Task; criteria?: readonly Criterion[] }
+  | { kind: 'create'; task: Task; criteria: readonly Criterion[] }
   | ({ kind: 'transition'; taskId: string; command: TaskCommand } & TaskScope)
 );
 
@@ -53,14 +53,20 @@ function digest(value: InitialTask | TaskCommand, metadata: MutationMetadata, ke
 }
 
 function criterionList(task: Task, criteria: readonly Criterion[]): Criterion[] {
-  if (criteria.length !== task.criteriaIds.length) throw new Error('Task requires its complete criterion policy');
+  if (task.criteriaIds.length === 0) throw new Error('Task requires at least one criterion');
+  if (!Array.isArray(criteria) || criteria.length !== task.criteriaIds.length) {
+    throw new Error('Task requires its complete criterion policy');
+  }
   const byId = new Map<string, Criterion>();
+  let reviewerId: string | undefined;
   for (const raw of criteria) {
     const criterion = parseCriterion(raw);
     if (criterion.workspaceId !== task.workspaceId || criterion.projectId !== task.projectId
       || criterion.objectiveId !== task.objectiveId || criterion.taskId !== task.id || byId.has(criterion.id)) {
       throw new Error('Invalid task criterion scope or identifier');
     }
+    reviewerId ??= criterion.reviewerId;
+    if (reviewerId !== criterion.reviewerId) throw new Error('Task requires one reviewer for all criteria');
     byId.set(criterion.id, criterion);
   }
   return task.criteriaIds.map(criterionId => {
@@ -139,11 +145,11 @@ export class TeamCoordinatorRepository {
     if (input.kind === 'create') {
       const task = parseTask(input.task);
       if (task.state !== 'proposed' || task.revision !== 0) throw new Error('Initial task must be proposed at revision 0');
-      const criteria = criterionList(task, input.criteria ?? []);
+      const criteria = criterionList(task, input.criteria);
       return this.persistMutation(task, task.id, input, null, { task, criteria });
     }
     if (input.kind === 'transition') {
-      return this.persistMutation(input, input.taskId, input, input.command, null);
+      return this.persistMutation(input, input.taskId, input, parseTaskCommand(input.command), null);
     }
     throw new TypeError('Invalid task mutation kind');
   }
@@ -205,13 +211,11 @@ export class TeamCoordinatorRepository {
   private persistTransitionReferences(task: Task, command: TaskCommand): void {
     switch (command.kind) {
       case 'submit':
-        this.recordEvidence(task, command.claim);
+        this.recordEvidenceBatch(task, [command.claim]);
         break;
       case 'complete':
-        for (const { criterion, evidence } of command.checks) {
-          this.requireCurrentCriterion(task, criterion);
-          this.recordEvidence(task, evidence);
-        }
+        for (const { criterion } of command.checks) this.requireCurrentCriterion(task, criterion);
+        this.recordEvidenceBatch(task, command.checks.map(check => check.evidence));
         break;
       case 'reopen':
         this.requireCurrentCriterion(task, command.criterion);
@@ -225,6 +229,35 @@ export class TeamCoordinatorRepository {
     if (current === null || JSON.stringify(current) !== JSON.stringify(supplied)) {
       throw new Error('Team Coordinator criterion policy conflict');
     }
+  }
+
+  private recordEvidenceBatch(task: Task, references: readonly EvidenceRef[]): void {
+    const pending = new Map<string, EvidenceRef>();
+    for (const evidence of references) {
+      const prior = pending.get(evidence.id);
+      if (prior && JSON.stringify(prior) !== JSON.stringify(evidence)) {
+        throw new Error('Team Coordinator evidence reference conflict');
+      }
+      pending.set(evidence.id, evidence);
+    }
+
+    const visiting = new Set<string>();
+    const write: (evidence: EvidenceRef) => void = evidence => {
+      if (!pending.has(evidence.id)) return;
+      if (visiting.has(evidence.id)) throw new Error('Missing or cyclic evidence predecessor');
+      visiting.add(evidence.id);
+      if (evidence.supersedesId !== undefined) {
+        const predecessor = pending.get(evidence.supersedesId);
+        if (predecessor !== undefined) write(predecessor);
+        else if (!this.getEvidence(task, task.id, evidence.supersedesId)) {
+          throw new Error('Missing or cyclic evidence predecessor');
+        }
+      }
+      this.recordEvidence(task, evidence);
+      visiting.delete(evidence.id);
+      pending.delete(evidence.id);
+    };
+    for (const evidence of pending.values()) write(evidence);
   }
 
   private recordEvidence(task: Task, input: EvidenceRef): void {
