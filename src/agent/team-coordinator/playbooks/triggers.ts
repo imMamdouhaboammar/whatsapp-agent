@@ -1,0 +1,49 @@
+import type { Database } from 'bun:sqlite';
+
+const TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS tc_trigger_receipts (
+    binding_id TEXT NOT NULL,
+    occurrence_key TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    PRIMARY KEY (binding_id, occurrence_key)
+  ) STRICT;
+`;
+
+export type TriggerReceiptDecision = 'accepted' | 'duplicate_ignored' | 'quarantined_payload_mismatch';
+
+export class TriggerBindingStore {
+  private readonly db: Database;
+
+  constructor(db: Database) {
+    this.db = db;
+    this.db.run(TABLE_SQL);
+  }
+
+  recordReceipt(input: {
+    bindingId: string;
+    occurrenceKey: string;
+    payloadDigest: string;
+  }): { decision: TriggerReceiptDecision } {
+    const existing = this.db
+      .query<{ payload_digest: string }, [string, string]>(
+        `SELECT payload_digest FROM tc_trigger_receipts WHERE binding_id = ? AND occurrence_key = ?`,
+      )
+      .get(input.bindingId, input.occurrenceKey);
+
+    if (existing) {
+      if (existing.payload_digest === input.payloadDigest) {
+        return { decision: 'duplicate_ignored' };
+      }
+      return { decision: 'quarantined_payload_mismatch' };
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO tc_trigger_receipts (binding_id, occurrence_key, payload_digest)
+         VALUES (?, ?, ?)`,
+      )
+      .run(input.bindingId, input.occurrenceKey, input.payloadDigest);
+
+    return { decision: 'accepted' };
+  }
+}
