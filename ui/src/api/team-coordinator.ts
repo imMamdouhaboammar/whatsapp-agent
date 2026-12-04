@@ -76,6 +76,7 @@ const timelineResponse = exact({
 });
 const objectiveResponse = exact({ objectives: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
 const projectResponse = exact({ projects: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
+const contextResponse = exact({ workspaceId: uuid, sessionEpoch: integer });
 const capabilitiesResponse = exact({ objectives: oneOf(true), liveEffects: oneOf(false) });
 
 type Output<T> = T extends ResponseContract<infer Value> ? Value : never;
@@ -85,6 +86,7 @@ export type TeamCoordinatorTaskDetail = Output<typeof taskDetailResponse>;
 export type TeamCoordinatorTimeline = Output<typeof timelineResponse>;
 export type TeamCoordinatorProjects = Output<typeof projectResponse>;
 export type TeamCoordinatorObjectives = Output<typeof objectiveResponse>;
+export type TeamCoordinatorBrowserContext = Output<typeof contextResponse>;
 export type TeamCoordinatorMetadataCapabilities = Output<typeof capabilitiesResponse>;
 export type TeamCoordinatorTaskCursor = Output<typeof taskCursor>;
 export type TeamCoordinatorRevisionCursor = Output<typeof revisionCursor>;
@@ -147,6 +149,9 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
   }
 
   return {
+    async getContext(options?: ReadOptions) {
+      return get('/context', new URLSearchParams(), contextResponse, options?.signal);
+    },
     async listProjects(options?: PageOptions<string>) {
       const query = new URLSearchParams();
       const { limit, after } = options ?? {};
