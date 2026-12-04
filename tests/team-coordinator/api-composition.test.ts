@@ -94,7 +94,7 @@ function fixture() {
     }
   };
 
-  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean } = {}) {
+  function app(options: { enabled?: boolean; mapped?: boolean; token?: string; mismatchedAuthority?: boolean; roster?: boolean; preview?: boolean; denyRead?: boolean; denyDecide?: boolean } = {}) {
     return createApiServer({
       dashboardToken: options.token ?? token,
       memoryStore,
@@ -102,12 +102,14 @@ function fixture() {
       sse: new SSEBroadcaster(),
       teamCoordinatorDigest: options.mapped === false ? undefined : {
         database: db, dashboardOwner: { workspaceId: owner.workspaceId, actorId: owner.actorId },
-        canReadProject(candidate, txn) { readGrants++; return matched(candidate, txn); }
+        canReadProject(candidate, txn) { readGrants++; return options.denyRead !== true && matched(candidate, txn); }
       },
       teamCoordinatorMetadata: options.enabled === true,
       teamCoordinatorRoster: options.roster === true,
+      teamCoordinatorApprovalPreview: options.preview === true,
       teamCoordinatorApproval: options.enabled === true ? {
-        ...approval, authority: options.mismatchedAuthority ? { ...authority, ownerId: id() } : authority
+        ...approval, authority: options.mismatchedAuthority ? { ...authority, ownerId: id() } : authority,
+        canDecideProject: (candidate, txn) => options.denyDecide !== true && matched(candidate, txn)
       } : undefined
     });
   }
@@ -197,4 +199,35 @@ test('roster has an independent default-off flag and uses the mapped dashboard a
   });
   expect((await app.request(prefix + '/members?projectId=' + f.deniedProjectId, { headers: bearer })).status).toBe(404);
   expect((await app.request(prefix + '/objectives' + f.query, { headers: bearer })).status).toBe(503);
+});
+
+test('approval preview explicitly shares decision scope, hides inactive proposals and never enqueues a send', async () => {
+  const f = fixture();
+  const path = prefix + '/approvals/' + f.input.team.approvalId;
+  expect((await f.app({ enabled: true }).request(path + f.query, { headers: bearer })).status).toBe(503);
+  expect((await f.app({ preview: true }).request(path + f.query, { headers: bearer })).status).toBe(503);
+  expect((await f.app({ enabled: true, preview: true, mismatchedAuthority: true })
+    .request(path + f.query, { headers: bearer })).status).toBe(503);
+
+  const app = f.app({ enabled: true, preview: true });
+  const outbox = f.outbox();
+  expect((await app.request(path + f.query)).status).toBe(401);
+  expect((await app.request(path + '?projectId=' + f.deniedProjectId, { headers: bearer })).status).toBe(404);
+  for (const options of [{ denyRead: true }, { denyDecide: true }]) {
+    const denied = f.app({ enabled: true, preview: true, ...options });
+    expect((await denied.request(path + f.query, { headers: bearer })).status).toBe(404);
+  }
+  expect(f.resolves()).toBe(0);
+  const preview = await app.request(path + f.query, { headers: bearer });
+  expect(preview.status).toBe(200);
+  expect(preview.headers.get('cache-control')).toBe('no-store');
+  expect(await preview.json()).toEqual({
+    id: f.input.team.approvalId, revision: 0, digest: teamApprovalDigest(f.input),
+    expiresAt: f.input.expiresAt, recipientMemberId: f.input.team.memberId, text: f.input.text
+  });
+  expect(f.approvals.readApproved(f.input, f.runtime)).toBeUndefined();
+  expect(f.outbox()).toEqual(outbox);
+  expect((await post(app, f.path, f.body, bearer)).status).toBe(200);
+  expect((await app.request(path + f.query, { headers: bearer })).status).toBe(404);
+  expect(f.outbox()).toEqual(outbox);
 });

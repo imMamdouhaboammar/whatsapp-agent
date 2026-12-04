@@ -76,7 +76,7 @@ export function registerTeamCoordinatorApprovalRoutes(
   app: Hono,
   isVerifiedDashboardOwner: (context: Context) => boolean,
   configuration?: TeamCoordinatorApprovalRoutes,
-): void {
+): TeamApprovalStore | undefined {
   const config = configuration && Object.freeze({ ...configuration });
   const owner = config && Object.freeze({ ...config.dashboardOwner });
   const approvals = config && owner && isTeamCoordinatorId(owner.actorId) && isTeamCoordinatorId(owner.workspaceId)
@@ -118,4 +118,5 @@ export function registerTeamCoordinatorApprovalRoutes(
       return c.json({ error: 'TEAM_APPROVAL_UNAVAILABLE' }, 503);
     }
   });
+  return approvals;
 }

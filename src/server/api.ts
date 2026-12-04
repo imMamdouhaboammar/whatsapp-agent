@@ -17,6 +17,7 @@ import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
+import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
@@ -62,6 +63,8 @@ export interface ApiDependencies {
   teamCoordinatorRoster?: boolean;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
+  /** Exact pending preview only, using the same initialized store and resolver as decisions. */
+  teamCoordinatorApprovalPreview?: boolean;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -129,11 +132,18 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
   registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
     deps.teamCoordinatorRoster ? sharedCoordinatorScope : undefined);
-  registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner,
-    sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
-      ...deps.teamCoordinatorApproval,
-      database: sharedCoordinatorScope.database,
-      dashboardOwner: sharedCoordinatorScope.dashboardOwner
+  const approvalConfig = sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
+    ...deps.teamCoordinatorApproval,
+    database: sharedCoordinatorScope.database,
+    dashboardOwner: sharedCoordinatorScope.dashboardOwner
+  } : undefined;
+  const approvals = registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner, approvalConfig);
+  registerTeamCoordinatorApprovalPreviewRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorApprovalPreview && approvals && approvalConfig && sharedCoordinatorScope ? {
+      store: approvals, dashboardOwner: approvalConfig.dashboardOwner, now: approvalConfig.now,
+      resolveApproval: approvalConfig.resolveApproval,
+      canReadProject: (scope, db) => Object.is(sharedCoordinatorScope.canReadProject(scope, db), true)
+        && Object.is(approvalConfig.canDecideProject(scope, db), true)
     } : undefined);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.
