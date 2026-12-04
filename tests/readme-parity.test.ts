@@ -43,7 +43,7 @@ describe('README MCP inventory', () => {
     const documented = [...section.matchAll(/^\| `(whatsapp_[a-z_]+)`/gm)].map((m) => m[1] ?? '').toSorted((a, b) => a.localeCompare(b));
     expect(documented).toEqual(await toolNames(true));
     const standalone = await toolNames(false);
-    expect(standalone).toHaveLength(16);
+    expect(standalone).toHaveLength(19);
     expect(standalone).not.toContain('whatsapp_funnel_scatter_gather');
   });
 

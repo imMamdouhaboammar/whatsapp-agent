@@ -233,7 +233,7 @@ export class ArabicNormalizer {
     if (!normalized) return [];
     const matches = normalized.match(TOKEN_PATTERN);
     if (!matches) return [];
-    return matches.filter((token) => token.length > 1);
+    return matches.filter((token) => token.length > 1 || /^\d$/.test(token));
   }
 }
 

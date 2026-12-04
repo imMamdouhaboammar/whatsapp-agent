@@ -123,7 +123,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The standalone runner registers these 16 tools. `whatsapp_funnel_scatter_gather` is registered only when a funnel engine is passed to `createWhatsAppMcpServer`, which the standalone runner does not do.
+The standalone runner registers these 19 tools. `whatsapp_funnel_scatter_gather` is registered only when a funnel engine is passed to `createWhatsAppMcpServer`, which the standalone runner does not do.
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -143,6 +143,9 @@ The standalone runner registers these 16 tools. `whatsapp_funnel_scatter_gather`
 | `whatsapp_decompress_fold` | `chatId: string, foldId: string, aroundMessageId?: string, offset?: number, limit?: number` | Inspect the raw messages behind a fold, or one message with two neighbors on each side. |
 | `whatsapp_get_current_time` | `timezone?: string` | Get the authoritative current system date, time, day of week, and timezone for real-time temporal grounding. |
 | `whatsapp_check_temporal_freshness` | `prompt: string, timezone?: string, mode?: string` | Classify a message or query into `STATIC`, `VERSIONED`, `VOLATILE`, or `LIVE` freshness class and build a `TemporalEnvelope`. |
+| `whatsapp_search_enterprise_memory` | `scopeId: string, query: string, scope?: string, limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
+| `whatsapp_consolidate_memory` | `scopeId: string, text: string, scope?: string, category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
+| `whatsapp_get_memory_graph` | `scopeId: string, query: string, depth?: number` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. |
 | `whatsapp_funnel_scatter_gather` | `method: string, payload?: object, queryParams?: object, timeoutMs?: number` | Execute concurrent scatter-gather dispatch across external systems with circuit-breaking. Only registered when the funnel engine is configured. |
 
 ## Command-line interface
