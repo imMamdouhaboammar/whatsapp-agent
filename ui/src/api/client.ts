@@ -74,6 +74,96 @@ export const brandBrainApi = {
   },
 };
 
+export interface SalesPlaybookConfigDto {
+  brandId: string;
+  enabled: boolean;
+  personaStyle: 'consultative_closer' | 'warm_advisor' | 'direct_deal_maker';
+  dialect: 'ar-EG' | 'ar-SA' | 'en';
+  maxDiscountPct: number;
+  requireApprovalAboveCents: number;
+  autoFollowUpHours: number;
+  valueProposition: string;
+  guaranteeStatement: string;
+  updatedAt: number;
+}
+
+export interface SalesCatalogItemDto {
+  sku: string;
+  name: string;
+  category: string;
+  priceCents: number;
+  currency: string;
+  stockCount: number;
+  benefits: string[];
+  anchorPriceCents?: number;
+}
+
+export interface SalesDealDto {
+  brandId: string;
+  chatId: string;
+  stage: string;
+  intentScore: number;
+  detectedSignals: string[];
+  activeObjection?: string;
+  recommendedSkus: string[];
+  quotedTotalCents?: number;
+  discountAppliedPct: number;
+  nextBestAction: string;
+  turnCount: number;
+  lastUpdatedAt: number;
+}
+
+export interface SalesPipelineMetricsDto {
+  totalDeals: number;
+  avgIntentScore: number;
+  totalQuotedCents: number;
+  byStage: Record<string, number>;
+}
+
+export interface SalesSimulationDto {
+  decision: {
+    action: string;
+    intent: string;
+    replyText?: string;
+    reasoning: string;
+  };
+  shouldSendImmediately: boolean;
+  deal: SalesDealDto;
+  analysis: {
+    isSalesRelevant: boolean;
+    signals: string[];
+    objection?: string;
+    tactic: string;
+    recommendedStage: string;
+  };
+}
+
+const isRecordObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export const salesAgentApi = {
+  async load(scope: BrandScope) {
+    const [cfg, cat, pipe] = await Promise.all([
+      brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config)),
+      brandRequest(scope, brandPath(scope, '/sales/catalog'), (v): v is { items: SalesCatalogItemDto[] } => isRecordObj(v) && Array.isArray(v.items)),
+      brandRequest(scope, brandPath(scope, '/sales/pipeline'), (v): v is { deals: SalesDealDto[]; metrics: SalesPipelineMetricsDto } => isRecordObj(v) && Array.isArray(v.deals) && isRecordObj(v.metrics)),
+    ]);
+    return { config: cfg.config, items: cat.items, deals: pipe.deals, metrics: pipe.metrics };
+  },
+  saveConfig(scope: BrandScope, patch: Partial<SalesPlaybookConfigDto>) {
+    return brandRequest(scope, brandPath(scope, '/sales/config'), (v): v is { config: SalesPlaybookConfigDto } => isRecordObj(v) && isRecordObj(v.config), 'PUT', patch);
+  },
+  upsertItem(scope: BrandScope, item: SalesCatalogItemDto) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog'), (v): v is { item: SalesCatalogItemDto } => isRecordObj(v) && isRecordObj(v.item), 'POST', item);
+  },
+  deleteItem(scope: BrandScope, sku: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/catalog/' + encodeURIComponent(sku)), (v): v is { deleted: boolean } => isRecordObj(v) && v.deleted === true, 'DELETE');
+  },
+  simulate(scope: BrandScope, text: string) {
+    return brandRequest(scope, brandPath(scope, '/sales/simulate'), (v): v is SalesSimulationDto => isRecordObj(v) && isRecordObj(v.decision), 'POST', { text });
+  },
+};
+
 export type FunnelMode = 'ALL_SETTLED' | 'FIRST_SUCCESS' | 'QUORUM';
 
 export interface FunnelTargetMeta {

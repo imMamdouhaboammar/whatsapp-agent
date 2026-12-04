@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
-test('Fernly design tokens preserve the reference surfaces and accent relationships with adapted typography', () => {
+void test('Fernly design tokens preserve the reference surfaces and accent relationships with adapted typography', () => {
   const css = read('src/fernly-tokens.css');
   const expected = {
     '--fy-a': '#1d7347', '--background': '#e9ebe9', '--muted': '#f5f6f5',
@@ -22,7 +22,7 @@ test('Fernly design tokens preserve the reference surfaces and accent relationsh
   assert.match(css, /--fy-line-height: 1\.5/);
 });
 
-test('dashboard, settings and public authentication use the shared visual identity', () => {
+void test('dashboard, settings and public authentication use the shared visual identity', () => {
   const css = read('src/index.css');
   assert.match(css, /@import ["']\.\/fernly-tokens\.css["']/);
   assert.match(css, /@import ["']@fontsource-variable\/inter/);
@@ -46,7 +46,7 @@ const luminance = (hex) => {
   return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
 };
 
-test('settings helper copy has readable line measures and AA contrast on Fernly surfaces', () => {
+void test('settings helper copy has readable line measures and AA contrast on Fernly surfaces', () => {
   const css = read('src/components/persona-settings.css');
   const tokens = read('src/fernly-tokens.css');
   const muted = /--fy-readable-muted:\s*(#[\da-f]{6});/i.exec(tokens)?.[1];
@@ -61,14 +61,14 @@ test('settings helper copy has readable line measures and AA contrast on Fernly 
   assert.match(css, /\.wa-voice-list small\s*\{[^}]*color:\s*var\(--ps-muted\)/);
 });
 
-test('Brand Brain uses accessible muted text and bounds prose measures without narrowing forms', () => {
+void test('Brand Brain uses accessible muted text and bounds prose measures without narrowing forms', () => {
   const css = read('src/brand-brain.css');
   assert.match(css, /\.bb-page\s*\{[^}]*--wa-muted:\s*var\(--fy-readable-muted\)/);
   assert.match(css, /\.bb-heading p,\.bb-section-head p\s*\{[^}]*max-inline-size:\s*48ch/);
   assert.match(css, /p\.bb-muted\s*\{[^}]*max-inline-size:\s*38ch/);
 });
 
-test('selected conversations and inspector body copy preserve readability', () => {
+void test('selected conversations and inspector body copy preserve readability', () => {
   const css = read('src/index.css');
   assert.match(css, /\.wa-chat-item\.is-selected \.wa-chat-primary time\s*\{[^}]*color:\s*var\(--fy-readable-muted\)/);
   assert.match(css, /\.wa-chat-item\.is-selected \.wa-chat-preview\s*\{[^}]*color:\s*var\(--fy-readable-muted\)/);
@@ -79,7 +79,7 @@ test('selected conversations and inspector body copy preserve readability', () =
   }
 });
 
-test('Campaign Studio uses a readable role scale, bounded brief fields and distinct preset controls', () => {
+void test('Campaign Studio uses a readable role scale, bounded brief fields and distinct preset controls', () => {
   const css=read('src/components/broadcast-studio.css');
   const tokens=read('src/fernly-tokens.css');
   assert.match(tokens,/--fy-font-heading:.*Geist Variable.*IBM Plex Sans Arabic/);

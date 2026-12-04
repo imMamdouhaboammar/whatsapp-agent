@@ -2,6 +2,7 @@ import {Database} from 'bun:sqlite';
 import {createHash} from 'node:crypto';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
+import {resolveDataPath} from '../domain/data-dir';
 
 export interface FollowUpInput {
  brandId:string;contactId:string;reason:string;dueAt:number;sourceWorkflowId:string;consentRef?:string;templateRef?:string;
@@ -13,7 +14,7 @@ export type FollowUpTrigger=FollowUpInput & {triggerId:string;status:'scheduled'
 const idFor=(v:FollowUpInput)=>createHash('sha256').update(JSON.stringify([v.brandId,v.contactId,v.reason,v.sourceWorkflowId])).digest('hex');
 export class FollowUpStore {
  private db:Database;
- constructor({dbPath='./data/agent-followups.sqlite'}:{dbPath?:string}={}) {
+ constructor({dbPath=resolveDataPath('agent-followups.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode = WAL');

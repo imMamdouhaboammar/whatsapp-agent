@@ -115,7 +115,7 @@ it('sends profile style separately, preserves tags and voice IDs, and never chan
   const synth = new VoiceSynthesizer({
     authProvider: async()=>({token:'test-token',project:'test-project'}),
     fetcher: async(url,init)=>{
-      requests.push({url,body:JSON.parse(String(init?.body))});
+      requests.push({url,body:JSON.parse(typeof init?.body === 'string' ? init.body : '{}')});
       return new Response(null,{status:503});
     }
   });
@@ -145,7 +145,7 @@ it('creates a stored designed or remixed voice using the documented Voices API a
   const synth = new VoiceSynthesizer({
     authProvider:async()=>({token:'test-token',project:'test-project'}),
     fetcher:async(url,init)=>{
-      requests.push({url,body:JSON.parse(String(init?.body))});
+      requests.push({url,body:JSON.parse(typeof init?.body === 'string' ? init.body : '{}')});
       return requests.length < 3 ? Response.json({id:'voice_test-id'}) : new Response(null,{status:503});
     }
   });

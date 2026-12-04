@@ -2,6 +2,7 @@ import {Database} from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash} from 'node:crypto';
+import {resolveDataPath} from '../domain/data-dir';
 
 export interface EvaluationRecord {
  brandId:string;
@@ -15,7 +16,7 @@ export interface EvaluationRecord {
 }
 export class QualityLoop {
  private db:Database;
- constructor({dbPath='./data/agent-quality.sqlite'}:{dbPath?:string}={}) {
+ constructor({dbPath=resolveDataPath('agent-quality.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode=WAL');

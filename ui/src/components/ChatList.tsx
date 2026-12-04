@@ -107,9 +107,11 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
                   <span className="wa-chat-preview"><bdi dir="auto">{chat.lastMessage || tr('لا توجد رسائل بعد', 'No messages yet')}</bdi></span>
                   {chat.unreadCount > 0 && <span className="wa-count" aria-label={chat.unreadCount+' '+tr('غير مقروءة','unread')}>{chat.unreadCount}</span>}
                 </span>
-                {(chat.agentMode !== 'autopilot' || hasDraft) && <span className="wa-chat-bottom">
+                {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk') && <span className="wa-chat-bottom">
                   {chat.agentMode !== 'autopilot' && <span className={'wa-mode-chip wa-mode-' + chat.agentMode}>{chat.agentMode === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</span>}
                   {hasDraft && <span className="wa-needs-review">{tr('بانتظار موافقة', 'Awaiting approval')}</span>}
+                  {chat.predictiveClassification === 'hot_lead' && <span className="wa-mode-chip wa-predictive-hot">{tr('عميل جاهز', 'Hot Lead')}</span>}
+                  {chat.predictiveClassification === 'churn_risk' && <span className="wa-mode-chip wa-predictive-churn">{tr('خطر اختفاء', 'Churn Risk')}</span>}
                 </span>}
               </span>
             </button>

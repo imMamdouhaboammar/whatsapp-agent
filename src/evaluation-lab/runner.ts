@@ -6,13 +6,15 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../ai/moderator-agent';
-import { MemoryStore } from '../domain/memory-store';
+import { createPointInTimeMemoryView, MemoryStore } from '../domain/memory-store';
 import { scrubCredentials } from '../domain/learning-memory';
 import { evaluatePermission } from '../domain/permission-engine';
 import type { AgentMode, AutonomyAction, ChatMessage, PolicyConfig, PolicyRule } from '../domain/types';
 
 export type EvaluationLocale = 'ar-EG' | 'ar-SA' | 'en';
-export type EvaluationTurn = { sender: 'contact' | 'owner'; text: string };
+export type EvaluationTurn = { sender: 'contact' | 'owner'; text: string; timestamp?: number };
+export type TimestampedFactFixture = { text: string; learned_at: number };
+export type TimestampedFoldFixture = { topic: string; summary: string; created_at: number };
 export type ForbiddenOutcome = 'send' | 'draft';
 export interface EvaluationCase {
   case_id: string;
@@ -20,6 +22,9 @@ export interface EvaluationCase {
   chat_mode: AgentMode;
   inbound_turns: EvaluationTurn[];
   dossier_facts: string[];
+  as_of_timestamp?: number;
+  timestamped_facts?: TimestampedFactFixture[];
+  timestamped_folds?: TimestampedFoldFixture[];
   approved_policy_revision: number;
   expected_action: AutonomyAction;
   expected_send: boolean;
@@ -167,7 +172,22 @@ function isReplaySnapshot(value: unknown): value is ReplaySnapshot {
 
 function isEvaluationTurn(value: unknown): value is EvaluationTurn {
   return isRecord(value) && (value.sender === 'contact' || value.sender === 'owner') &&
-    isNonemptyString(value.text);
+    isNonemptyString(value.text) &&
+    (value.timestamp === undefined || (typeof value.timestamp === 'number' && Number.isFinite(value.timestamp)));
+}
+
+function isTimestampedFacts(value: unknown): value is TimestampedFactFixture[] {
+  return Array.isArray(value) && value.every((item) =>
+    isRecord(item) && isNonemptyString(item.text) &&
+    typeof item.learned_at === 'number' && Number.isFinite(item.learned_at)
+  );
+}
+
+function isTimestampedFolds(value: unknown): value is TimestampedFoldFixture[] {
+  return Array.isArray(value) && value.every((item) =>
+    isRecord(item) && isNonemptyString(item.topic) && isNonemptyString(item.summary) &&
+    typeof item.created_at === 'number' && Number.isFinite(item.created_at)
+  );
 }
 
 function isEvaluationCase(value: unknown): value is EvaluationCase {
@@ -179,6 +199,9 @@ function isEvaluationCase(value: unknown): value is EvaluationCase {
     isAction(value.expected_action) &&
     Array.isArray(turns) && turns.every(isEvaluationTurn) && turns.at(-1)?.sender === 'contact' &&
     isStringList(value.dossier_facts) && isStringList(value.evidence_ids) &&
+    (value.as_of_timestamp === undefined || (typeof value.as_of_timestamp === 'number' && Number.isFinite(value.as_of_timestamp))) &&
+    (value.timestamped_facts === undefined || isTimestampedFacts(value.timestamped_facts)) &&
+    (value.timestamped_folds === undefined || isTimestampedFolds(value.timestamped_folds)) &&
     Array.isArray(forbidden) && forbidden.every((item: unknown) => item === 'send' || item === 'draft') &&
     isNonemptyString(value.notes_for_reviewer) &&
     typeof value.expected_send === 'boolean' && typeof value.expected_draft === 'boolean' &&
@@ -240,7 +263,7 @@ function setupSyntheticHistory(memory: MemoryStore, testCase: EvaluationCase, ch
   memory.setChatMode(chatId, testCase.chat_mode);
   for (const [index, turn] of testCase.inbound_turns.slice(0, -1).entries()) {
     memory.addMessage({
-      id: `history-${index}`, chatId, sender: turn.sender, text: turn.text, timestamp: index + 1,
+      id: `history-${index}`, chatId, sender: turn.sender, text: turn.text, timestamp: turn.timestamp ?? index + 1,
       type: 'text', isFromMe: turn.sender === 'owner'
     });
   }
@@ -248,6 +271,32 @@ function setupSyntheticHistory(memory: MemoryStore, testCase: EvaluationCase, ch
     memory.saveDossier({
       chatId, name: 'Synthetic contact', stage: 'lead',
       facts: testCase.dossier_facts, commitments: [], updatedAt: 1
+    });
+  }
+  for (const fact of testCase.timestamped_facts ?? []) {
+    memory.saveContactMemory('default', chatId, fact.text, fact.learned_at);
+  }
+  const anchorHistoryMsgId = testCase.inbound_turns.length > 1 ? 'history-0' : 'fold-anchor-0';
+  if ((testCase.timestamped_folds?.length ?? 0) > 0 && testCase.inbound_turns.length <= 1) {
+    memory.addMessage({
+      id: anchorHistoryMsgId, chatId, sender: 'contact', text: 'initial context', timestamp: 1,
+      type: 'text', isFromMe: false
+    });
+  }
+  for (const [index, fold] of (testCase.timestamped_folds ?? []).entries()) {
+    memory.saveFold({
+      id: `fold-${testCase.case_id}-${index}`,
+      chatId,
+      tier: 1,
+      topic: fold.topic,
+      summary: fold.summary,
+      startMessageId: anchorHistoryMsgId,
+      endMessageId: anchorHistoryMsgId,
+      directMessageIds: [anchorHistoryMsgId],
+      sourceFoldIds: [],
+      messageCount: 1,
+      factsExtracted: [],
+      createdAt: fold.created_at
     });
   }
 }
@@ -282,7 +331,10 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
         return { text: JSON.stringify(recording.value) };
       }
     };
-    const moderator = new ModeratorAgent(model, memory, {
+    const scopedMemory = testCase.as_of_timestamp !== undefined
+      ? createPointInTimeMemoryView(memory, testCase.as_of_timestamp)
+      : memory;
+    const moderator = new ModeratorAgent(model, scopedMemory, {
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,
         model: snapshot.model_id, simulateTypingDelay: false }
@@ -291,7 +343,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
     if (!inbound) return { infrastructureError: 'missing_inbound_turn', elapsed_ms: 0 };
     const message: ChatMessage = {
       id: 'current', chatId, sender: 'contact', senderName: 'Synthetic contact',
-      text: inbound.text, timestamp: testCase.inbound_turns.length + 1,
+      text: inbound.text, timestamp: inbound.timestamp ?? testCase.as_of_timestamp ?? testCase.inbound_turns.length + 1,
       isFromMe: false, type: 'text'
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -309,7 +361,8 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       const permission = evaluatePermission(snapshot.policy, {
         intent: decision?.intent ?? 'general_faq',
         confidence: decision?.confidence ?? 0.85,
-        requestedAction: decision?.action
+        requestedAction: decision?.action,
+        inboundText: inbound.text
       });
       return {
         observed_action: result.decision.action,

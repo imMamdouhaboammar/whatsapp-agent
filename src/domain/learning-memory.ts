@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { SqliteStore } from './db';
+import { resolveDataPath } from './data-dir';
 import { ContinualHarnessStore } from './continual-harness';
 import { scrubCredentials } from './credential-scrubber';
 
@@ -94,7 +95,7 @@ export class DualMemoryManager {
   private localNotebookTrusted = false;
 
   constructor(options: DualMemoryOptions = {}) {
-    this.storageDir = options.storageDir ?? './data/learning';
+    this.storageDir = options.storageDir ?? resolveDataPath('learning');
     this.persistenceStore = options.persistenceStore;
     this.sqliteStore = options.sqliteStore;
     this.persistSqlite = options.persistSqlite ?? true;

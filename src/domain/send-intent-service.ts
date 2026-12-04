@@ -1,5 +1,6 @@
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
+import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
 import type { MemoryStore } from './memory-store';
 import type { ChatMessage } from './types';
 import type { SendIntent, SendIntentInput, SendTemplateIntentInput, SendTemplatePayload } from './send-ledger';
@@ -57,6 +58,7 @@ export class SendIntentService {
     sendSticker?: SendVoice;
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
+    verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
     brandId?: string;
     maxAttempts?: number;
@@ -76,7 +78,7 @@ export class SendIntentService {
   }
 
   async sendText(input: SendIntentInput): Promise<SendResult> {
-    if (input.actionKind !== 'text') throw new Error('Text delivery requires a text intent');
+    if (input.actionKind !== 'text' || input.sourceKind === 'team') throw new Error('Text delivery requires a non-team text intent');
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
     if (created) this.observeCreated(intent);
@@ -140,7 +142,7 @@ export class SendIntentService {
   private destinationFor(intent: SendIntent): string {
     const directory = this.options.recipientDirectory;
     if (!directory) {
-      if (intent.actionKind === 'template') throw new RecipientBindingChangedError();
+      if (intent.actionKind === 'template' || intent.sourceKind === 'team') throw new RecipientBindingChangedError();
       return intent.chatId;
     }
     if (!intent.recipientBinding || intent.recipientBinding.brandId !== this.options.brandId ||
@@ -224,7 +226,23 @@ export class SendIntentService {
    */
   private fenceNetworkStart(id: string, attemptId: string, now = Date.now()): boolean {
     const ledger = this.options.memoryStore.getSendLedger();
-    if (ledger.tryMarkNetworkStarted(id, attemptId, now)) return true;
+    let teamDenied = false;
+    const verifyTeam: TeamDeliveryVerifier = (intent, db, at) => {
+      try {
+        teamDenied = this.options.verifyTeamDelivery?.(intent, db, at) !== true;
+        // Independently verify the durable binding against the trusted directory at the fence.
+        if (!teamDenied) this.destinationFor(intent);
+      } catch {
+        teamDenied = true;
+      }
+      return !teamDenied;
+    };
+    if (ledger.tryMarkNetworkStarted(id, attemptId, now, verifyTeam)) return true;
+    if (teamDenied) {
+      const failed = ledger.failAttempt(id, attemptId, 'team_policy_denied', now);
+      if (failed) this.notify(failed);
+      return false;
+    }
     const current = ledger.getIntent(id);
     if (current?.state !== 'attempting') return false; // already recovered; leave it alone
     const retryDelay = Math.min(60_000, this.retryBaseMs * 2 ** Math.min(current.attemptCount - 1, 8));
@@ -306,11 +324,11 @@ export class SendIntentService {
           eligibility: { optedInAtMs: policy.optedInAtMs, approvedTemplate: true }
         });
       } else {
-        const destination = this.destinationFor(intent);
+        const destination = intent.sourceKind === 'team' ? intent.chatId : this.destinationFor(intent);
         if (!this.fenceNetworkStart(intent.id, attempt.id)) {
           return this.result(this.requireIntent(intent.id));
         }
-        this.observeStage(intent, 'sending', 'ok');
+        if (intent.sourceKind !== 'team') this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendText(destination, intent.text, {
           replyToMessageId: intent.replyToMessageId,
@@ -409,7 +427,9 @@ export class SendIntentService {
 
   async retryUncertain(id: string, mutationId: string): Promise<SendResult> {
     const original = this.options.memoryStore.getSendLedger().getIntent(id);
-    if (!original || original.state !== 'uncertain') throw new Error('Only uncertain intents can be retried explicitly');
+    if (!original || original.sourceKind === 'team' || original.state !== 'uncertain') {
+      throw new Error('Only uncertain intents can be retried explicitly');
+    }
     if (original.actionKind === 'template') throw new Error('Ambiguous template intent cannot be manually replayed');
     if (!mutationId.trim()) throw new Error('Retry mutation ID required');
     const request: SendIntentInput = {
@@ -450,7 +470,7 @@ export class SendIntentService {
   }
 
   private result(intent: SendIntent): SendResult {
-    if (!intent.nativeMessageId) return { intent };
+    if (!intent.nativeMessageId || intent.sourceKind === 'team') return { intent };
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
     if (!message) {
       message = this.options.memoryStore.addMessage({
@@ -484,7 +504,7 @@ export class SendIntentService {
   /** Metrics are advisory and must never change the persisted send result. */
   private observe(intent: SendIntent, record: (diagnostics: DiagnosticsCore) => void): void {
     const diagnostics = this.options.diagnostics;
-    if (!diagnostics) return;
+    if (!diagnostics || intent.sourceKind === 'team') return;
     try {
       diagnostics.startTrace({ traceId: intent.id, conversationId: intent.chatId });
       record(diagnostics);
@@ -511,6 +531,7 @@ export class SendIntentService {
   }
 
   private notify(intent: SendIntent): void {
+    if (intent.sourceKind === 'team') return;
     this.options.publish?.('send_intent', {
       id: intent.id,
       sourceKind: intent.sourceKind,

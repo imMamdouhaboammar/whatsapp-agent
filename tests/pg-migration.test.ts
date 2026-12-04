@@ -63,7 +63,7 @@ describe('PostgreSQL migration contract', () => {
       store.saveMessage({id:'m-1',chatId:'123@s.whatsapp.net',sender:'123',text:'مرحبا',timestamp:1760000000000,isFromMe:false,type:'text'});
       store.close();
       // Exercise the original 16-table importer against its historical source contract.
-      // Current SQLite also creates S01, WA-005, learning, WCF, and broadcast tables, all deliberately
+      // Current SQLite also creates S01, WA-005, learning, WCF, broadcast, and enterprise memory tables, all deliberately
       // excluded from this legacy fixture so the fingerprint assertion stays valid.
       const historical = new Database(join(data, 'fable_whatsapp.db'));
       for (const name of [
@@ -71,9 +71,12 @@ describe('PostgreSQL migration contract', () => {
         'inbound_jobs', 'inbound_job_events',
         'learning_states', 'learning_reflections',
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
-        'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients'
+        'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+        'memory_relationships', 'memory_entities', 'enterprise_memories',
+        'kg_edges', 'kg_entities', 'entity_aspects',
+        'predictive_scores', 'chat_pre_resolved_context'
       ]) {
-        historical.run(`DROP TABLE ${name}`);
+        historical.run(`DROP TABLE IF EXISTS ${name}`);
       }
       historical.close();
       const first = inspectSqliteSources({ dataDir: data, legacyBrand: 'shop-1' });

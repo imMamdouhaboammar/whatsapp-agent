@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { scrubCredentials } from './learning-memory';
+import { resolveDataPath } from './data-dir';
 import { isRecord, readChoice, readSqliteRow, readSqliteNumber, readNullableSqliteNumber, readSqliteText, readNullableSqliteText } from './sqlite-values';
 import type { FactorWeightDelta, OpfDiagnostics, OpfFactorVector, WorldTransitionRecord } from '../ai/jepa-world-model';
 
@@ -135,9 +136,11 @@ export interface RsiGenerationRecord {
  */
 export class RsiLedger {
   private db: Database;
+  private dbPath: string;
 
   constructor(options: { dbPath?: string } = {}) {
-    const dbPath = options.dbPath ?? './data/rsi-ledger.sqlite';
+    const dbPath = options.dbPath ?? resolveDataPath('rsi-ledger.sqlite');
+    this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -346,6 +349,13 @@ export class RsiLedger {
   }
 
   close(): void {
+    try {
+      if (this.dbPath !== ':memory:') {
+        this.db.run('PRAGMA wal_checkpoint(TRUNCATE);');
+      }
+    } catch {
+      // Ignore checkpoint error during teardown
+    }
     this.db.close();
   }
 }

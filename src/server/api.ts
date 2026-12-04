@@ -11,13 +11,23 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
+import { resolveDataDir } from '../domain/data-dir';
 import { SendIntentService } from '../domain/send-intent-service';
+import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
+import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
+import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
+import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
+import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
+import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
+import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
+import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
@@ -36,6 +46,17 @@ import type { McpClientManager } from '../mcp/client-manager';
 const allowedOrigins = new Set(['http://localhost:3000','http://127.0.0.1:3000','http://localhost:5173','http://127.0.0.1:5173',...((process.env.AGENT_ALLOWED_ORIGINS??'').split(',').map(v=>v.trim()).filter(Boolean))]);
 const trustedOrigin=(origin:string)=>allowedOrigins.has(origin);
 
+function getEffectiveRequestOrigin(c: Context): string {
+  const reqUrl = new URL(c.req.url);
+  const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
+  const proto = forwardedProto === 'https' || forwardedProto === 'http'
+    ? forwardedProto
+    : reqUrl.protocol.replace(':', '');
+  const host = forwardedHost || c.req.header('host') || reqUrl.host;
+  return `${proto}://${host}`;
+}
+
 // A short heartbeat survives reverse proxies that drop idle HTTP streams after 10 seconds.
 export const SSE_KEEP_ALIVE_MS = 5000;
 
@@ -53,6 +74,20 @@ export interface ApiDependencies {
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
+  teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
+  /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
+  teamCoordinatorContext?: boolean;
+  /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
+  teamCoordinatorMetadata?: boolean;
+  /** Member roster is a separate opt-in using the same exact project read grant. */
+  teamCoordinatorRoster?: boolean;
+  /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
+  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'>;
+  /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
+  teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
+  /** Exact pending preview only, using the same initialized store and resolver as decisions. */
+  teamCoordinatorApprovalPreview?: boolean;
+  teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
@@ -70,7 +105,7 @@ export interface ApiDependencies {
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
-  const getWorkspaceDataDir = () => deps.dataDir ?? deps.memoryStore.getDataDir?.() ?? './data';
+  const getWorkspaceDataDir = () => deps.dataDir ?? deps.memoryStore.getDataDir?.() ?? resolveDataDir();
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
@@ -107,12 +142,45 @@ export function createApiServer(deps: ApiDependencies): Hono {
   // CLI/service callers without a browser Origin remain supported; bind the server to loopback by default.
   app.use('*',async(c,next)=>{
     const origin=c.req.header('origin');
-    if(origin && origin !== new URL(c.req.url).origin && !trustedOrigin(origin) && !['GET','HEAD','OPTIONS'].includes(c.req.method))return c.json({error:'Cross-origin request forbidden'},403);
+    if(origin && origin !== getEffectiveRequestOrigin(c) && !trustedOrigin(origin) && !['GET','HEAD','OPTIONS'].includes(c.req.method))return c.json({error:'Cross-origin request forbidden'},403);
     await next();
     return undefined;
   });
-  app.use('*', cors({origin:(origin)=>trustedOrigin(origin)?origin:''}));
-  registerDashboardAuth(app, deps.dashboardToken ?? '');
+  app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
+  const dashboardToken = deps.dashboardToken ?? '';
+  const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
+  registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
+  const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
+  registerTeamCoordinatorContextRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorContext ? { dashboardOwner: sharedCoordinatorScope.dashboardOwner } : undefined);
+  registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorRoster ? sharedCoordinatorScope : undefined);
+  registerTeamCoordinatorProjectRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorProjects ? {
+      ...sharedCoordinatorScope,
+      candidateProjectIds: deps.teamCoordinatorProjects.candidateProjectIds
+    } : undefined);
+  const approvalConfig = sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
+    ...deps.teamCoordinatorApproval,
+    database: sharedCoordinatorScope.database,
+    dashboardOwner: sharedCoordinatorScope.dashboardOwner
+  } : undefined;
+  const approvals = registerTeamCoordinatorApprovalRoutes(app, isVerifiedDashboardOwner, approvalConfig);
+  registerTeamCoordinatorApprovalPreviewRoutes(app, isVerifiedDashboardOwner,
+    deps.teamCoordinatorApprovalPreview && approvals && approvalConfig && sharedCoordinatorScope ? {
+      store: approvals, dashboardOwner: approvalConfig.dashboardOwner, now: approvalConfig.now,
+      resolveApproval: approvalConfig.resolveApproval,
+      canReadProject: (scope, db) => Object.is(sharedCoordinatorScope.canReadProject(scope, db), true)
+        && Object.is(approvalConfig.canDecideProject(scope, db), true)
+    } : undefined);
+  registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
+      ...deps.teamCoordinatorMutation,
+      database: sharedCoordinatorScope.database,
+      dashboardOwner: sharedCoordinatorScope.dashboardOwner,
+    } : undefined);
 
   // Both scopes are explicit: persisted SQLite counts survive restarts; traces do not.
   app.get('/api/diagnostics', (c) => {
@@ -150,6 +218,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
       timestamp: Date.now()
     }, isHealthy ? 200 : 503);
   };
+  app.get('/health', handleLiveness);
+  app.get('/api/health', handleLiveness);
   app.get('/healthz', handleLiveness);
   app.get('/api/healthz', handleLiveness);
 
@@ -257,8 +327,34 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   // Chats
   app.get('/api/chats', (c) => {
-    const chats = deps.memoryStore.listChats();
+    const scoreStore = deps.memoryStore.getPredictiveScoreStore();
+    const chats = deps.memoryStore.listChats().map((chat) => {
+      const score = scoreStore.get('default', chat.id);
+      if (!score) return chat;
+      return Object.assign({}, chat, {
+        predictiveClassification: score.classification,
+        buyProbability: score.buyProbability,
+        churnRisk: score.churnRisk
+      });
+    });
     return c.json({ chats });
+  });
+
+  app.get('/api/predictive/scores', (c) => {
+    const scores = deps.memoryStore.getPredictiveScoreStore().list('default', 200);
+    const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
+    const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ scores, summary: { hotLeads, churnRisks, total: scores.length } });
+  });
+
+  app.post('/api/predictive/recompute', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const queueDrafts = Boolean(isRecord(body) && body.queueDrafts);
+    const scores = deps.memoryStore.recomputePredictiveScores({ brandId: 'default', queueDrafts });
+    const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
+    const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
+    return c.json({ scores, summary: { hotLeads, churnRisks, total: scores.length } });
   });
 
   app.delete('/api/chats/:chatId', async (c) => {
@@ -323,6 +419,76 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const limit = Math.max(1, Math.min(50, Number(c.req.query('limit') ?? 25)));
     c.header('Cache-Control', 'no-store');
     return c.json({ chatId, query, results: deps.memoryStore.searchMemory(chatId, query, limit) });
+  });
+
+  app.get('/api/chats/:chatId/enterprise-memory', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const query = (c.req.query('query') ?? c.req.query('q') ?? '').trim();
+    const limit = Math.max(1, Math.min(50, Number(c.req.query('limit') ?? 15)));
+    c.header('Cache-Control', 'no-store');
+    if (query) {
+      const results = await deps.memoryStore.searchEnterpriseMemory({ scope: 'contact', scopeId: chatId, query, limit });
+      return c.json({ chatId, query, results });
+    }
+    const memories = deps.memoryStore.getEnterpriseMemories({ scope: 'contact', scopeId: chatId, limit });
+    return c.json({ chatId, memories });
+  });
+
+  app.post('/api/chats/:chatId/enterprise-memory/consolidate', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || !('text' in body) || typeof body.text !== 'string' || !body.text.trim()) {
+      return c.json({ error: 'text is required' }, 400);
+    }
+    const rawCat = 'category' in body && typeof body.category === 'string' ? body.category : 'fact';
+    const category = rawCat === 'fact' || rawCat === 'preference' || rawCat === 'entity' || rawCat === 'event' || rawCat === 'procedure' ? rawCat : 'fact';
+    const decision = await deps.memoryStore.consolidateMemory({
+      scope: 'contact',
+      scopeId: chatId,
+      text: body.text,
+      category
+    });
+    return c.json({ chatId, decision });
+  });
+
+  app.get('/api/chats/:chatId/memory-graph', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const query = (c.req.query('query') ?? c.req.query('q') ?? '').trim();
+    const depth = Math.max(1, Math.min(3, Number(c.req.query('depth') ?? 2)));
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      chatId,
+      query,
+      graph: deps.memoryStore.getMemoryGraphNeighbors('default', chatId, query, depth, 30)
+    });
+  });
+
+  app.get('/api/chats/:chatId/context-graph', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const asOfRaw = c.req.query('asOf');
+    const asOfTimestamp = asOfRaw && Number.isFinite(Number(asOfRaw)) ? Number(asOfRaw) : undefined;
+    const boundedContext = deps.memoryStore.getBounded1HopContext(chatId, {
+      brandId: 'default',
+      maxMessages: 10,
+      maxFacts: 3,
+      asOfTimestamp
+    });
+    const preResolved = deps.memoryStore.getPreResolvedContext('default', chatId);
+    const predictiveScore = deps.memoryStore.getPredictiveScoreStore().get('default', chatId);
+    c.header('Cache-Control', 'no-store');
+    return c.json({ chatId, boundedContext, preResolved, predictiveScore });
   });
 
   app.get('/api/chats/:chatId/folds/:foldId/decompress', async (c) => {

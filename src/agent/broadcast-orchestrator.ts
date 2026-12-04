@@ -157,7 +157,9 @@ export class BroadcastOrchestrator {
     if (input.signal?.aborted) throw new Error("Generation cancelled");
     const stillEligible = this.deps.store.findEligibleAudience({...resolvedFilter, chatIds: contacts.map(contact => contact.chatId), limit: 500}, this.now());
     if (stillEligible.length !== contacts.length) throw new Error('Audience changed during generation');
-    const campaign = this.deps.store.createCampaign({
+    // Atomic: parent campaign and recipients validate and commit together, so a
+    // rejected config or a recipient-write failure leaves zero rows behind.
+    const { campaign, recipients } = this.deps.store.createCampaignWithRecipients({
       name: input.name.trim() || 'Smart Broadcast',
       goal: input.goal.trim() || input.richContent.messageGoal,
       transport,
@@ -168,9 +170,7 @@ export class BroadcastOrchestrator {
       followUp,
       pacing,
       createdBy: input.createdBy ?? 'owner',
-    });
-
-    const recipients = this.deps.store.addRecipients(campaign.id, composedRecipients);
+    }, composedRecipients);
     const summary: BroadcastCampaignSummary = {
       ...campaign,
       stats: this.deps.store.getCampaignStats(campaign.id),
@@ -214,6 +214,14 @@ export class BroadcastOrchestrator {
     if (!campaign) return null;
     if (campaign.status === 'cancelled' || campaign.status === 'completed') {
       return { ...campaign, stats: this.deps.store.getCampaignStats(campaignId) };
+    }
+    if (campaign.status === 'running' || campaign.status === 'approved') {
+      // Idempotent retry: the campaign already left draft review. Never rewrite its
+      // status, timestamps, or recipient approvals here. Ensure a dispatch owns it:
+      // a no-op while one is active, a resume after an interrupted dispatch.
+      this.launchDispatch(campaignId);
+      const latest = this.deps.store.getCampaign(campaignId) ?? campaign;
+      return { ...latest, stats: this.deps.store.getCampaignStats(campaignId) };
     }
     if (campaign.richContent.compositionMode && this.deps.store.getCampaignStats(campaignId).draft > 0) return null;
     this.deps.store.approveAllDraftRecipients(campaignId);
@@ -319,37 +327,62 @@ export class BroadcastOrchestrator {
       }
 
       if (!this.deps.store.claimRecipient(recipient.id)) continue;
+      let sent: { messageId: string; transportUsed: 'baileys' | 'meta-cloud' } | null = null;
       try {
-        const sent = await this.sendToRecipient(latestCampaign, recipient, recipient.personalizedText, recipient.richContent);
-        const updated = this.deps.store.updateRecipientDelivery(recipient.id, {
-          status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'sent',
-          transportUsed: sent.transportUsed,
-          providerMessageId: sent.messageId,
-          sentAt: this.now(),
-          error: null,
-        });
-        if (updated) this.deps.publish?.('broadcast_recipient_updated', updated);
-
-        this.deps.memoryStore.addMessage({
-          id: sent.messageId || randomUUID(),
-          chatId: recipient.chatId,
-          sender: 'me',
-          text: recipient.personalizedText,
-          timestamp: this.now(),
-          isFromMe: true,
-          type: recipient.richContent.kind === 'voice_note' ? 'audio' : recipient.richContent.kind === 'image' ? 'image' : recipient.richContent.kind === 'video' ? 'video' : recipient.richContent.kind === 'document' ? 'document' : 'text',
-          status: 'sent',
-        });
+        sent = await this.sendToRecipient(latestCampaign, recipient, recipient.personalizedText, recipient.richContent);
       } catch (err) {
+        // Transport failure: the message was not accepted, mark it failed.
         const errorMsg = err instanceof Error ? err.message : String(err);
         const failed = this.deps.store.updateRecipientDelivery(recipient.id, {
           status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'failed',
           error: errorMsg,
         });
         if (failed) this.deps.publish?.('broadcast_recipient_updated', failed);
+        this.publishCampaign(campaignId);
       }
 
-      this.publishCampaign(campaignId);
+      if (sent) {
+        // Transport accepted the message: delivery is confirmed from here on.
+        // Persist the confirmed state first, then run local bookkeeping in its own
+        // guard so a history/notification failure can never downgrade it.
+        try {
+          const delivered = this.deps.store.updateRecipientDelivery(recipient.id, {
+            status: this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : 'sent',
+            transportUsed: sent.transportUsed,
+            providerMessageId: sent.messageId,
+            sentAt: this.now(),
+            error: null,
+          });
+          if (delivered) this.deps.publish?.('broadcast_recipient_updated', delivered);
+        } catch (err) {
+          logEvent('error', 'broadcast_reconciliation_failed', {
+            campaignId,
+            recipientId: recipient.id,
+            error: describeErrorDetail(err),
+          });
+        }
+
+        try {
+          this.deps.memoryStore.addMessage({
+            id: sent.messageId || randomUUID(),
+            chatId: recipient.chatId,
+            sender: 'me',
+            text: recipient.personalizedText,
+            timestamp: this.now(),
+            isFromMe: true,
+            type: recipient.richContent.kind === 'voice_note' ? 'audio' : recipient.richContent.kind === 'image' ? 'image' : recipient.richContent.kind === 'video' ? 'video' : recipient.richContent.kind === 'document' ? 'document' : 'text',
+            status: 'sent',
+          });
+        } catch (err) {
+          logEvent('error', 'broadcast_reconciliation_failed', {
+            campaignId,
+            recipientId: recipient.id,
+            error: describeErrorDetail(err),
+          });
+        }
+
+        this.publishCampaign(campaignId);
+      }
 
       if (i < recipients.length - 1 && latestCampaign.pacing.maxDelayMs > 0) {
         const span = Math.max(0, latestCampaign.pacing.maxDelayMs - latestCampaign.pacing.minDelayMs);
@@ -629,28 +662,56 @@ export class BroadcastOrchestrator {
       if (this.resolveTransport(campaign.transport) === 'baileys' && this.deps.whatsappClient?.getState().state !== 'connected') continue;
       // Clear the due time before crossing the transport boundary; an interrupted send is not replayed.
       this.deps.store.updateRecipientDelivery(recipient.id, {status: latest.status, nextFollowUpAt: null});
+      let followUpSent: { messageId: string; transportUsed: 'baileys' | 'meta-cloud' };
       try {
-        const sent = await this.sendToRecipient(
+        followUpSent = await this.sendToRecipient(
           campaign,
           recipient,
           followUpText,
           { kind: campaign.richContent.kind === 'template' ? 'template' : 'text', messageGoal: followUpText, templateName: campaign.richContent.templateName, templateLanguage: campaign.richContent.templateLanguage }
         );
-        const nextCount = recipient.followUpCount + 1;
-        const scheduleAnother = nextCount < campaign.followUp.maxFollowUps
-          ? now + campaign.followUp.delayMinutes * 60_000
-          : null;
-
-        const updated = this.deps.store.updateRecipientDelivery(recipient.id, {
-          status: 'followed_up',
-          providerMessageId: sent.messageId,
-          followUpCount: nextCount,
-          nextFollowUpAt: scheduleAnother,
+      } catch (err) {
+        // Transport failure on the follow-up: record it, keep the confirmed
+        // original delivery (and any concurrent reply/opt-out) untouched.
+        const msg = err instanceof Error ? err.message : String(err);
+        const current = this.deps.store.getRecipient(recipient.id);
+        const preservedStatus = current && (current.repliedAt || current.status === 'replied' || current.status === 'opted_out' || this.deps.store.isOptedOut(recipient.chatId))
+          ? (this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : current.status)
+          : (current?.status ?? recipient.status);
+        this.deps.store.updateRecipientDelivery(recipient.id, {
+          status: preservedStatus,
+          nextFollowUpAt: null,
+          error: `Follow-up failed: ${msg}`,
         });
-        if (updated) this.deps.publish?.('broadcast_recipient_updated', updated);
+        continue;
+      }
 
+      const nextCount = recipient.followUpCount + 1;
+      const currentAfterSend = this.deps.store.getRecipient(recipient.id);
+      const interruptedByCustomer = Boolean(
+        currentAfterSend?.repliedAt
+        || currentAfterSend?.status === 'replied'
+        || currentAfterSend?.status === 'opted_out'
+        || this.deps.store.isOptedOut(recipient.chatId)
+      );
+      const scheduleAnother = !interruptedByCustomer && nextCount < campaign.followUp.maxFollowUps
+        ? now + campaign.followUp.delayMinutes * 60_000
+        : null;
+      const nextStatus = interruptedByCustomer
+        ? (this.deps.store.isOptedOut(recipient.chatId) ? 'opted_out' : (currentAfterSend?.status ?? 'replied'))
+        : 'followed_up';
+
+      const followedUp = this.deps.store.updateRecipientDelivery(recipient.id, {
+        status: nextStatus,
+        providerMessageId: followUpSent.messageId,
+        followUpCount: nextCount,
+        nextFollowUpAt: scheduleAnother,
+      });
+      if (followedUp) this.deps.publish?.('broadcast_recipient_updated', followedUp);
+
+      try {
         this.deps.memoryStore.addMessage({
-          id: sent.messageId || randomUUID(),
+          id: followUpSent.messageId || randomUUID(),
           chatId: recipient.chatId,
           sender: 'me',
           text: followUpText,
@@ -659,17 +720,16 @@ export class BroadcastOrchestrator {
           type: 'text',
           status: 'sent',
         });
-
-        this.publishCampaign(campaign.id);
-        processed++;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.deps.store.updateRecipientDelivery(recipient.id, {
-          status: recipient.status,
-          nextFollowUpAt: null,
-          error: `Follow-up failed: ${msg}`,
+        logEvent('error', 'broadcast_reconciliation_failed', {
+          campaignId: campaign.id,
+          recipientId: recipient.id,
+          error: describeErrorDetail(err),
         });
       }
+
+      this.publishCampaign(campaign.id);
+      processed++;
     }
 
     return processed;

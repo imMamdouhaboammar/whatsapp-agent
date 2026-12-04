@@ -29,6 +29,7 @@ jobs:
         run: |
           bun install
           cd ui && bun install
+          if [ -f ../changelog-site/package.json ]; then (cd ../changelog-site && bun install --frozen-lockfile); fi
 
       - name: Run Backend Test Suite
         run: bun test

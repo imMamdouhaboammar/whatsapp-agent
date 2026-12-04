@@ -5,6 +5,7 @@ import type {MemoryStore} from '../domain/memory-store';
 import type {AutonomousOperator} from './autonomous-operator';
 import type {InboundPlanner} from './inbound-planner';
 import type {JevRouteRequest, RoutingDecision} from '../ai/model-router';
+import type {SalesAgent} from '../sales/sales-agent';
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
 
@@ -15,6 +16,7 @@ type CoordinatorDependencies={
   operator:Pick<AutonomousOperator,'resolve'>;
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
+  salesAgent?:Pick<SalesAgent,'shouldHandleTurn'|'handleTurn'>;
   brandId?:string;
   enabled:boolean;
   router?:(input:JevRouteRequest)=>Promise<RoutingDecision>;
@@ -99,6 +101,23 @@ export class AgentTurnCoordinator {
       }
     }
     const validBrand=!!this.deps.brandId && /^[A-Za-z0-9_-]{1,64}$/.test(this.deps.brandId);
+    if(this.deps.salesAgent && validBrand && this.deps.brandId && activeMode!=='human' &&
+       !message.isFromMe && message.type==='text' && !message.chatId.endsWith('@g.us') &&
+       this.deps.salesAgent.shouldHandleTurn(this.deps.brandId, message.chatId, message.text ?? '')) {
+      try {
+        const salesResult = await this.deps.salesAgent.handleTurn({
+          brandId: this.deps.brandId,
+          message,
+          agentMode: activeMode
+        });
+        return {
+          decision: salesResult.decision,
+          shouldSendImmediately: salesResult.shouldSendImmediately
+        };
+      } catch {
+        // Fall back to standard moderator policy if sales turn fails.
+      }
+    }
     const readOnlyStock=/\bSKU[-_][A-Za-z0-9_-]{1,80}\b/i.test(message.text??'');
     const permitted=this.deps.enabled && validBrand && activeMode==='autopilot' &&
       !message.isFromMe && message.type==='text' && !message.chatId.endsWith('@g.us') && readOnlyStock;

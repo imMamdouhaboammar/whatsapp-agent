@@ -3,6 +3,7 @@ import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
+import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
@@ -13,9 +14,10 @@ import { GeminiClient } from './ai/gemini-client';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
-import { InboundJobLedger } from './domain/inbound-job-ledger';
+import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
 import { MessageSplitter } from './domain/message-splitter';
 import { MemoryStore } from './domain/memory-store';
+import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
 import type { SendIntent } from './domain/send-ledger';
 import { DiagnosticsCore } from './observability/diagnostics-core';
@@ -40,7 +42,7 @@ import { ReflectionWorker } from './agent/reflection-worker';
 import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { describeBurst, describeError, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
 import { McpClientManager } from './mcp/client-manager';
@@ -58,13 +60,15 @@ export async function createFableWhatsAppAgent(options: {
   runtimeProfile?: string;
   metaCloud?: { config: MetaCloudApiConfig; fetch?: typeof fetch; now?: () => number };
   plannerEnv?: Readonly<Record<string, string | undefined>>;
+  /** Programmatic fixture only. No environment-controlled or production activation. */
+  teamCoordinatorShadow?: ShadowMetaSetup;
   /** Trusted owner/business data source. No proactive sends when absent. */
   proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
 } = {}) {
   // Fail before constructing a SQLite store if a partial PostgreSQL cutover was requested.
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
-  const dataDir = options.dataDir ?? './data';
+  const dataDir = resolveDataDir(options.dataDir);
   const transportMode = options.transport ?? process.env.WHATSAPP_TRANSPORT ?? 'baileys';
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
@@ -84,6 +88,12 @@ export async function createFableWhatsAppAgent(options: {
       !metaConfig.accessToken || !metaConfig.appSecret || !metaConfig.webhookVerifyToken)) {
     throw new Error('Meta Cloud transport requires a configured brand and complete account credentials');
   }
+
+  if (options.teamCoordinatorShadow) validateShadowMetaSetup(options.teamCoordinatorShadow, {
+    mode: transportMode, profile: runtimeProfile.name, brandId, providerPhoneNumberId: metaConfig.phoneNumberId,
+    isolatedDataDir: options.dataDir !== undefined && isAbsolute(dataDir), transportInjected: options.metaCloud?.fetch !== undefined,
+    autoConnectOff: options.autoConnect === false,
+  });
 
   console.log('🚀 [Fable Agentic WhatsApp] Initializing supervisor & agent engine...');
 
@@ -120,7 +130,7 @@ export async function createFableWhatsAppAgent(options: {
 
   const learningBrandId = options.capabilityAutopilotBrandId ?? process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
   const dualMemoryManager = new DualMemoryManager({
-    storageDir: dataDir === ':memory:' ? './data/learning' : join(dataDir, 'learning'),
+    storageDir: dataDir === ':memory:' ? resolveDataPath('learning') : join(dataDir, 'learning'),
     persistenceStore: postgresLearningStore,
     sqliteStore: postgresLearningStore ? undefined : memoryStore.getSqliteStore(),
     persistSqlite: !postgresLearningStore,
@@ -184,6 +194,7 @@ export async function createFableWhatsAppAgent(options: {
     memory: memoryStore,
     operator: capabilities.operator,
     planner: inboundPlanner,
+    salesAgent: capabilities.salesAgent,
     brandId,
     enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId)
   });
@@ -226,6 +237,19 @@ export async function createFableWhatsAppAgent(options: {
           messageId: fusedMsg.id,
           decision: result.decision
         });
+
+        if (result.decision.securityAlert?.detected) {
+          logEvent('warn', 'security_prompt_injection_detected', {
+            chat: hashChatId(fusedMsg.chatId),
+            categories: result.decision.securityAlert.categories.join(',')
+          });
+          sse.broadcast('security_alert', {
+            chatId: fusedMsg.chatId,
+            messageId: fusedMsg.id,
+            ...result.decision.securityAlert
+          });
+          sse.broadcast('chat_updated', { chatId: fusedMsg.chatId, agentMode: 'human' });
+        }
 
         if (result.draftCreated) {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
@@ -331,10 +355,22 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
 
+  const shadowIngress = options.teamCoordinatorShadow && recipientDirectory
+    ? new ShadowMetaIngress(dataDir, options.teamCoordinatorShadow, recipientDirectory) : undefined;
+
   // Both transports share the durable inbound path and replay detection.
-  const handleInboundMessage = async (msg: ChatMessage, delivery?: { historical: boolean }): Promise<void> => {
+  const handleInboundMessage = async (
+    msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
+  ): Promise<void> => {
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
+
+    if (delivery?.historical === false && delivery.provenance) {
+      const prior = memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(msg.chatId, msg.id));
+      if (prior?.provenance?.shadow || shadowIngress?.accept(
+        msg, delivery.provenance, delivery.replyContext ?? 'unknown', inboundOwner, Date.now()
+      )) return;
+    }
 
     if (!msg.isFromMe && !delivery?.historical) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
@@ -358,7 +394,9 @@ export async function createFableWhatsAppAgent(options: {
     // already-stored message (history re-sync, duplicate webhook) never
     // spawns a job; recovery of an interrupted job is the sweep's role.
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
-    const persisted = memoryStore.saveInboundMessageWithJob(msg, { createJob: eligible && !alreadyKnown });
+    const persisted = memoryStore.saveInboundMessageWithJob(msg, {
+      createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
+    });
     if (!persisted.message) return;
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
@@ -381,9 +419,12 @@ export async function createFableWhatsAppAgent(options: {
       const ledger = memoryStore.getInboundJobLedger();
       ledger.recoverExpiredLeases();
       for (const job of ledger.due()) {
+        if (job.provenance?.shadow && !shadowIngress) continue;
         const claimed = ledger.claim(job.id, inboundOwner);
         if (!claimed) continue;
-        if (!burstAccumulator.push(claimed.payload)) return;
+        if (claimed.provenance?.shadow) {
+          shadowIngress?.finishClaim(claimed, Date.now());
+        } else if (!burstAccumulator.push(claimed.payload)) return;
       }
     } catch (err) {
       console.warn('[Inbound] Recovery sweep failed:', describeError(err));
@@ -442,6 +483,16 @@ export async function createFableWhatsAppAgent(options: {
         timestamp: event.timestampMs,
         isFromMe: false,
         type: 'text'
+      }, {
+        historical: false,
+        // This callback is reached only after signature, WABA and phone-number checks.
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
       });
       return;
     }
@@ -752,8 +803,9 @@ export async function createFableWhatsAppAgent(options: {
     }
     memoryStore.close();
     rsiLedger.close();
+    shadowIngress?.close();
     recipientDirectory?.close();
-    capabilities.followups.close();
+    capabilities.close();
     await mcpClientManager.shutdown();
   };
 
@@ -781,8 +833,9 @@ export async function createFableWhatsAppAgent(options: {
     await dualMemoryManager.flushPendingWrites();
     memoryStore.close();
     rsiLedger.close();
+    shadowIngress?.close();
     recipientDirectory?.close();
-    capabilities.followups.close();
+    capabilities.close();
     await mcpClientManager.shutdown();
   });
 

@@ -39,6 +39,9 @@ export interface ChatSummary {
   isGroup: boolean;
   agentMode: AgentMode;
   avatarUrl?: string;
+  predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
+  buyProbability?: number;
+  churnRisk?: number;
 }
 
 export interface ModelRoutingTrace {

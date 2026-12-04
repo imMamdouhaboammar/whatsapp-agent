@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { resolveDataPath } from '../domain/data-dir';
 
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
@@ -83,7 +84,7 @@ export class BrandKnowledgeStore {
   private db: Database;
   private embed?: EmbeddingProvider;
   constructor(options: {dbPath?: string; embed?: EmbeddingProvider} = {}) {
-    const path = options.dbPath ?? './data/brand-knowledge.sqlite';
+    const path = options.dbPath ?? resolveDataPath('brand-knowledge.sqlite');
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive:true});
     this.db = new Database(path);
     this.embed = options.embed;

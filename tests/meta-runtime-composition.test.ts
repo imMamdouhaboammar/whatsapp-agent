@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
+import { InboundJobLedger } from '../src/domain/inbound-job-ledger';
 import { createFableWhatsAppAgent } from '../src/index';
 
 const CONFIG = {
@@ -63,6 +64,14 @@ describe('B2 Meta runtime composition', () => {
       const accepted = await request();
       expect(accepted.status).toBe(200);
       expect(agent.memoryStore.getMessage(chatId, 'wamid.runtime-inbound-1')?.text).toBe('السلام عليكم');
+      const jobId = InboundJobLedger.jobIdFor(chatId, 'wamid.runtime-inbound-1');
+      expect(agent.memoryStore.getInboundJobLedger().getJob(jobId)?.provenance).toEqual({
+        provider: 'meta-cloud',
+        providerMessageId: 'wamid.runtime-inbound-1',
+        transportAccountId: CONFIG.phoneNumberId,
+        brandId: 'store'
+      });
+      expect(agent.memoryStore.getMessage(chatId, 'wamid.runtime-inbound-1')).not.toHaveProperty('provenance');
       expect(agent.burstAccumulator.hasPending(chatId)).toBe(true);
       expect((await request()).status).toBe(200);
       expect(agent.memoryStore.getMessages(chatId, 10).filter(msg => msg.id === 'wamid.runtime-inbound-1')).toHaveLength(1);

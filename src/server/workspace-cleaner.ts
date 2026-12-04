@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveDataDir } from '../domain/data-dir';
 
 export interface WorkspaceCleanResult {
   success: boolean;
@@ -42,7 +43,7 @@ function calculateDirSize(dirPath: string, depth = 0): number {
  * Cleans temporary, cached, and orphaned developer/test artifacts from the workspace data directory.
  * Preserves active operational databases and WhatsApp sessions.
  */
-export function cleanWorkspaceData(dataDir = './data'): WorkspaceCleanResult {
+export function cleanWorkspaceData(dataDir = resolveDataDir()): WorkspaceCleanResult {
   const cleanedItems: string[] = [];
   let freedBytes = 0;
 

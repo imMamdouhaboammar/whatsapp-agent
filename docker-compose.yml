@@ -2,12 +2,34 @@
 # Secrets come from .env (see .env.example); required values fail fast at
 # `docker compose config` / up time instead of booting without auth.
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: whatsapp-agent-redis
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 128mb, --maxmemory-policy, allkeys-lru]
+    volumes:
+      - whatsapp-redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192M
+
   whatsapp-agent:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: whatsapp-agent
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
@@ -16,10 +38,13 @@ services:
       - PORT=3000
       - DATA_DIR=/app/data
       - AGENT_DASHBOARD_TOKEN=${AGENT_DASHBOARD_TOKEN:?Set AGENT_DASHBOARD_TOKEN in .env (min 24 chars, see .env.example)}
+      - AGENT_ALLOWED_ORIGINS=${AGENT_ALLOWED_ORIGINS:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env (see .env.example)}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
       - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
       - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-us-central1}
       - DATABASE_URL=${DATABASE_URL:-}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - WHATSAPP_TRANSPORT=${WHATSAPP_TRANSPORT:-baileys}
     volumes:
       # Named volume: initialized with the image's bun:bun ownership so the
@@ -34,7 +59,7 @@ services:
           cpus: "0.25"
           memory: 256M
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: [CMD, bun, -e, "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -42,3 +67,4 @@ services:
 
 volumes:
   whatsapp-agent-data:
+  whatsapp-redis-data:

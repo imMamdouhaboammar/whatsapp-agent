@@ -1,0 +1,283 @@
+import { isRecord } from '../mcp/records';
+import type { GeminiClient } from '../ai/gemini-client';
+import type { BrandKnowledgeStore } from '../agent/brand-knowledge';
+import type { FollowUpStore } from '../agent/follow-ups';
+import type { AgentDecision, AgentMode, ChatMessage, ContactStage } from '../domain/types';
+import type { SalesCatalogStore } from './catalog-store';
+import type { SalesPipelineStore } from './pipeline-store';
+import { analyzeSalesSignals } from './signal-detector';
+import {
+  isSalesStage,
+  type BundleOfferCalculation,
+  type CatalogItem,
+  type PersuasionTactic,
+  type SalesDealState,
+  type SalesPlaybookConfig,
+  type SalesStage,
+  type SignalAnalysis
+} from './types';
+
+export interface SalesTurnResult {
+  decision: AgentDecision;
+  shouldSendImmediately: boolean;
+  deal: SalesDealState;
+  analysis: SignalAnalysis;
+  offer?: BundleOfferCalculation;
+}
+
+const TACTIC_PLAYBOOK: Record<PersuasionTactic, string> = {
+  spin_discovery:
+    'استخدم أسلوب الاكتشاف الذكي (SPIN): افهم احتياج العميل أو المشكلة اللي بيحلها قبل ما ترمي السعر، واسأل سؤال واحد محدد يفتح الحوار.',
+  value_stack_anchor:
+    'استخدم تكديس القيمة وتثبيت السعر (Value-Stack & Anchoring): اذكر الفايدة والنتيجة الملموسة والسعر الأصلي/البديل قبل عرض السعر الفعلي، واربط القيمة باحتياجه.',
+  feel_felt_found_reframe:
+    'عالج الاعتراض بأسلوب (Feel-Felt-Found): اتعاطف مع وجهة نظره الأول ("فاهمك تماماً...")، شارك تجربة عملاء تانيين، ووضح القيمة أو قدّم باقة بديلة مناسبة لميزانيته من الكتالوج.',
+  risk_reversal_guarantee:
+    'اعكس المخاطرة (Risk Reversal): ركز على الضمان، سياسة الاسترجاع/الاستبدال، وتجربة العملاء الحقيقية لطمأنة العميل.',
+  assumptive_choice_close:
+    'اقفل البيعة بثقة ولطف (Assumptive Alternative-Choice Close): قدّم اختيارين واضحين للتنفيذ ("تحب نبدأ بالباقة الأساسية ولا الشاملة؟" أو "نبعتلك على نفس العنوان؟") بدل سؤال مفتوح.',
+  soft_followup_seed:
+    'لو العميل محتاج وقت يفكر، احترم وقته وسيب قيمة صغيرة أو ميزة حصرية، وحدد ميعاد متابعة لطيف بدون إلحاح.'
+};
+
+const CONTACT_STAGE_MAP: Record<SalesStage, ContactStage> = {
+  discovery: 'lead',
+  value_framing: 'qualified',
+  objection_handling: 'negotiation',
+  closing: 'negotiation',
+  post_sale: 'customer',
+  lost: 'archived'
+};
+
+function formatPrice(cents: number, currency: string): string {
+  const major = (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+  return `${major} ${currency}`;
+}
+
+function buildCatalogContext(items: CatalogItem[], offer?: BundleOfferCalculation): string {
+  if (!items.length) {
+    return 'الكتالوج فارغ حالياً — لا تخترع أي أسعار أو منتجات غير موجودة.';
+  }
+  const lines = items.map((item) => {
+    const anchor = item.anchorPriceCents
+      ? ` (بدلاً من ${formatPrice(item.anchorPriceCents, item.currency)})`
+      : '';
+    const benefits = item.benefits.length ? ` | المميزات: ${item.benefits.join('، ')}` : '';
+    return `- [${item.sku}] ${item.name} | السعر: ${formatPrice(item.priceCents, item.currency)}${anchor} | المتاح: ${item.stockCount}${benefits}`;
+  });
+  if (offer && offer.skus.length > 0) {
+    lines.push(
+      `عرض محسوب رسمياً (${offer.skus.join(' + ')}): الإجمالي قبل الخصم ${formatPrice(offer.subtotalCents, offer.currency)}، خصم مطبق ${offer.appliedDiscountPct}%، الصافي النهائي ${formatPrice(offer.finalTotalCents, offer.currency)} (توفير ${formatPrice(offer.savingsFromAnchorCents, offer.currency)}).`
+    );
+  }
+  return lines.join('\n');
+}
+
+function parseLlmSalesJson(raw: string): {
+  replyText?: string;
+  nextStage?: SalesStage;
+  recommendedSkus?: string[];
+  appliedDiscountPct?: number;
+  needsHumanApproval?: boolean;
+  followUpInHours?: number;
+  nextBestAction?: string;
+} | null {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    if (!isRecord(parsed)) return null;
+    return {
+      replyText: typeof parsed.replyText === 'string' ? parsed.replyText.trim() : undefined,
+      nextStage: isSalesStage(parsed.nextStage) ? parsed.nextStage : undefined,
+      recommendedSkus: Array.isArray(parsed.recommendedSkus)
+        ? parsed.recommendedSkus.filter((x): x is string => typeof x === 'string')
+        : undefined,
+      appliedDiscountPct: typeof parsed.appliedDiscountPct === 'number' ? parsed.appliedDiscountPct : undefined,
+      needsHumanApproval: typeof parsed.needsHumanApproval === 'boolean' ? parsed.needsHumanApproval : undefined,
+      followUpInHours: typeof parsed.followUpInHours === 'number' ? parsed.followUpInHours : undefined,
+      nextBestAction: typeof parsed.nextBestAction === 'string' ? parsed.nextBestAction.trim() : undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class SalesAgent {
+  constructor(
+    private readonly deps: {
+      model: Pick<GeminiClient, 'generateContent'>;
+      catalog: SalesCatalogStore;
+      pipeline: SalesPipelineStore;
+      knowledge?: Pick<BrandKnowledgeStore, 'retrieve'>;
+      followups?: Pick<FollowUpStore, 'schedule'>;
+    }
+  ) {}
+
+  getConfig(brandId: string): SalesPlaybookConfig {
+    return this.deps.pipeline.getConfig(brandId);
+  }
+
+  shouldHandleTurn(brandId: string, chatId: string, text: string): boolean {
+    const config = this.deps.pipeline.getConfig(brandId);
+    if (!config.enabled) return false;
+    const analysis = analyzeSalesSignals(text);
+    if (analysis.isSalesRelevant) return true;
+    const activeDeal = this.deps.pipeline.getDeal(brandId, chatId);
+    return Boolean(activeDeal && activeDeal.stage !== 'post_sale' && activeDeal.stage !== 'lost');
+  }
+
+  async handleTurn(input: {
+    brandId: string;
+    message: ChatMessage;
+    agentMode?: AgentMode;
+    recentHistory?: string;
+    dryRun?: boolean;
+  }): Promise<SalesTurnResult> {
+    const { brandId, message, agentMode = 'autopilot', recentHistory = '', dryRun = false } = input;
+    const config = this.deps.pipeline.getConfig(brandId);
+    const existingDeal = this.deps.pipeline.getDeal(brandId, message.chatId);
+    const currentStage: SalesStage = existingDeal?.stage ?? 'discovery';
+    const text = message.text || message.transcription || '';
+
+    const analysis = analyzeSalesSignals(text, currentStage);
+    const matchedItems = this.deps.catalog.searchItems(brandId, text, 5);
+    const catalogItems = matchedItems.length ? matchedItems : this.deps.catalog.listItems(brandId, 5);
+
+    const candidateSkus =
+      existingDeal?.recommendedSkus.length
+        ? existingDeal.recommendedSkus
+        : catalogItems.slice(0, 2).map((item) => item.sku);
+
+    const offer = candidateSkus.length
+      ? this.deps.catalog.computeBundleOffer(
+          brandId,
+          candidateSkus,
+          analysis.requestedDiscountPct,
+          config.maxDiscountPct
+        )
+      : undefined;
+
+    const brandKnowledge = this.deps.knowledge
+      ? await this.deps.knowledge.retrieve({ brandId, question: text, limit: 3 }).catch(() => null)
+      : null;
+
+    const brandEvidenceText = brandKnowledge?.evidence.length
+      ? brandKnowledge.evidence.map((f) => `- ${f.text}`).join('\n')
+      : 'لا توجد معلومات إضافية من قاعدة المعرفة.';
+
+    const systemInstruction = [
+      `أنت وكيل مبيعات استشاري محترف (Consultative Closer) لبراند "${brandId}".`,
+      `الأسلوب المطلوب: ${config.personaStyle} | اللهجة: ${config.dialect}.`,
+      `القيمة الأساسية للبراند: ${config.valueProposition}`,
+      `الضمان: ${config.guaranteeStatement}`,
+      `المرحلة الحالية للصفقة: ${analysis.recommendedStage} | التكتيك البيعي: ${TACTIC_PLAYBOOK[analysis.tactic]}`,
+      `قواعد صارمة (لا تكسرها أبداً):`,
+      `1. ممنوع اختراع أي منتج أو سعر أو خصم غير موجود في الكتالوج الرسمي بالأسفل.`,
+      `2. الحد الأقصى للخصم المسموح بدون موافقة المدير هو ${config.maxDiscountPct}%. لو العميل طلب خصم أكبر، اشرح القيمة أو اعرض الحد المسموح فقط.`,
+      `3. اكتب بأسلوب طبيعي بشري قصير ومباشر يناسب واتساب (بدون رغي أو مقدمات روبوتية، ولا تذكر أنك AI).`,
+      `4. أرجع JSON فقط بهذا الشكل: {"replyText":"...","nextStage":"discovery|value_framing|objection_handling|closing|post_sale|lost","recommendedSkus":["..."],"appliedDiscountPct":0,"needsHumanApproval":false,"followUpInHours":0,"nextBestAction":"..."}`
+    ].join('\n');
+
+    const userPrompt = [
+      `رسالة العميل الحالية: "${text}"`,
+      recentHistory ? `ملخص المحادثة السابقة:\n${recentHistory}` : '',
+      `الكتالوج والأسعار الرسمية:\n${buildCatalogContext(catalogItems, offer)}`,
+      `حقائق البراند:\n${brandEvidenceText}`
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    let replyText = '';
+    let parsed: ReturnType<typeof parseLlmSalesJson> = null;
+    try {
+      const response = await this.deps.model.generateContent(
+        [{ role: 'user', parts: [{ text: userPrompt }] }],
+        {
+          model: 'gemini-3.8-flash',
+          temperature: 0.45,
+          maxOutputTokens: 700,
+          systemInstruction
+        }
+      );
+      const rawText = response.text?.trim() ?? '';
+      parsed = parseLlmSalesJson(rawText);
+      replyText = parsed?.replyText || rawText;
+    } catch {
+      replyText = 'أهلاً بك! يسعدني أساعدك تختار الأنسب لاحتياجك. ممكن تقولي إيه أكتر حاجة بتدور عليها حالياً؟';
+    }
+
+    const baseScore = existingDeal?.intentScore ?? 35;
+    const nextScore = Math.max(0, Math.min(100, baseScore + analysis.intentDelta));
+    const appliedDiscount = Math.min(
+      config.maxDiscountPct,
+      Math.max(0, Math.round(parsed?.appliedDiscountPct ?? offer?.appliedDiscountPct ?? 0))
+    );
+    const requiresApproval =
+      Boolean(parsed?.needsHumanApproval) ||
+      Boolean(offer?.requiresApproval) ||
+      Boolean(offer && offer.finalTotalCents >= config.requireApprovalAboveCents && analysis.recommendedStage === 'closing');
+
+    const finalAction: AgentDecision['action'] =
+      agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || requiresApproval ? 'draft' : 'reply';
+
+    const nextStage = parsed?.nextStage ?? analysis.recommendedStage;
+    const recommendedSkus = parsed?.recommendedSkus?.length ? parsed.recommendedSkus : candidateSkus;
+
+    const dealInput = {
+      brandId,
+      chatId: message.chatId,
+      stage: nextStage,
+      intentScore: nextScore,
+      detectedSignals: [...new Set([...(existingDeal?.detectedSignals ?? []), ...analysis.signals])],
+      activeObjection: analysis.objection ?? existingDeal?.activeObjection,
+      recommendedSkus,
+      quotedTotalCents: offer?.finalTotalCents ?? existingDeal?.quotedTotalCents,
+      discountAppliedPct: appliedDiscount,
+      nextBestAction: parsed?.nextBestAction || TACTIC_PLAYBOOK[analysis.tactic].slice(0, 120)
+    };
+
+    const deal: SalesDealState = dryRun
+      ? { ...dealInput, turnCount: (existingDeal?.turnCount ?? 0) + 1, lastUpdatedAt: Date.now() }
+      : this.deps.pipeline.upsertDeal(dealInput);
+
+    if (
+      !dryRun &&
+      finalAction === 'reply' &&
+      this.deps.followups &&
+      (analysis.objection === 'need_to_think' || (parsed?.followUpInHours ?? 0) > 0)
+    ) {
+      const hours = parsed?.followUpInHours && parsed.followUpInHours > 0
+        ? Math.min(168, parsed.followUpInHours)
+        : config.autoFollowUpHours;
+      try {
+        this.deps.followups.schedule({
+          brandId,
+          contactId: message.chatId,
+          reason: `متابعة عرض مبيعات (${nextStage})`,
+          dueAt: Date.now() + hours * 3_600_000,
+          sourceWorkflowId: `sales:${message.chatId}:${message.id}`
+        });
+      } catch {
+        // Opted-out contacts must never fail the active reply turn.
+      }
+    }
+
+    return {
+      decision: {
+        action: finalAction,
+        intent: `sales_${nextStage}`,
+        replyText,
+        reasoning: `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
+        confidence: 0.9,
+        simulatedDelayMs: 1200,
+        contactStage: CONTACT_STAGE_MAP[nextStage]
+      },
+      shouldSendImmediately: finalAction === 'reply' && agentMode === 'autopilot',
+      deal,
+      analysis,
+      offer
+    };
+  }
+}
