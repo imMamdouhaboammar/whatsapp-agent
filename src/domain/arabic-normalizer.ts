@@ -218,7 +218,7 @@ export class ArabicNormalizer {
       return { dialect: bestDialect, confidence };
     }
 
-    if (isAr && isLat) {
+    if (isLat) {
       return { dialect: 'Mixed', confidence: 0.7 };
     }
 
