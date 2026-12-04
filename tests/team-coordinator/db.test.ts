@@ -86,6 +86,74 @@ describe('coordinator SQLite persistence', () => {
     }
   });
 
+  test('labels results within an outer transaction as staged and allows exact durable retry after rollback', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-tc-staged-'));
+    const path = join(dir, 'test.sqlite3');
+    try {
+      using writer = open(path);
+      using reader = open(path);
+      const repo = new TeamCoordinatorRepository(writer);
+      const observer = new TeamCoordinatorRepository(reader);
+      seed(repo);
+      expect(() => writer.transaction(() => {
+        expect(repo.commitTask(initial)).toEqual({ status: 'staged', revision: 0 });
+        expect(repo.commitTask(initial)).toEqual({ status: 'staged_replay', revision: 0 });
+        expect(repo.getTask(scope, task.id)).toEqual(task);
+        expect(observer.getTask(scope, task.id)).toBeNull();
+        expect(count(reader, 'SELECT count(*) AS count FROM tc_events')).toBe(0);
+        expect(count(reader, 'SELECT count(*) AS count FROM tc_outbox')).toBe(0);
+        throw new Error('synthetic outer rollback');
+      }).immediate()).toThrow('synthetic outer rollback');
+      expect(repo.getTask(scope, task.id)).toBeNull();
+      expect(repo.commitTask(initial)).toEqual({ status: 'committed', revision: 0 });
+      expect(observer.commitTask(initial)).toEqual({ status: 'replayed', revision: 0 });
+      expect(observer.getTask(scope, task.id)).toEqual(task);
+      expect(count(reader, 'SELECT count(*) AS count FROM tc_events')).toBe(1);
+      expect(count(reader, 'SELECT count(*) AS count FROM tc_outbox')).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('reports a retriable write conflict without changing either connection policy or duplicating a transition', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-tc-busy-'));
+    const path = join(dir, 'test.sqlite3');
+    try {
+      using writer = open(path);
+      using contender = open(path);
+      contender.exec('PRAGMA busy_timeout = 5');
+      const repo = new TeamCoordinatorRepository(writer);
+      const competing = new TeamCoordinatorRepository(contender);
+      seed(repo);
+      repo.commitTask(initial);
+      const transition = (command: TaskCommand) => ({
+        ...scope, kind: 'transition' as const, taskId: task.id, command,
+        mutationId: crypto.randomUUID(), actorId: initial.actorId, occurredAt: 1001,
+        outboxId: crypto.randomUUID(),
+      });
+      const start = transition({ kind: 'start', expectedRevision: 1 });
+      writer.transaction(() => {
+        repo.commitTask(transition({ kind: 'assign', expectedRevision: 0 }));
+        let blocked: unknown;
+        try { competing.commitTask(start); }
+        catch (error) { blocked = error; }
+        expect(blocked).toMatchObject({ name: 'TeamCoordinatorBusyError' });
+        expect(competing.getTask(scope, task.id)).toMatchObject({ state: 'proposed', revision: 0 });
+        expect(count(contender, 'SELECT count(*) AS count FROM tc_events')).toBe(1);
+        expect(count(contender, 'SELECT count(*) AS count FROM tc_outbox')).toBe(1);
+      }).immediate();
+      expect(competing.commitTask(start)).toEqual({ status: 'committed', revision: 2 });
+      expect(competing.commitTask(start)).toEqual({ status: 'replayed', revision: 2 });
+      expect(competing.getTask(scope, task.id)).toMatchObject({ state: 'in_progress', revision: 2 });
+      expect(count(contender, 'SELECT count(*) AS count FROM tc_events')).toBe(3);
+      expect(count(contender, 'SELECT count(*) AS count FROM tc_outbox')).toBe(3);
+      expect(writer.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 0 });
+      expect(contender.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 5 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('rejects changed intent for the same mutation and prevents scoped reads across projects', () => {
     using db = open();
     const repo = new TeamCoordinatorRepository(db);
@@ -223,6 +291,8 @@ describe('coordinator SQLite persistence', () => {
     expect(count(db, 'SELECT count(*) AS count FROM tc_outbox')).toBe(5);
     commit({ kind: 'reopen', expectedRevision: 4, reviewerId: criterion.reviewerId, criterion });
     expect(repo.getTask(scope, task.id)).toMatchObject({ state: 'in_progress', revision: 5 });
+    expect(repo.getEvidence(scope, task.id, claim.id)).toEqual(claim);
+    expect(repo.getEvidence(scope, task.id, evidence.id)).toEqual(evidence);
     const history = db.query<{ event_json: string; kind: string }, []>(
       'SELECT event_json, kind FROM tc_events WHERE revision >= 3 ORDER BY revision',
     ).all();
@@ -333,6 +403,14 @@ describe('coordinator SQLite persistence', () => {
           { criterion: correctionCriterion, evidence: { ...correction, supersedesId: crypto.randomUUID() } },
           { criterion: originalCriterion, evidence: original },
         ] } })).toThrow('Missing or cyclic evidence predecessor');
+        expect(repo.getEvidence(scope, task.id, original.id)).toBeNull();
+        expect(repo.getEvidence(scope, task.id, correction.id)).toBeNull();
+        expect(repo.getTask(scope, task.id)).toMatchObject({ state: 'submitted', revision: 3 });
+        expect(count(writer, 'SELECT count(*) AS count FROM tc_events')).toBe(4);
+        expect(count(writer, 'SELECT count(*) AS count FROM tc_outbox')).toBe(4);
+        expect(() => repo.commitTask({ ...completion, outboxId: initial.outboxId }))
+          .toThrow('UNIQUE constraint failed: tc_outbox');
+        expect(repo.getEvidence(scope, task.id, claim.id)).toEqual(claim);
         expect(repo.getEvidence(scope, task.id, original.id)).toBeNull();
         expect(repo.getEvidence(scope, task.id, correction.id)).toBeNull();
         expect(repo.getTask(scope, task.id)).toMatchObject({ state: 'submitted', revision: 3 });

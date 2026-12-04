@@ -42,16 +42,18 @@ function commandReviewer(value: unknown): string {
 }
 
 function parseCommandChecks(value: unknown): CriterionCheck[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_TASK_CRITERIA) {
-    throw new TypeError('Invalid command checks');
-  }
-  const checks = Array.from(value, raw => {
-    const check = requireClosedRecord(raw, ['criterion', 'evidence']);
-    return {
+  if (!Array.isArray(value)) throw new TypeError('Invalid command checks');
+  const count = value.length;
+  if (count === 0 || count > MAX_TASK_CRITERIA) throw new TypeError('Invalid command checks');
+  const checks: CriterionCheck[] = [];
+  for (let index = 0; index < count; index++) {
+    if (!Object.hasOwn(value, index)) throw new TypeError('Invalid command checks');
+    const check = requireClosedRecord(value[index], ['criterion', 'evidence']);
+    checks.push({
       criterion: parseCriterion(requireClosedRecord(check.criterion, criterionFields)),
       evidence: parseEvidenceRef(requireClosedRecord(check.evidence, evidenceFields)),
-    };
-  });
+    });
+  }
   if (new Set(checks.map(check => check.criterion.id)).size !== checks.length) {
     throw new TypeError('Duplicate command criterion checks');
   }
@@ -135,11 +137,14 @@ function reviewedCriterion(task: Task, input: Criterion, reviewerId: string): Cr
 }
 
 function completionChecks(task: Task, reviewerId: string, checks: CriterionCheck[]): CriterionVerification[] {
-  if (task.criteriaIds.length === 0 || !Array.isArray(checks) || task.criteriaIds.length !== checks.length) {
+  const count = Array.isArray(checks) ? checks.length : 0;
+  if (count === 0 || count > MAX_TASK_CRITERIA || task.criteriaIds.length !== count) {
     throw new TaskTransitionError('insufficient_evidence');
   }
   const checked = new Map<string, CriterionVerification>();
-  for (const check of checks) {
+  for (let index = 0; index < count; index++) {
+    const check = Object.hasOwn(checks, index) ? checks[index] : undefined;
+    if (!check) throw new TaskTransitionError('insufficient_evidence');
     const criterion = reviewedCriterion(task, check.criterion, reviewerId);
     if (checked.has(criterion.id)) throw new TaskTransitionError('insufficient_evidence');
 
