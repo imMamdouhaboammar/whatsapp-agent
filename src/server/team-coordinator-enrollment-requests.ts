@@ -7,7 +7,7 @@ import type {TeamCoordinatorDigestRoutes} from './team-coordinator-routes';
 export interface ProjectEnrollmentConfig extends TeamCoordinatorDigestRoutes {canManageProject:TeamCoordinatorDigestRoutes['canReadProject']}
 const base='/api/team-coordinator/v1/enrollment-requests';
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
-const zone=(v:unknown):v is string=>{if(!text(v,100))return false;try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}};
+const zone=(v:unknown):v is string=>{if(!text(v,100))return false;try{return Boolean(new Intl.DateTimeFormat('en',{timeZone:v}).resolvedOptions().timeZone)}catch{return false}};
 async function readBody(c:Context):Promise<unknown>{
  if(!/^application\/json(?:\s*;|\s*$)/i.test(c.req.header('content-type')??''))return undefined;
  try{return JSON.parse(await readRequestBodyTextWithCap(c.req.raw,2048)) as unknown}catch{return undefined}
@@ -29,7 +29,7 @@ export function registerProjectEnrollmentRequests(app:Hono,auth:(c:Context)=>boo
    const result=sqliteTransaction(db,'deferred',()=>{
     if(!allowed(p,false))return undefined;
     const rows=db.query<{id:string},[string,string,string]>('SELECT enrollment_id AS id FROM tc_contact_enrollments WHERE workspace_id=? AND project_id=? AND enrollment_id>? ORDER BY enrollment_id LIMIT 21').all(owner.workspaceId,p,after??'');
-    return {items:rows.slice(0,20).map(row=>service.getEnrollment(owner.workspaceId,row.id)!),nextCursor:rows.length>20?rows[19]?.id??null:null};
+    return {items:rows.slice(0,20).map(row=>{const item=service.getEnrollment(owner.workspaceId,row.id);if(!item)throw Error('Enrollment missing');return item;}),nextCursor:rows.length>20?rows[19]?.id??null:null};
    });
    return result?c.json(result):c.json({error:'PROJECT_NOT_FOUND'},404);
   }catch{return c.json({error:'ENROLLMENT_UNAVAILABLE'},503);}

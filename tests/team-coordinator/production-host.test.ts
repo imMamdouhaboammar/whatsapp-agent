@@ -51,9 +51,8 @@ test('normal runtime is explicitly provisioned by a verified owner, persists acr
     expect((await post(agent, '/host/setup', { confirm: true }, owner)).status).toBe(200);
     const dbPath = join(dataDir, 'fable_whatsapp.db');
     const before = new Database(dbPath, { readonly: true });
-    const identity = before.query('SELECT installation_id, workspace_id, owner_actor_id FROM tc_host_installation').get() as {
-      installation_id: string; workspace_id: string; owner_actor_id: string
-    };
+    const identity = before.query<{installation_id:string;workspace_id:string;owner_actor_id:string},[]>('SELECT installation_id, workspace_id, owner_actor_id FROM tc_host_installation').get();
+    if(!identity)throw Error('Expected installation');
     expect(identity.workspace_id).toBeTruthy();
     expect(before.query('SELECT * FROM tc_projects').all()).toEqual([]);
     before.close();
@@ -175,13 +174,15 @@ test('persisted coordinator principal survives migration and restart without imp
     const session=await login(agent);
     expect((await agent.app.request(prefix+'/context',{headers:session})).status).toBe(200);
     const check=new Database(path);
-    let principal:unknown;
+    let principal:{installation_id:string;coordinator_id:string}|null;
     try {
-      principal=check.query('SELECT installation_id,coordinator_id FROM tc_host_coordinator_identity').get();
+      principal=check.query<{installation_id:string;coordinator_id:string},[]>('SELECT installation_id,coordinator_id FROM tc_host_coordinator_identity').get();
+      if(!principal)throw Error('Expected coordinator principal');
       expect(principal).toMatchObject({coordinator_id:expect.any(String)});
-      const identity=check.query('SELECT installation_id,owner_actor_id FROM tc_host_installation').get() as {installation_id:string;owner_actor_id:string};
+      const identity=check.query<{installation_id:string;owner_actor_id:string},[]>('SELECT installation_id,owner_actor_id FROM tc_host_installation').get();
+      if(!identity)throw Error('Expected installation');
       expect(principal).toMatchObject({installation_id:identity.installation_id});
-      expect((principal as {coordinator_id:string}).coordinator_id).not.toBe(identity.owner_actor_id);
+      expect(principal.coordinator_id).not.toBe(identity.owner_actor_id);
       expect(check.query('SELECT count(*) AS n FROM tc_outbox').get()).toEqual({n:0});
     } finally {check.close();}
     await stop(agent);agent=undefined;

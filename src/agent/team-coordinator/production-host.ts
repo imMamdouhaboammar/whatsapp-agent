@@ -15,8 +15,8 @@ function migrateHostSchema(db: Database): void {
     db.exec('CREATE TABLE IF NOT EXISTS tc_host_migrations (version INTEGER PRIMARY KEY) STRICT');
     const current = db.query<{ version: number }, []>('SELECT MAX(version) AS version FROM tc_host_migrations').get()?.version;
     if (current === HOST_SCHEMA_VERSION) return;
-    if (current != null && current !== 1) throw new Error('Unsupported Team Coordinator host schema');
-    if (current == null) {
+    if (current !== null && current !== undefined && current !== 1) throw new Error('Unsupported Team Coordinator host schema');
+    if (current === null || current === undefined) {
     db.exec(`
       CREATE TABLE tc_host_installation (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -67,7 +67,7 @@ function migrateHostSchema(db: Database): void {
 
 export function isProjectName(value: unknown): value is string {
   return typeof value === 'string' && value === value.trim() && value.length >= 1 && value.length <= 100
-    && !/[\u0000-\u001f\u007f]/.test(value);
+    && !Array.from({length:value.length},(_,index)=>value.charCodeAt(index)).some(code=>code<32||code===127);
 }
 
 /** Single-installation dashboard principal. Project ownership is not participant consent or execution authority. */
@@ -102,10 +102,10 @@ export class ProductionTeamCoordinatorHost {
       if (this.database.query('SELECT 1 FROM tc_host_coordinator_identity LIMIT 1').get()) throw new Error('Orphaned Team Coordinator principal');
       return undefined;
     }
-    if (![row.installation_id, row.workspace_id, row.owner_actor_id, row.coordinator_id].every(isTeamCoordinatorId) || row.coordinator_id === row.owner_actor_id) {
+    if (![row.installation_id, row.workspace_id, row.owner_actor_id, row.coordinator_id].every(isTeamCoordinatorId) || !isTeamCoordinatorId(row.coordinator_id) || row.coordinator_id === row.owner_actor_id) {
       throw new Error('Invalid persisted Team Coordinator installation');
     }
-    return { installationId: row.installation_id, workspaceId: row.workspace_id, actorId: row.owner_actor_id, coordinatorId: row.coordinator_id as string };
+    return { installationId: row.installation_id, workspaceId: row.workspace_id, actorId: row.owner_actor_id, coordinatorId: row.coordinator_id };
   }
 
   status(): 'ready' | 'setup_required' | 'restart_required' {

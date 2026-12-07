@@ -78,10 +78,11 @@ export class ProductionParticipantAuthorization {
  private brand(account:Account){return 'tc-'+account.account_id;}
  policy():TeamPolicyStore|undefined{
   const account=this.account();
-  if(!account||this.host.status()!=='ready')return undefined;
+  const coordinatorId=this.host.coordinatorId;
+  if(!account||!coordinatorId||this.host.status()!=='ready')return undefined;
   if(!this.policyStore){
    this.policyStore=new TeamPolicyStore(this.db,{workspaceId:this.owner.workspaceId,ownerId:this.owner.actorId,
-    coordinatorId:this.host.coordinatorId!,brandId:this.brand(account),transportAccountId:account.account_id},this.directory);
+    coordinatorId,brandId:this.brand(account),transportAccountId:account.account_id},this.directory);
    this.onboardingService=new ContactOnboardingService(this.db,{consentAuthority:{policy:this.policyStore,directory:this.directory,
     canManageProject:this.host.canReadProject,verifyEvidence:e=>this.activeConsentProof!==undefined&&this.readyAccount()?.account_id===e.transportAccountId
      &&JSON.stringify(e)===JSON.stringify(this.activeConsentProof)}});
@@ -138,7 +139,7 @@ export class ProductionParticipantAuthorization {
    return {items:rows.slice(0,20).map(row=>{
     const reason=this.participantReason(scope,row.member_id);
     return {memberId:row.member_id,displayName:row.display_name??row.member_id,eligible:reason===null,reason};
-   }),nextCursor:rows.length>20?rows[19]!.member_id:null};
+   }),nextCursor:rows.length>20?rows[19]?.member_id??null:null};
   });
  }
  canIssueGrant=(input:GrantCommand,db:Database):boolean=>
@@ -216,7 +217,9 @@ export class ProductionParticipantAuthorization {
     const identity=this.directory.resolve({brandId,jid:event.phoneJid});
     const alias=event.lidJid?this.directory.resolve({brandId,jid:event.lidJid}):identity;
     if(!identity?.verified||!alias?.verified||alias.contactId!==identity.contactId||!this.hasIdentityReceipt(account.account_id,identity.contactId,identity.version))return;
-    const challenge=consent?this.db.query<Challenge,[string]>('SELECT * FROM tc_host_consent_challenges WHERE digest=?').get(digest(consent[1]!)):null;
+    const consentToken=consent?.[1];
+    if(consent&&!consentToken)return;
+    const challenge=consentToken?this.db.query<Challenge,[string]>('SELECT * FROM tc_host_consent_challenges WHERE digest=?').get(digest(consentToken)):null;
     if(consent&&(!challenge||challenge.workspace_id!==this.owner.workspaceId||challenge.account_id!==account.account_id
       ||challenge.contact_id!==identity.contactId||challenge.identity_version!==identity.version||challenge.consumed_at!==null
       ||now>=challenge.expires_at||event.observedAt<Math.floor(challenge.created_at/1000)*1000))return;

@@ -193,7 +193,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const configured=deps.teamCoordinatorGrants;
     if(configured)return {
       ...configured,database:sharedCoordinatorScope.database,dashboardOwner:sharedCoordinatorScope.dashboardOwner,
-      canManageProject:(scope,db)=>sharedCoordinatorScope.canReadProject(scope,db)===true&&configured.canManageProject(scope,db)===true
+      canManageProject:(scope,db)=>Object.is(sharedCoordinatorScope.canReadProject(scope,db),true)&&Object.is(configured.canManageProject(scope,db),true)
     };
     const production=deps.teamCoordinatorProductionHost;
     if(production?.state!=='configured'||!production.authorization)return undefined;
