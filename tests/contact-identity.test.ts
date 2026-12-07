@@ -466,7 +466,8 @@ test('a direct phone alias needs exact provider proof and stable identity revisi
   const directory=new ContactIdentityDirectory({verifyEvidence:claim=>claim.brandId===brand&&claim.primaryJid===phoneA&&claim.relatedJid===phoneA&&claim.source==='provider_verified'&&claim.evidenceRef===receipt});
   try {
     directory.observeAlias({brandId:brand,jid:phoneA});
-    const unverified=directory.resolve({brandId:brand,jid:phoneA})!;
+    const unverified=directory.resolve({brandId:brand,jid:phoneA});
+    if (!unverified) throw new Error('Expected observed direct identity');
     expect(unverified.verified).toBe(false);
     expect(()=>directory.verifyDirectIdentity({brandId:brand,jid:phoneA,evidenceRef:'invalid-provider-event'})).toThrow(IdentityEvidenceError);
     const verified=directory.verifyDirectIdentity({brandId:brand,jid:phoneA,evidenceRef:receipt});
