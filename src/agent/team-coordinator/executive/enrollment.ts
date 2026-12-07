@@ -159,8 +159,8 @@ export class ContactOnboardingService {
         throw new Error('verified_consent_required');
       }
       const owner = { workspaceId: current.workspaceId, actorId: authority.policy.authority.ownerId, role: 'owner' as const };
-      if (authority.canManageProject({ ...owner, projectId: current.projectId }, this.db) !== true
-        || authority.verifyEvidence(Object.freeze({...proof})) !== true) throw new Error('verified_consent_required');
+      if (!Object.is(authority.canManageProject({ ...owner, projectId: current.projectId }, this.db), true)
+        || !Object.is(authority.verifyEvidence(Object.freeze({...proof})), true)) throw new Error('verified_consent_required');
       const identity = authority.directory.resolve({brandId: authority.policy.authority.brandId, jid: proof.jid});
       // Phone-number request must resolve to the verified canonical phone identity.
       const phone = authority.directory.resolve({brandId: authority.policy.authority.brandId, jid: current.e164.slice(1)+'@s.whatsapp.net'});

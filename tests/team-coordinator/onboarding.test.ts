@@ -43,7 +43,8 @@ describe('executive contact onboarding (TC20)', () => {
       expect(pending.status).toBe('pending_consent');
       expect(svc.canInitiateOutbound(workspaceId,pending.enrollmentId)).toBe(false);
       directory.observeAlias({brandId,jid});directory.observeAlias({brandId,jid:alias});
-      const unverified=directory.resolve({brandId,jid})!;
+      const unverified=directory.resolve({brandId,jid});
+      if (!unverified) throw new Error('Expected observed identity');
       const proof:ConsentEvidence={receiptId:crypto.randomUUID(),workspaceId,projectId,enrollmentId:pending.enrollmentId,
         contactId:unverified.contactId,jid,identityVersion:unverified.version,transportAccountId:authority.transportAccountId,
         decision:'granted',scope:'project_coordination',method:'participant_message',observedAt:now};
@@ -51,7 +52,8 @@ describe('executive contact onboarding (TC20)', () => {
       accepted=proof;
       expect(()=>apply(proof)).toThrow('verified_consent_required');
       directory.verifyAliasRelationship({brandId,primaryJid:jid,relatedJid:alias,source:'provider_verified',evidenceRef:identityReceipt});
-      const verified=directory.resolve({brandId,jid})!;
+      const verified=directory.resolve({brandId,jid});
+      if (!verified) throw new Error('Expected verified identity');
       const valid={...proof,contactId:verified.contactId,identityVersion:verified.version};
       accepted=valid;
       expect(()=>apply({...valid,projectId:crypto.randomUUID()})).toThrow('verified_consent_required');
