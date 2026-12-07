@@ -75,11 +75,32 @@ const timelineResponse = exact({
   }), LIMIT),
 });
 const objectiveResponse = exact({ objectives: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
-const projectResponse = exact({ projects: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
+export const isCoordinatorProjectName: ResponseContract<string> = (value): value is string =>
+  typeof value === 'string' && value === value.trim() && value.length >= 1 && value.length <= 100
+  && !/[\u0000-\u001f\u007f]/.test(value);
+const namedProject = exact({ id: uuid, name: isCoordinatorProjectName });
+const legacyProject = exact({ id: uuid });
+const catalogProject: ResponseContract<{ id: string; name?: string }> = (value): value is { id: string; name?: string } =>
+  namedProject(value) || legacyProject(value);
+const projectResponse = exact({ projects: boundedArray(catalogProject, LIMIT), nextCursor: nullable(uuid) });
+const hostStatus = exact({ state: oneOf('authentication_required', 'setup_required', 'restart_required', 'ready') });
+const hostStorageFailure = exact({state: oneOf('storage_integrity_failure'), error: oneOf('TEAM_HOST_STORAGE_INTEGRITY_FAILURE')});
+const hostConfigurationFailure = exact({state: oneOf('configuration_unavailable'), error: oneOf('TEAM_HOST_UNAVAILABLE')});
+const setupReceipt = exact({ state: oneOf('restart_required', 'ready') });
 const contextResponse = exact({ workspaceId: uuid, sessionEpoch: integer });
 const capabilitiesResponse = exact({ objectives: oneOf(true), liveEffects: oneOf(false) });
 
+const approvalDigest: ResponseContract<string> = (value): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const approvalPreview = exact({id:uuid,taskId:uuid,recipientMemberId:uuid,revision:integer,digest:approvalDigest,
+  text:(value): value is string => typeof value==='string' && value.length>0 && value.length<=10000,expiresAt:epoch});
+const approvalPage=exact({items:boundedArray(approvalPreview,LIMIT),nextCursor:nullable(uuid)});
+const memberPage=exact({members:boundedArray(exact({memberId:uuid,revision:integer,revoked:boolean}),LIMIT),nextCursor:nullable(uuid)});
+const approvalReceipt=exact({id:uuid,state:oneOf('approved','rejected'),revision:integer,resolvedAt:epoch});
+
 type Output<T> = T extends ResponseContract<infer Value> ? Value : never;
+export type TeamApprovalPage=Output<typeof approvalPage>;
+export type TeamMemberPage=Output<typeof memberPage>;
+export type TeamApprovalReceipt=Output<typeof approvalReceipt>;
 export type TeamCoordinatorDigest = Output<typeof digestResponse>;
 export type TeamCoordinatorTaskList = Output<typeof taskListResponse>;
 export type TeamCoordinatorTaskDetail = Output<typeof taskDetailResponse>;
@@ -173,6 +194,24 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
           && (page.nextCursor === null || page.nextCursor === page.projects.at(-1)?.id);
       });
     },
+    async listApprovals(projectId:string,options?:PageOptions<string>){
+      const query=projectQuery(projectId,options?.limit);
+      if(options?.after!==undefined){if(!uuid(options.after))invalidRequest();query.set('afterApprovalId',options.after);}
+      return get('/approvals',query,approvalPage,options?.signal,value=>{
+        let previous=options?.after??'';
+        for(const item of value.items){if(item.id<=previous||item.revision!==0)return false;previous=item.id;}
+        return value.items.length<=(options?.limit??LIMIT)&&(value.nextCursor===null||value.nextCursor> (options?.after??'')&&value.nextCursor>=previous);
+      });
+    },
+    async listMembers(projectId:string,options?:PageOptions<string>){
+      const query=projectQuery(projectId,options?.limit);
+      if(options?.after!==undefined){if(!uuid(options.after))invalidRequest();query.set('afterMemberId',options.after);}
+      return get('/members',query,memberPage,options?.signal,value=>{
+        let previous=options?.after??'';
+        for(const item of value.members){if(item.memberId<=previous||item.revision<1)return false;previous=item.memberId;}
+        return value.members.length<=(options?.limit??LIMIT)&&(value.nextCursor===null||value.nextCursor===value.members.at(-1)?.memberId);
+      });
+    },
     async digest(projectId: string, options?: PageOptions<TeamCoordinatorTaskCursor>) {
       return get('/digest', taskPageQuery(projectId, options), digestResponse, options?.signal, value => value.projectId === projectId);
     },
@@ -207,6 +246,66 @@ export function createTeamCoordinatorReadClient(readFetch: ReadFetch = (url, ini
 }
 
 export const teamCoordinatorReadApi = createTeamCoordinatorReadClient();
+
+export type CoordinatorHostStatus = Output<typeof hostStatus>['state'] | 'storage_integrity_failure' | 'configuration_unavailable';
+
+/** Provisioning and project creation are independent of the execution-authority APIs. */
+export function createTeamCoordinatorHostClient(send: ReadFetch = (url, init) => fetch(url, init)) {
+  async function request<T>(path: string, matches: ResponseContract<T>, signal?: AbortSignal, body?: unknown): Promise<T> {
+    signal?.throwIfAborted();
+    const response = await send(BASE + '/host/' + path, {
+      method: body === undefined ? 'GET' : 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    });
+    signal?.throwIfAborted();
+    if (!response.ok) throw new ApiError('Team Coordinator setup unavailable', response.status);
+    const invalid = () => new ApiError('Invalid Team Coordinator host response', response.status);
+    if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')) throw invalid();
+    const value: unknown = await response.json().catch(() => undefined);
+    signal?.throwIfAborted();
+    if (!matches(value)) throw invalid();
+    return value;
+  }
+  return {
+    async status(options?: ReadOptions): Promise<{state: CoordinatorHostStatus}> {
+      const signal = options?.signal;
+      signal?.throwIfAborted();
+      const response = await send(BASE + '/host/status', {method:'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal});
+      signal?.throwIfAborted();
+      const value: unknown = /^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')
+        ? await response.json().catch(() => undefined) : undefined;
+      signal?.throwIfAborted();
+      if (response.ok && hostStatus(value)) return value;
+      if (response.status === 503 && (hostStorageFailure(value) || hostConfigurationFailure(value))) return {state:value.state};
+      throw new ApiError('Team Coordinator setup unavailable',response.status);
+    },
+    setup: (options?: ReadOptions) => request('setup', setupReceipt, options?.signal, { confirm: true }),
+    async createProject(input: { name: string; requestId: string }, options?: ReadOptions) {
+      if (!isCoordinatorProjectName(input.name) || !uuid(input.requestId)) invalidRequest();
+      const result = await request('projects', namedProject, options?.signal, { name: input.name, requestId: input.requestId });
+      if (result.name !== input.name) throw new ApiError('Project creation receipt could not be confirmed', 200);
+      return result;
+    },
+  };
+}
+export const teamCoordinatorHostApi = createTeamCoordinatorHostClient();
+
+export function createTeamApprovalClient(send: ReadFetch=(url,init)=>fetch(url,init)){
+  return {async decide(projectId:string,input:{approvalId:string;digest:string;expectedRevision:number;mutationId:string;decision:'approve'|'reject'},options?:ReadOptions){
+    if(!uuid(projectId)||!uuid(input.approvalId)||!uuid(input.mutationId)||!approvalDigest(input.digest)||input.expectedRevision!==0||!['approve','reject'].includes(input.decision))invalidRequest();
+    const {approvalId,...body}=input;
+    options?.signal?.throwIfAborted();
+    const response=await send(BASE+'/approvals/'+approvalId+'/decide',{method:'POST',cache:'no-store',credentials:'same-origin',redirect:'error',signal:options?.signal,
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId,...body})});
+    options?.signal?.throwIfAborted();
+    if(!response.ok)throw new ApiError('Team approval unavailable',response.status);
+    const value:unknown=await response.json();
+    options?.signal?.throwIfAborted();
+    if(!approvalReceipt(value)||value.id!==approvalId||value.revision!==1||value.state!==(input.decision==='approve'?'approved':'rejected'))throw new ApiError('Team approval receipt could not be confirmed',response.status);
+    return value;
+  }};
+}
+export const teamApprovalApi=createTeamApprovalClient();
 
 export const TEAM_DRAFT_BRIEF_LIMIT = 4000;
 
