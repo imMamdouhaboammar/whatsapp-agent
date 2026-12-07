@@ -225,3 +225,17 @@ describe('team coordinator authorization', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+test('grant issuance fails closed on stale identity and changed transport account', () => {
+  const f = fixture();
+  try {
+    register(f);
+    const changed = new TeamPolicyStore(f.db, {...authority, transportAccountId:id()}, f.directory);
+    expect(() => changed.issueGrant(owner, {...grant, expectedRevision:1})).toThrow('current verified enrollment');
+    const newerAlias='20260709@lid';
+    f.directory.observeAlias({brandId:authority.brandId,jid:newerAlias});
+    f.directory.verifyAliasRelationship({brandId:authority.brandId,primaryJid:jid,relatedJid:newerAlias,source:'owner_verified',evidenceRef:id()});
+    expect(() => f.store.issueGrant(owner, {...grant,expectedRevision:1})).toThrow('current verified enrollment');
+    expect(f.store.readGrant(scope,grantId)?.revision).toBe(1);
+  } finally {f.close();}
+});
