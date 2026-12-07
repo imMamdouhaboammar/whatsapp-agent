@@ -363,7 +363,9 @@ export class TeamPolicyStore {
       if(record.revision!==row.revision)throw new Error('Invalid stored grant revision');
       return record;
     });
-    return {items,nextCursor:rows.length>20?items.at(-1)!.revision:null};
+    const last = items.at(-1);
+    if (rows.length > 20 && !last) throw new Error('Invalid grant history page');
+    return {items,nextCursor:rows.length>20 && last ? last.revision : null};
   }
 
   private requireOwner(actor: TeamPrincipal, scope: ProjectScope): void {
