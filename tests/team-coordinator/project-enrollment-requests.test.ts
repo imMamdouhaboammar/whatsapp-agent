@@ -1,0 +1,27 @@
+import {Database} from 'bun:sqlite';
+import {expect,test} from 'bun:test';
+import {Hono} from 'hono';
+import {TeamCoordinatorRepository} from '../../src/agent/team-coordinator/repository';
+import {registerProjectEnrollmentRequests} from '../../src/server/team-coordinator-enrollment-requests';
+test('owner can propose pending consent only within authorized project; duplicate and revoke do not grant delivery',async()=>{
+ using db=new Database(':memory:');db.exec('PRAGMA foreign_keys=ON');
+ const owner={workspaceId:crypto.randomUUID(),actorId:crypto.randomUUID()},projectId=crypto.randomUUID(),other=crypto.randomUUID();
+ const repo=new TeamCoordinatorRepository(db);repo.createProject(owner.workspaceId,projectId);repo.createProject(owner.workspaceId,other);
+ const app=new Hono();registerProjectEnrollmentRequests(app,c=>c.req.header('x-owner')==='yes',{database:db,dashboardOwner:owner,canReadProject:(s,c)=>c.inTransaction&&s.actorId===owner.actorId&&s.projectId===projectId,canManageProject:(s,c)=>c.inTransaction&&s.actorId===owner.actorId&&s.projectId===projectId});
+ const base='/api/team-coordinator/v1/enrollment-requests';
+ const request=(path='',method='GET',body?:unknown)=>app.request(base+path,{method,headers:{'x-owner':'yes','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const body={projectId,displayName:'QA person',phone:'+12025550102',role:'Designer',zone:'Africa/Cairo'};
+ expect((await app.request(base+'?projectId='+projectId)).status).toBe(401);
+ expect((await request('','POST',{...body,projectId:other})).status).toBe(404);
+ expect((await request('','POST',{...body,phone:'abc12025550102'})).status).toBe(400);
+ expect((await request('','POST',{...body,zone:'Invalid/Zone'})).status).toBe(400);
+ const res=await request('','POST',body);expect(res.status).toBe(201);
+ const result=await res.json() as {enrollmentId:string;status:string};expect(result.status).toBe('pending_consent');
+ expect((await request('','POST',body)).status).toBe(409);
+ expect(await (await request('?projectId='+projectId)).json()).toMatchObject({items:[{enrollmentId:result.enrollmentId,status:'pending_consent'}]});
+ expect((await request('/'+result.enrollmentId+'/cancel','POST',{projectId:other})).status).toBe(404);
+ expect((await request('/'+result.enrollmentId+'/cancel','POST',{projectId})).status).toBe(200);
+ expect(await (await request('?projectId='+projectId)).json()).toMatchObject({items:[{enrollmentId:result.enrollmentId,status:'revoked'}]});
+ expect((await request('/'+result.enrollmentId+'/cancel','POST',{projectId})).status).toBe(409);
+ expect(db.query("SELECT name FROM sqlite_schema WHERE name='tc_enrollments'").get()).toBeNull();
+});

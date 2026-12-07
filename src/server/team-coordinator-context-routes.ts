@@ -4,6 +4,7 @@ import type { DashboardAuth } from './dashboard-auth';
 
 export interface TeamCoordinatorContextRoutes {
   /** Host mapping of the owner already authenticated by this dashboard. */
+  readonly isReady?: () => boolean;
   readonly dashboardOwner: Readonly<{ actorId: string; workspaceId: string }>;
 }
 
@@ -20,6 +21,9 @@ export function registerTeamCoordinatorContextRoutes(
     }
     const sessionEpoch = dashboardAuth.browserSessionEpoch(c);
     if (sessionEpoch === undefined) return c.json({ error: 'Owner authentication required' }, 401);
+    try {
+      if (config?.isReady && !config.isReady()) return c.json({ error: 'TEAM_CONTEXT_UNAVAILABLE' }, 503);
+    } catch { return c.json({ error: 'TEAM_CONTEXT_UNAVAILABLE' }, 503); }
     if (new URL(c.req.url).search) return c.json({ error: 'INVALID_TEAM_CONTEXT_QUERY' }, 400);
     return c.json({ workspaceId, sessionEpoch });
   });
