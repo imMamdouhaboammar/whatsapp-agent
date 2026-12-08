@@ -21,6 +21,9 @@ import { rmSync, mkdirSync } from 'node:fs';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
+import { hashChatId } from '../observability/safe-log';
+
+const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
 export interface TeamProviderMessage {
   readonly accountJid: string;
@@ -381,7 +384,8 @@ export class WhatsAppSocketClient {
       const { version } = await this.versionProvider();
       if (generation !== this.socketGeneration) return;
 
-      const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
+      const requestedLevel = (process.env.BAILEYS_LOG_LEVEL ?? '').trim().toLowerCase();
+      const logger = pino({ level: VALID_PINO_LEVELS.has(requestedLevel) ? requestedLevel : 'warn' });
 
       const sock = connect({
         version,
@@ -574,7 +578,7 @@ export class WhatsAppSocketClient {
         for (const raw of messages) {
           if (!raw.message) {
             if (raw.messageStubType) {
-              console.warn(`[WhatsApp] Message without payload (type=${type}, stubType=${raw.messageStubType}, jid=${raw.key?.remoteJid}, id=${raw.key?.id})`);
+              console.warn(`[WhatsApp] Message without payload (type=${type}, stubType=${raw.messageStubType}, chatHash=${hashChatId(raw.key?.remoteJid ?? 'unknown')})`);
             }
             continue;
           }
