@@ -33,6 +33,7 @@ export interface EnrollmentCommand extends ProjectScope {
   intent: 'grant' | 'revoke';
   consentSource: string;
   expectedRevision: number;
+  expectedIdentity?: { contactId: string; version: number };
 }
 
 export interface Enrollment extends ProjectScope {
@@ -68,7 +69,7 @@ interface MemberConsent {
   generation: number;
 }
 
-type Grant = Omit<GrantCommand, 'expectedRevision'> & {
+export type Grant = Omit<GrantCommand, 'expectedRevision'> & {
   memberConsent: MemberConsent[];
   ownerId: string;
   disclosure: 'project_only';
@@ -214,6 +215,8 @@ export class TeamPolicyStore {
     });
   }
 
+  usesDatabase(db: Database): boolean { return this.db === db; }
+
   isTrustedPrincipal(principal: TeamPrincipal): boolean {
     return this.authority.workspaceId === principal.workspaceId && isTeamCoordinatorId(principal.actorId)
       && ((principal.role === 'owner' && principal.actorId === this.authority.ownerId)
@@ -283,6 +286,13 @@ export class TeamPolicyStore {
       throw new Error('Coordinator enrollment requires verified direct identity');
     }
     const binding = this.directory.bindRecipient({ brandId: this.authority.brandId, jid: identity.jid });
+    if (
+      input.expectedIdentity &&
+      (binding.contactId !== input.expectedIdentity.contactId ||
+        binding.identityVersion !== input.expectedIdentity.version)
+    ) {
+      throw new Error('Coordinator enrollment identity mismatch');
+    }
     const sameConsent = previous?.active === true && previous.consentSource === input.consentSource
       && previous.transportAccountId === this.authority.transportAccountId && previous.binding.contactId === binding.contactId;
     if (!sameConsent) this.requireFreshConsent(input);
@@ -316,6 +326,21 @@ export class TeamPolicyStore {
       const memberConsent = input.memberIds.map(memberId => {
         const enrolled = this.readEnrollment(input, memberId);
         if (!enrolled?.active) throw new Error('Grant includes member without active enrollment');
+        if (enrolled.transportAccountId !== this.authority.transportAccountId || enrolled.binding.brandId !== this.authority.brandId) {
+          throw new Error('Grant requires current verified enrollment');
+        }
+        try {
+          const jid = this.directory.revalidateRecipient(enrolled.binding);
+          const identity = this.directory.resolve({ brandId: this.authority.brandId, jid });
+          if (
+            !identity?.verified ||
+            identity.kind !== 'direct' ||
+            identity.contactId !== enrolled.binding.contactId ||
+            identity.version !== enrolled.binding.identityVersion
+          ) {
+            throw new Error('Identity unavailable');
+          }
+        } catch { throw new Error('Grant requires current verified enrollment'); }
         return { memberId, contactId: enrolled.binding.contactId, generation: enrolled.consentGeneration };
       });
       const grant: Grant = {
@@ -340,6 +365,22 @@ export class TeamPolicyStore {
       this.insertGrant(grant);
       return grant;
     });
+  }
+
+  readGrantHistory(scope: TaskScope, grantId: string, afterRevision = 0): {items: Grant[]; nextCursor: number | null} {
+    requireIds(scope.workspaceId, scope.projectId, scope.objectiveId, grantId);
+    if (scope.workspaceId !== this.authority.workspaceId || !isRevision(afterRevision)) throw new Error('Invalid grant history scope');
+    const rows = this.db.query<{record_json:string;revision:number},[string,string,string,string,number]>(
+      'SELECT record_json, revision FROM tc_grants WHERE workspace_id=? AND project_id=? AND objective_id=? AND grant_id=? AND revision>? ORDER BY revision LIMIT 21'
+    ).all(scope.workspaceId,scope.projectId,scope.objectiveId,grantId,afterRevision);
+    const items=rows.slice(0,20).map(row=>{
+      const record=decodeGrant(row.record_json,scope,grantId);
+      if(record.revision!==row.revision)throw new Error('Invalid stored grant revision');
+      return record;
+    });
+    const last = items.at(-1);
+    if (rows.length > 20 && !last) throw new Error('Invalid grant history page');
+    return {items,nextCursor:rows.length>20 && last ? last.revision : null};
   }
 
   private requireOwner(actor: TeamPrincipal, scope: ProjectScope): void {

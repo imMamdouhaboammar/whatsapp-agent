@@ -40,7 +40,7 @@ export function TaskTable({ tasks, filter, onFilterChange, onSelectTask }: TaskT
         <p className="text-sm text-[var(--wa-text-muted)]">{tr('لا توجد مهام مطابقة للتصفية.', 'No matching tasks.')}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
+          <table className="w-full border-collapse text-start text-sm">
             <thead>
               <tr className="border-b border-[var(--wa-border)]">
                 <th className="py-2 pe-3">{tr('المهمة', 'Task')}</th>

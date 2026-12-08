@@ -460,3 +460,19 @@ test('rejects corrupt persisted identity verification evidence', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a direct phone alias needs exact provider proof and stable identity revision',()=>{
+  const receipt='verified-direct-provider-event';
+  const directory=new ContactIdentityDirectory({verifyEvidence:claim=>claim.brandId===brand&&claim.primaryJid===phoneA&&claim.relatedJid===phoneA&&claim.source==='provider_verified'&&claim.evidenceRef===receipt});
+  try {
+    directory.observeAlias({brandId:brand,jid:phoneA});
+    const unverified=directory.resolve({brandId:brand,jid:phoneA});
+    if (!unverified) throw new Error('Expected observed direct identity');
+    expect(unverified.verified).toBe(false);
+    expect(()=>directory.verifyDirectIdentity({brandId:brand,jid:phoneA,evidenceRef:'invalid-provider-event'})).toThrow(IdentityEvidenceError);
+    const verified=directory.verifyDirectIdentity({brandId:brand,jid:phoneA,evidenceRef:receipt});
+    expect(verified).toMatchObject({verified:true,source:'provider_verified',contactId:unverified.contactId,version:unverified.version+1});
+    expect(directory.verifyDirectIdentity({brandId:brand,jid:phoneA,evidenceRef:receipt})).toEqual(verified);
+    expect(()=>directory.verifyDirectIdentity({brandId:brand,jid:lidA,evidenceRef:receipt})).toThrow(IdentityEvidenceError);
+  }finally{directory.close();}
+});

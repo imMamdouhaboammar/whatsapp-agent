@@ -23,6 +23,7 @@ export function DigestView({ digest }: DigestViewProps) {
           {tr('حد البيانات (UTC):', 'Snapshot cutoff (UTC):')} {new Date(digest.cutoffAt).toISOString()}
         </span>
       </div>
+      <p className="text-sm text-[var(--text-muted)]">{tr('الأعداد تخص الصفحة الحالية فقط.', 'Counts cover the current page only.')}</p>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <div><dt className="text-[var(--wa-text-muted)]">{tr('مكتمل وموثّق', 'Verified completion')}</dt><dd className="text-lg font-semibold">{counts.reviewedComplete}</dd></div>
         <div><dt className="text-[var(--wa-text-muted)]">{tr('مبلّغ ذاتيًا', 'Self-reported')}</dt><dd className="text-lg font-semibold">{counts.selfAttestedComplete}</dd></div>

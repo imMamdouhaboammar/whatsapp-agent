@@ -175,7 +175,7 @@ export function DashboardCockpit() {
     typeof window !== 'undefined' && window.location.pathname === '/funnel' ? 'funnel' :
     typeof window !== 'undefined' && window.location.pathname === '/sales' ? 'sales' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
-    typeof window !== 'undefined' && window.location.pathname === '/team-coordinator' ? 'team' : 'chats'
+    typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
   );
   const [isStickerStudioOpen, setIsStickerStudioOpen] = useState(false);
   const [inspectorView, setInspectorView] = useState<'assistant' | 'drafts' | 'memory'>('assistant');
@@ -193,7 +193,7 @@ export function DashboardCockpit() {
       window.location.pathname === '/funnel' ? 'funnel' :
       window.location.pathname === '/sales' ? 'sales' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
-      window.location.pathname === '/team-coordinator' ? 'team' : 'chats';
+      (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
       if (nextPage === 'settings') settingsPathRef.current = targetPath;
       if (nextPage !== 'settings' && leaveGuardRef.current) {
         const targetState = window.history.state;
@@ -698,7 +698,7 @@ export function DashboardCockpit() {
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
   const openTeam = () => {
-    window.history.pushState({ waTeam: true }, '', '/team-coordinator');
+    window.history.pushState({ waTeam: true }, '', '/team');
     setPage('team');
   };
   const closeTeam = () => {
