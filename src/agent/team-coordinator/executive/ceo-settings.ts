@@ -1,0 +1,658 @@
+import { Database } from 'bun:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { isRecord } from '../../../domain/sqlite-values';
+
+export type ExecutiveExecutionMode = 'approval' | 'direct';
+export type FollowUpThreadState =
+  | 'pending'
+  | 'replied'
+  | 'eta_committed'
+  | 'blocked'
+  | 'sick_snoozed'
+  | 'escalated'
+  | 'completed';
+
+export type TeamConflictStatus = 'open' | 'auto_resolved' | 'escalated_to_ceo' | 'resolved';
+
+export interface CeoExecutiveSettings {
+  ceoPhone: string | null;
+  executionMode: ExecutiveExecutionMode;
+  autoFollowUpEnabled: boolean;
+  quietStartHour: number;
+  quietEndHour: number;
+  nudgeIntervalsMinutes: number[];
+  digestTimes: string[];
+  lastDigestSlot: string | null;
+  updatedAt: number;
+}
+
+export interface CeoFollowUpThread {
+  chatId: string;
+  employeeName: string | null;
+  taskSummary: string;
+  ceoChatId: string;
+  status: 'active' | 'completed';
+  state: FollowUpThreadState;
+  etaAt: number | null;
+  nudgeCount: number;
+  nextNudgeAt: number | null;
+  snoozedUntil: number | null;
+  blockerReason: string | null;
+  waitingOnMemberId: string | null;
+  lastEmployeeReplyAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TeamRosterMember {
+  id: string;
+  name: string;
+  role: string;
+  phone: string;
+  chatId: string;
+  aliases: string[];
+  workStartHour: number;
+  workEndHour: number;
+  active: boolean;
+  updatedAt: number;
+}
+
+export interface TeamConflict {
+  id: string;
+  threadChatId: string;
+  peerChatId: string | null;
+  summary: string;
+  status: TeamConflictStatus;
+  options: Array<{ key: 'A' | 'B'; label: string }>;
+  resolution: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const DEFAULT_NUDGE_INTERVALS = [180, 360, 60];
+const DEFAULT_DIGEST_TIMES = ['10:00', '18:00'];
+
+export function normalizePhoneDigits(input: string | null | undefined): string | null {
+  if (!input || typeof input !== 'string') return null;
+  const base = input.split('@')[0]?.split(':')[0] ?? '';
+  let digits = base.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.length < 8 || digits.length > 15) return null;
+  return digits;
+}
+
+export function sanitizeNudgeIntervals(input: unknown): number[] {
+  if (!Array.isArray(input)) return [...DEFAULT_NUDGE_INTERVALS];
+  const valid = input
+    .map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : NaN))
+    .filter((v) => v >= 5 && v <= 10_080);
+  return valid.length > 0 ? valid.slice(0, 5) : [...DEFAULT_NUDGE_INTERVALS];
+}
+
+export function sanitizeDigestTimes(input: unknown): string[] {
+  if (!Array.isArray(input)) return [...DEFAULT_DIGEST_TIMES];
+  const valid: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const match = item.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (!match) continue;
+    const rawHh = match[1];
+    const rawMm = match[2];
+    if (!rawHh || !rawMm) continue;
+    const hh = rawHh.padStart(2, '0');
+    const mm = rawMm;
+    const formatted = `${hh}:${mm}`;
+    if (!valid.includes(formatted)) valid.push(formatted);
+  }
+  return valid.length > 0 ? valid.slice(0, 6) : [...DEFAULT_DIGEST_TIMES];
+}
+
+function parseJsonArrayRaw(raw: unknown): unknown[] | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStringArray(raw: unknown, fallback: string[]): string[] {
+  const arr = parseJsonArrayRaw(raw);
+  if (!arr) return fallback;
+  return arr.filter((item): item is string => typeof item === 'string');
+}
+
+function parseDecisionOptions(raw: unknown): Array<{ key: 'A' | 'B'; label: string }> {
+  const arr = parseJsonArrayRaw(raw);
+  if (!arr) return [];
+  const options: Array<{ key: 'A' | 'B'; label: string }> = [];
+  for (const item of arr) {
+    if (isRecord(item) && (item.key === 'A' || item.key === 'B') && typeof item.label === 'string') {
+      options.push({ key: item.key, label: item.label });
+    }
+  }
+  return options;
+}
+
+function clampHour(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const rounded = Math.round(value);
+  return rounded >= 0 && rounded <= 23 ? rounded : fallback;
+}
+
+export class CeoExecutiveSettingsStore {
+  private readonly db: Database;
+
+  constructor(dataDir: string) {
+    const dbPath = dataDir === ':memory:' ? ':memory:' : join(dataDir, 'executive-ceo.sqlite');
+    if (dbPath !== ':memory:') {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
+    this.db = new Database(dbPath);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS ceo_executive_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        ceo_phone TEXT,
+        execution_mode TEXT NOT NULL DEFAULT 'approval' CHECK (execution_mode IN ('approval', 'direct')),
+        auto_follow_up_enabled INTEGER NOT NULL DEFAULT 0,
+        quiet_start_hour INTEGER NOT NULL DEFAULT 21,
+        quiet_end_hour INTEGER NOT NULL DEFAULT 9,
+        nudge_intervals_json TEXT NOT NULL DEFAULT '[180,360,60]',
+        digest_times_json TEXT NOT NULL DEFAULT '["10:00","18:00"]',
+        last_digest_slot TEXT,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS ceo_followup_threads (
+        chat_id TEXT PRIMARY KEY,
+        employee_name TEXT,
+        task_summary TEXT NOT NULL,
+        ceo_chat_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
+        state TEXT NOT NULL DEFAULT 'pending',
+        eta_at INTEGER,
+        nudge_count INTEGER NOT NULL DEFAULT 0,
+        next_nudge_at INTEGER,
+        snoozed_until INTEGER,
+        blocker_reason TEXT,
+        waiting_on_member_id TEXT,
+        last_employee_reply_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS team_roster (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        chat_id TEXT NOT NULL UNIQUE,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        work_start_hour INTEGER NOT NULL DEFAULT 9,
+        work_end_hour INTEGER NOT NULL DEFAULT 21,
+        active INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS team_conflicts (
+        id TEXT PRIMARY KEY,
+        thread_chat_id TEXT NOT NULL,
+        peer_chat_id TEXT,
+        summary TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'auto_resolved', 'escalated_to_ceo', 'resolved')),
+        options_json TEXT NOT NULL DEFAULT '[]',
+        resolution TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `);
+    this.ensureColumns();
+  }
+
+  private ensureColumns(): void {
+    const addIfMissing = (table: string, column: string, ddl: string) => {
+      const cols = this.db.query<{ name?: string }, []>(`PRAGMA table_info(${table})`).all();
+      if (!cols.some((c) => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+      }
+    };
+    addIfMissing('ceo_executive_settings', 'auto_follow_up_enabled', 'auto_follow_up_enabled INTEGER NOT NULL DEFAULT 0');
+    addIfMissing('ceo_executive_settings', 'quiet_start_hour', 'quiet_start_hour INTEGER NOT NULL DEFAULT 21');
+    addIfMissing('ceo_executive_settings', 'quiet_end_hour', 'quiet_end_hour INTEGER NOT NULL DEFAULT 9');
+    addIfMissing('ceo_executive_settings', 'nudge_intervals_json', `nudge_intervals_json TEXT NOT NULL DEFAULT '[180,360,60]'`);
+    addIfMissing('ceo_executive_settings', 'digest_times_json', `digest_times_json TEXT NOT NULL DEFAULT '["10:00","18:00"]'`);
+    addIfMissing('ceo_executive_settings', 'last_digest_slot', 'last_digest_slot TEXT');
+
+    addIfMissing('ceo_followup_threads', 'state', `state TEXT NOT NULL DEFAULT 'pending'`);
+    addIfMissing('ceo_followup_threads', 'eta_at', 'eta_at INTEGER');
+    addIfMissing('ceo_followup_threads', 'nudge_count', 'nudge_count INTEGER NOT NULL DEFAULT 0');
+    addIfMissing('ceo_followup_threads', 'next_nudge_at', 'next_nudge_at INTEGER');
+    addIfMissing('ceo_followup_threads', 'snoozed_until', 'snoozed_until INTEGER');
+    addIfMissing('ceo_followup_threads', 'blocker_reason', 'blocker_reason TEXT');
+    addIfMissing('ceo_followup_threads', 'waiting_on_member_id', 'waiting_on_member_id TEXT');
+    addIfMissing('ceo_followup_threads', 'last_employee_reply_at', 'last_employee_reply_at INTEGER');
+  }
+
+  getSettings(): CeoExecutiveSettings {
+    const row = this.db
+      .query(
+        `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
+                nudge_intervals_json, digest_times_json, last_digest_slot, updated_at
+         FROM ceo_executive_settings WHERE id = 1`
+      )
+      .get();
+    if (!isRecord(row)) {
+      return {
+        ceoPhone: null,
+        executionMode: 'approval',
+        autoFollowUpEnabled: false,
+        quietStartHour: 21,
+        quietEndHour: 9,
+        nudgeIntervalsMinutes: [...DEFAULT_NUDGE_INTERVALS],
+        digestTimes: [...DEFAULT_DIGEST_TIMES],
+        lastDigestSlot: null,
+        updatedAt: 0,
+      };
+    }
+    return {
+      ceoPhone: typeof row.ceo_phone === 'string' ? row.ceo_phone : null,
+      executionMode: row.execution_mode === 'direct' ? 'direct' : 'approval',
+      autoFollowUpEnabled: row.auto_follow_up_enabled === 1,
+      quietStartHour: clampHour(row.quiet_start_hour, 21),
+      quietEndHour: clampHour(row.quiet_end_hour, 9),
+      nudgeIntervalsMinutes: sanitizeNudgeIntervals(parseJsonArrayRaw(row.nudge_intervals_json) ?? DEFAULT_NUDGE_INTERVALS),
+      digestTimes: sanitizeDigestTimes(parseJsonArrayRaw(row.digest_times_json) ?? DEFAULT_DIGEST_TIMES),
+      lastDigestSlot: typeof row.last_digest_slot === 'string' ? row.last_digest_slot : null,
+      updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
+    };
+  }
+
+  updateSettings(input: {
+    ceoPhone?: string | null;
+    executionMode?: ExecutiveExecutionMode;
+    autoFollowUpEnabled?: boolean;
+    quietStartHour?: number;
+    quietEndHour?: number;
+    nudgeIntervalsMinutes?: number[];
+    digestTimes?: string[];
+    lastDigestSlot?: string | null;
+  }, now = Date.now()): CeoExecutiveSettings {
+    const current = this.getSettings();
+    let nextPhone = current.ceoPhone;
+    if (input.ceoPhone !== undefined) {
+      if (input.ceoPhone === null || input.ceoPhone.trim() === '') {
+        nextPhone = null;
+      } else {
+        const normalized = normalizePhoneDigits(input.ceoPhone);
+        if (!normalized) {
+          throw new Error('Invalid CEO phone number (expected 8-15 digits)');
+        }
+        nextPhone = normalized;
+      }
+    }
+    const nextMode: ExecutiveExecutionMode = input.executionMode ?? current.executionMode;
+    const nextAuto = input.autoFollowUpEnabled ?? current.autoFollowUpEnabled;
+    const nextQuietStart = input.quietStartHour !== undefined ? clampHour(input.quietStartHour, current.quietStartHour) : current.quietStartHour;
+    const nextQuietEnd = input.quietEndHour !== undefined ? clampHour(input.quietEndHour, current.quietEndHour) : current.quietEndHour;
+    const nextIntervals = input.nudgeIntervalsMinutes !== undefined
+      ? sanitizeNudgeIntervals(input.nudgeIntervalsMinutes)
+      : current.nudgeIntervalsMinutes;
+    const nextDigestTimes = input.digestTimes !== undefined
+      ? sanitizeDigestTimes(input.digestTimes)
+      : current.digestTimes;
+    const nextDigestSlot = input.lastDigestSlot !== undefined ? input.lastDigestSlot : current.lastDigestSlot;
+
+    this.db
+      .prepare(`
+        INSERT INTO ceo_executive_settings (
+          id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
+          nudge_intervals_json, digest_times_json, last_digest_slot, updated_at
+        )
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          ceo_phone = excluded.ceo_phone,
+          execution_mode = excluded.execution_mode,
+          auto_follow_up_enabled = excluded.auto_follow_up_enabled,
+          quiet_start_hour = excluded.quiet_start_hour,
+          quiet_end_hour = excluded.quiet_end_hour,
+          nudge_intervals_json = excluded.nudge_intervals_json,
+          digest_times_json = excluded.digest_times_json,
+          last_digest_slot = excluded.last_digest_slot,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        nextPhone,
+        nextMode,
+        nextAuto ? 1 : 0,
+        nextQuietStart,
+        nextQuietEnd,
+        JSON.stringify(nextIntervals),
+        JSON.stringify(nextDigestTimes),
+        nextDigestSlot,
+        now
+      );
+    return this.getSettings();
+  }
+
+  isVerifiedCeoSender(senderJid: string): boolean {
+    const { ceoPhone } = this.getSettings();
+    if (!ceoPhone) return false;
+    const senderDigits = normalizePhoneDigits(senderJid);
+    return senderDigits !== null && senderDigits === ceoPhone;
+  }
+
+  upsertRosterMember(input: {
+    id?: string;
+    name: string;
+    role: string;
+    phone: string;
+    aliases?: string[];
+    workStartHour?: number;
+    workEndHour?: number;
+    active?: boolean;
+  }, now = Date.now()): TeamRosterMember {
+    const digits = normalizePhoneDigits(input.phone);
+    if (!digits) throw new Error('Invalid team member phone number');
+    const name = input.name.trim();
+    const role = input.role.trim() || 'team';
+    if (!name) throw new Error('Team member name is required');
+    const chatId = `${digits}@s.whatsapp.net`;
+    const id = input.id?.trim() || `member_${digits}`;
+    const aliases = (input.aliases ?? []).map((a) => a.trim()).filter(Boolean);
+    const workStart = clampHour(input.workStartHour, 9);
+    const workEnd = clampHour(input.workEndHour, 21);
+    const active = input.active ?? true;
+
+    this.db
+      .prepare(`
+        INSERT INTO team_roster (id, name, role, phone, chat_id, aliases_json, work_start_hour, work_end_hour, active, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET
+          name = excluded.name,
+          role = excluded.role,
+          phone = excluded.phone,
+          aliases_json = excluded.aliases_json,
+          work_start_hour = excluded.work_start_hour,
+          work_end_hour = excluded.work_end_hour,
+          active = excluded.active,
+          updated_at = excluded.updated_at
+      `)
+      .run(id, name, role, `+${digits}`, chatId, JSON.stringify(aliases), workStart, workEnd, active ? 1 : 0, now);
+
+    const saved = this.getRosterMemberByChatId(chatId);
+    if (!saved) throw new Error('Failed to save roster member');
+    return saved;
+  }
+
+  private mapRosterRow(row: unknown): TeamRosterMember | undefined {
+    if (!isRecord(row) || typeof row.id !== 'string' || typeof row.name !== 'string' || typeof row.chat_id !== 'string') {
+      return undefined;
+    }
+    return {
+      id: row.id,
+      name: row.name,
+      role: typeof row.role === 'string' ? row.role : 'team',
+      phone: typeof row.phone === 'string' ? row.phone : `+${row.chat_id.replace(/@.*/, '')}`,
+      chatId: row.chat_id,
+      aliases: parseStringArray(row.aliases_json, []),
+      workStartHour: clampHour(row.work_start_hour, 9),
+      workEndHour: clampHour(row.work_end_hour, 21),
+      active: row.active !== 0,
+      updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
+    };
+  }
+
+  getRosterMemberByChatId(chatId: string): TeamRosterMember | undefined {
+    const row = this.db.query('SELECT * FROM team_roster WHERE chat_id = ?').get(chatId);
+    return this.mapRosterRow(row);
+  }
+
+  listRoster(activeOnly = false): TeamRosterMember[] {
+    const sql = activeOnly
+      ? 'SELECT * FROM team_roster WHERE active = 1 ORDER BY name ASC'
+      : 'SELECT * FROM team_roster ORDER BY name ASC';
+    const rows = this.db.query(sql).all();
+    const list: TeamRosterMember[] = [];
+    for (const row of rows) {
+      const mapped = this.mapRosterRow(row);
+      if (mapped) list.push(mapped);
+    }
+    return list;
+  }
+
+  deleteRosterMember(id: string): boolean {
+    const res = this.db.query('DELETE FROM team_roster WHERE id = ?').run(id);
+    return res.changes > 0;
+  }
+
+  resolveRosterMember(query: string): TeamRosterMember | undefined {
+    const q = query.trim().toLowerCase();
+    if (!q) return undefined;
+    const digits = normalizePhoneDigits(q);
+    const members = this.listRoster(true);
+    if (digits) {
+      const byPhone = members.find((m) => normalizePhoneDigits(m.phone) === digits);
+      if (byPhone) return byPhone;
+    }
+    return members.find((m) =>
+      m.name.toLowerCase() === q
+      || m.role.toLowerCase() === q
+      || m.aliases.some((a) => a.toLowerCase() === q)
+      || m.name.toLowerCase().includes(q)
+      || m.role.toLowerCase().includes(q)
+    );
+  }
+
+  upsertFollowUpThread(input: {
+    chatId: string;
+    employeeName?: string | null;
+    taskSummary: string;
+    ceoChatId: string;
+    nextNudgeAt?: number | null;
+  }, now = Date.now()): CeoFollowUpThread {
+    const settings = this.getSettings();
+    const firstIntervalMin = settings.nudgeIntervalsMinutes[0] ?? 180;
+    const defaultNextNudge = input.nextNudgeAt !== undefined
+      ? input.nextNudgeAt
+      : (settings.autoFollowUpEnabled ? now + firstIntervalMin * 60_000 : null);
+
+    this.db
+      .prepare(`
+        INSERT INTO ceo_followup_threads (
+          chat_id, employee_name, task_summary, ceo_chat_id, status, state,
+          nudge_count, next_nudge_at, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, 'active', 'pending', 0, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET
+          employee_name = COALESCE(excluded.employee_name, ceo_followup_threads.employee_name),
+          task_summary = excluded.task_summary,
+          ceo_chat_id = excluded.ceo_chat_id,
+          status = 'active',
+          state = 'pending',
+          nudge_count = 0,
+          next_nudge_at = excluded.next_nudge_at,
+          snoozed_until = NULL,
+          blocker_reason = NULL,
+          waiting_on_member_id = NULL,
+          updated_at = excluded.updated_at
+      `)
+      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, now, now);
+    const saved = this.getFollowUpThread(input.chatId);
+    if (!saved) throw new Error('Failed to persist follow-up thread');
+    return saved;
+  }
+
+  updateFollowUpThreadState(chatId: string, patch: {
+    status?: 'active' | 'completed';
+    state?: FollowUpThreadState;
+    etaAt?: number | null;
+    nudgeCount?: number;
+    nextNudgeAt?: number | null;
+    snoozedUntil?: number | null;
+    blockerReason?: string | null;
+    waitingOnMemberId?: string | null;
+    lastEmployeeReplyAt?: number | null;
+  }, now = Date.now()): CeoFollowUpThread | undefined {
+    const existing = this.getFollowUpThread(chatId);
+    if (!existing) return undefined;
+    const status = patch.status ?? existing.status;
+    const state = patch.state ?? existing.state;
+    const etaAt = patch.etaAt !== undefined ? patch.etaAt : existing.etaAt;
+    const nudgeCount = patch.nudgeCount ?? existing.nudgeCount;
+    const nextNudgeAt = patch.nextNudgeAt !== undefined ? patch.nextNudgeAt : existing.nextNudgeAt;
+    const snoozedUntil = patch.snoozedUntil !== undefined ? patch.snoozedUntil : existing.snoozedUntil;
+    const blockerReason = patch.blockerReason !== undefined ? patch.blockerReason : existing.blockerReason;
+    const waitingOnMemberId = patch.waitingOnMemberId !== undefined ? patch.waitingOnMemberId : existing.waitingOnMemberId;
+    const lastEmployeeReplyAt = patch.lastEmployeeReplyAt !== undefined ? patch.lastEmployeeReplyAt : existing.lastEmployeeReplyAt;
+
+    this.db.prepare(`
+      UPDATE ceo_followup_threads
+      SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
+          snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
+          last_employee_reply_at = ?, updated_at = ?
+      WHERE chat_id = ?
+    `).run(
+      status, state, etaAt, nudgeCount, nextNudgeAt,
+      snoozedUntil, blockerReason, waitingOnMemberId,
+      lastEmployeeReplyAt, now, chatId
+    );
+    return this.getFollowUpThread(chatId);
+  }
+
+  private mapFollowUpRow(row: unknown): CeoFollowUpThread | undefined {
+    if (!isRecord(row) || typeof row.chat_id !== 'string' || typeof row.task_summary !== 'string' || typeof row.ceo_chat_id !== 'string') {
+      return undefined;
+    }
+    const validStates: readonly FollowUpThreadState[] = [
+      'pending', 'replied', 'eta_committed', 'blocked', 'sick_snoozed', 'escalated', 'completed',
+    ];
+    const matchedState = validStates.find((s) => s === row.state);
+    const rawState: FollowUpThreadState = matchedState ?? (row.status === 'completed' ? 'completed' : 'pending');
+
+    return {
+      chatId: row.chat_id,
+      employeeName: typeof row.employee_name === 'string' ? row.employee_name : null,
+      taskSummary: row.task_summary,
+      ceoChatId: row.ceo_chat_id,
+      status: row.status === 'completed' ? 'completed' : 'active',
+      state: rawState,
+      etaAt: typeof row.eta_at === 'number' ? row.eta_at : null,
+      nudgeCount: typeof row.nudge_count === 'number' ? row.nudge_count : 0,
+      nextNudgeAt: typeof row.next_nudge_at === 'number' ? row.next_nudge_at : null,
+      snoozedUntil: typeof row.snoozed_until === 'number' ? row.snoozed_until : null,
+      blockerReason: typeof row.blocker_reason === 'string' ? row.blocker_reason : null,
+      waitingOnMemberId: typeof row.waiting_on_member_id === 'string' ? row.waiting_on_member_id : null,
+      lastEmployeeReplyAt: typeof row.last_employee_reply_at === 'number' ? row.last_employee_reply_at : null,
+      createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
+      updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
+    };
+  }
+
+  getFollowUpThread(chatId: string): CeoFollowUpThread | undefined {
+    const row = this.db
+      .query('SELECT * FROM ceo_followup_threads WHERE chat_id = ?')
+      .get(chatId);
+    return this.mapFollowUpRow(row);
+  }
+
+  pageFollowUps(status:'active'|'completed',offset:number,limit:number) {
+    const total=this.db.query<{n:number},[string]>('SELECT COUNT(*) AS n FROM ceo_followup_threads WHERE status=?').get(status)?.n??0;
+    const items=this.db.query('SELECT * FROM ceo_followup_threads WHERE status=? ORDER BY updated_at DESC, chat_id ASC LIMIT ? OFFSET ?')
+      .all(status,limit,offset).flatMap(row=>{const value=this.mapFollowUpRow(row);return value?[value]:[]});
+    return {items,total,nextOffset:offset+limit<total?offset+limit:null};
+  }
+
+  pageOpenConflicts(offset:number,limit:number) {
+    const total=this.db.query<{n:number},[]>("SELECT COUNT(*) AS n FROM team_conflicts WHERE status IN ('open','escalated_to_ceo')").get()?.n??0;
+    const items=this.db.query("SELECT * FROM team_conflicts WHERE status IN ('open','escalated_to_ceo') ORDER BY updated_at DESC,id ASC LIMIT ? OFFSET ?")
+      .all(limit,offset).flatMap(row=>{const value=this.mapConflictRow(row);return value?[value]:[]});
+    return {items,total,nextOffset:offset+limit<total?offset+limit:null};
+  }
+
+  listFollowUpThreads(limit = 20): CeoFollowUpThread[] {
+    const rows = this.db
+      .query('SELECT * FROM ceo_followup_threads ORDER BY updated_at DESC LIMIT ?')
+      .all(limit);
+    const threads: CeoFollowUpThread[] = [];
+    for (const row of rows) {
+      const mapped = this.mapFollowUpRow(row);
+      if (mapped) threads.push(mapped);
+    }
+    return threads;
+  }
+
+  createConflict(input: {
+    id?: string;
+    threadChatId: string;
+    peerChatId?: string | null;
+    summary: string;
+    status: TeamConflictStatus;
+    options?: Array<{ key: 'A' | 'B'; label: string }>;
+    resolution?: string | null;
+  }, now = Date.now()): TeamConflict {
+    const id = input.id?.trim() || `conflict_${crypto.randomUUID().slice(0, 8)}`;
+    const options = input.options ?? [];
+    this.db.prepare(`
+      INSERT INTO team_conflicts (id, thread_chat_id, peer_chat_id, summary, status, options_json, resolution, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      input.threadChatId,
+      input.peerChatId ?? null,
+      input.summary,
+      input.status,
+      JSON.stringify(options),
+      input.resolution ?? null,
+      now,
+      now
+    );
+    const saved = this.getConflict(id);
+    if (!saved) throw new Error('Failed to create conflict');
+    return saved;
+  }
+
+  private mapConflictRow(row: unknown): TeamConflict | undefined {
+    if (!isRecord(row) || typeof row.id !== 'string' || typeof row.thread_chat_id !== 'string' || typeof row.summary !== 'string') {
+      return undefined;
+    }
+    const status: TeamConflictStatus = row.status === 'auto_resolved' || row.status === 'escalated_to_ceo' || row.status === 'resolved'
+      ? row.status
+      : 'open';
+    return {
+      id: row.id,
+      threadChatId: row.thread_chat_id,
+      peerChatId: typeof row.peer_chat_id === 'string' ? row.peer_chat_id : null,
+      summary: row.summary,
+      status,
+      options: parseDecisionOptions(row.options_json),
+      resolution: typeof row.resolution === 'string' ? row.resolution : null,
+      createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
+      updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
+    };
+  }
+
+  getConflict(id: string): TeamConflict | undefined {
+    const row = this.db.query('SELECT * FROM team_conflicts WHERE id = ?').get(id);
+    return this.mapConflictRow(row);
+  }
+
+  listConflicts(limit = 20): TeamConflict[] {
+    const rows = this.db.query('SELECT * FROM team_conflicts ORDER BY updated_at DESC LIMIT ?').all(limit);
+    const list: TeamConflict[] = [];
+    for (const row of rows) {
+      const mapped = this.mapConflictRow(row);
+      if (mapped) list.push(mapped);
+    }
+    return list;
+  }
+
+  resolveConflict(id: string, status: TeamConflictStatus, resolution: string, now = Date.now()): TeamConflict | undefined {
+    this.db.prepare('UPDATE team_conflicts SET status = ?, resolution = ?, updated_at = ? WHERE id = ?')
+      .run(status, resolution, now, id);
+    return this.getConflict(id);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

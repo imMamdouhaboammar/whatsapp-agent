@@ -6,6 +6,7 @@ import type {AutonomousOperator} from './autonomous-operator';
 import type {InboundPlanner} from './inbound-planner';
 import type {JevRouteRequest, RoutingDecision} from '../ai/model-router';
 import type {SalesAgent} from '../sales/sales-agent';
+import type {CeoCommandHandler} from './team-coordinator/executive/ceo-command-handler';
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
 
@@ -17,6 +18,7 @@ type CoordinatorDependencies={
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
   salesAgent?:Pick<SalesAgent,'shouldHandleTurn'|'handleTurn'>;
+  ceoCommand?:Pick<CeoCommandHandler,'tryHandle'>;
   brandId?:string;
   enabled:boolean;
   router?:(input:JevRouteRequest)=>Promise<RoutingDecision>;
@@ -89,6 +91,14 @@ export class AgentTurnCoordinator {
     }
   }
   private async process(message:ChatMessage):Promise<DecisionResult>{
+    if (this.deps.ceoCommand && !message.isFromMe && (message.type === 'text' || message.type === 'audio') && message.text.trim()) {
+      try {
+        const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
+        if (ceoDecision) return ceoDecision;
+      } catch {
+        // Non-executive or failed parse falls through to normal chat handling.
+      }
+    }
     const activeMode=this.deps.memory.getChat(message.chatId)?.agentMode??'autopilot';
     if(this.deps.planner&&activeMode==='autopilot'&&!message.isFromMe&&message.type==='text'&&
        !message.chatId.endsWith('@g.us')){

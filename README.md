@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay.
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 20 tools (19 standalone tools plus a 20th funnel tool when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations. There is no HTTP MCP endpoint.
+- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 115 tools (19 standalone tools plus a 20th funnel tool when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations. There is no HTTP MCP endpoint.
 - **Persistence and migration**: Chat, draft and capability runtime stores currently use SQLite WAL. PostgreSQL migration/import tooling and an optional PostgreSQL-backed learning-memory store exist; the complete runtime cutover is pending. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
 - **Web cockpit**: React 19 interface with Tailwind CSS, bilingual layout (Arabic RTL and English LTR), real-time Server-Sent Events (SSE), Brand Brain manager, and token-gated access.
 
@@ -124,30 +124,125 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The standalone runner registers these 19 tools. `whatsapp_funnel_scatter_gather` is registered only when a funnel engine is passed to `createWhatsAppMcpServer`, which the standalone runner does not do.
+The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`).
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `whatsapp_list_chats` | `limit?: number, unreadOnly?: boolean` | List active conversations, contact names, unread message counts, and current agent modes. |
-| `whatsapp_get_messages` | `chatId: string, limit?: number` | Retrieve message history, timestamps, sender IDs, and voice note transcriptions. |
-| `whatsapp_send_message` | `chatId: string, text: string, replyToMessageId?: string, mutationId?: string` | Send a WhatsApp message with simulated human typing cadence. Reuse the same `mutationId` when retrying so the send is not duplicated. |
-| `whatsapp_send_reaction` | `chatId: string, messageId: string, emoji: string` | Send an emoji reaction to a specific message. |
-| `whatsapp_get_status` | *(none)* | Inspect companion socket connection status, phone number, and pending drafts. |
-| `whatsapp_set_chat_mode` | `chatId: string, mode: "autopilot" \| "copilot" \| "human"` | Set agent operation mode for a specific conversation. |
-| `whatsapp_approve_draft` | `draftId: string, editedText?: string` | Approve and dispatch a pending copilot draft reply. |
-| `whatsapp_manage_memory` | `chatId: string, action: string, content?: string, index?: number` | Inspect, save, or delete long-term contact preferences with credential filtering. |
-| `whatsapp_set_chat_style` | `chatId: string, style: string` | Configure tone: `professional`, `casual`, `playful`, `assertive`, or `empathetic`. |
-| `whatsapp_search_chat_memory` | `chatId: string, query: string, limit?: number` | Search one chat in raw messages and summarized historical folds. |
-| `whatsapp_get_chat_folds` | `chatId: string, tier?: number` | List historical session, milestone, and archival fold summaries for one chat. |
-| `whatsapp_get_context_status` | `chatId: string` | Retrieve real-time dynamic context window status, token usage, compression ratio, active folds count per tier, and pruning recommendations. |
-| `whatsapp_compress_context_now` | `chatId: string` | Trigger immediate active context pruning and hierarchical folding for a chat. |
-| `whatsapp_decompress_fold` | `chatId: string, foldId: string, aroundMessageId?: string, offset?: number, limit?: number` | Inspect the raw messages behind a fold, or one message with two neighbors on each side. |
+| `whatsapp_list_chats` | `limit?: number`, `unreadOnly?: boolean` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. |
+| `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
+| `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
+| `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
+| `whatsapp_consolidate_memory` | `scopeId: string`, `text: string`, `scope?: string`, `category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
+| `whatsapp_get_memory_graph` | `scopeId: string`, `query: string`, `depth?: number` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. |
+| `whatsapp_get_chat_folds` | `chatId: string`, `tier?: number` | List historical session, milestone, and archival fold summaries for one chat. |
+| `whatsapp_get_context_status` | `chatId: string` | Retrieve real-time Dynamic Context Window and Active Context Pruning (ACP) budget status, token usage, compression ratio, active folds count per tier, and pruning recommendations. |
+| `whatsapp_compress_context_now` | `chatId: string` | Trigger immediate active context pruning and hierarchical folding for a chat to reclaim context window headroom. |
+| `whatsapp_decompress_fold` | `chatId: string`, `foldId: string`, `aroundMessageId?: string`, `offset?: number`, `limit?: number` | Inspect raw messages behind a fold; optionally inspect only a referenced message and two neighbors on each side. |
+| `whatsapp_send_message` | `chatId: string`, `text: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. |
+| `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
+| `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
+| `whatsapp_set_chat_mode` | `chatId: string`, `mode: string` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). |
+| `whatsapp_approve_draft` | `draftId: string`, `editedText?: string` | Approve and send a pending AI moderator draft reply to the contact. |
+| `whatsapp_manage_memory` | `chatId: string`, `action: string`, `content?: string`, `index?: number` | Manage explicit contact facts, preferences, and long-term memory (save, list, delete by index, or clear). Intercepts and rejects credentials. |
+| `whatsapp_set_chat_style` | `chatId: string`, `style: string` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. |
 | `whatsapp_get_current_time` | `timezone?: string` | Get the authoritative current system date, time, day of week, and timezone for real-time temporal grounding. |
-| `whatsapp_check_temporal_freshness` | `prompt: string, timezone?: string, mode?: string` | Classify a message or query into `STATIC`, `VERSIONED`, `VOLATILE`, or `LIVE` freshness class and build a `TemporalEnvelope`. |
-| `whatsapp_search_enterprise_memory` | `scopeId: string, query: string, scope?: string, limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
-| `whatsapp_consolidate_memory` | `scopeId: string, text: string, scope?: string, category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
-| `whatsapp_get_memory_graph` | `scopeId: string, query: string, depth?: number` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. |
-| `whatsapp_funnel_scatter_gather` | `method: string, payload?: object, queryParams?: object, timeoutMs?: number` | Execute concurrent scatter-gather dispatch across external systems with circuit-breaking. Only registered when the funnel engine is configured. |
+| `whatsapp_check_temporal_freshness` | `prompt: string`, `timezone?: string`, `mode?: string` | Classify a message or query into STATIC, VERSIONED, VOLATILE, or LIVE freshness class and build a TemporalEnvelope. |
+| `whatsapp_get_crm_overview` | *(none)* | Get CRM KPIs: contact counts by stage, tags, quick replies, active automations, API keys, and webhook delivery stats. |
+| `whatsapp_list_quick_replies` | *(none)* | List saved quick-reply snippets with shortcuts and usage counts. |
+| `whatsapp_create_quick_reply` | `title: string`, `contentText: string`, `shortcut?: string`, `category?: string` | Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables. |
+| `whatsapp_list_tags` | *(none)* | List all CRM contact tags. |
+| `whatsapp_manage_contact_tags` | `chatId: string`, `tags: array`, `mode?: string` | Add or replace CRM tags on a WhatsApp contact. |
+| `whatsapp_list_automations` | *(none)* | List deterministic keyword/event CRM automation rules and their run counts. |
+| `whatsapp_toggle_automation` | `id: string`, `enabled: boolean` | Enable or disable a CRM automation rule by id. |
+| `whatsapp_audit_key_transparency` | `allowFallback?: boolean` | Audit WhatsApp E2EE Key Transparency log via Cloudflare Plexi (whatsapp.key-transparency.v1). |
+| `whatsapp_check_reply_window` | `chatId: string` | Check Meta 24-hour Customer Service Window eligibility for a WhatsApp chat. |
+| `whatsapp_get_usage_summary` | `accountId?: string` | Inspect AI token usage and micro-USD cost ledger summary. |
+| `whatsapp_query_sql_readonly` | `sql: string`, `maxRows?: number` | Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. |
+| `whatsapp_funnel_scatter_gather` | `method: string`, `payload?: object`, `queryParams?: object`, `timeoutMs?: number` | Execute concurrent scatter-gather or hedged race dispatch across multiple external APIs/ERPs/CRMs with automatic circuit breaking and telemetry receipt. |
+| `whatsapp_get_persona_settings` | *(none)* | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. |
+| `whatsapp_update_persona_settings` | `persona?: object`, `policy?: object` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, policy.defaultAction, policy.minConfidence, policy.rules). |
+| `whatsapp_design_voice_ai` | `description: string` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. |
+| `whatsapp_create_designed_voice` | `name: string`, `description: string`, `baseVoice?: string` | Create a custom designed voice profile via the configured voice synthesizer. |
+| `whatsapp_connect_whatsapp` | `pairingPhoneNumber?: string`, `refresh?: boolean` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). |
+| `whatsapp_disconnect_whatsapp` | `clearSession?: boolean` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. |
+| `whatsapp_get_runtime_capabilities` | *(none)* | Inspect runtime profile, transport mode, enabled capability matrix, and persisted delivery diagnostics. |
+| `whatsapp_simulate_reply` | `text: string`, `senderName?: string` | Simulate how the AI moderator would respond to a test message in dry-run mode without sending or saving to live chats. |
+| `whatsapp_list_drafts` | *(none)* | List all pending AI reply drafts waiting for approval or rejection. |
+| `whatsapp_reject_draft` | `draftId: string` | Reject a pending AI draft and record moderation feedback for continuous learning. |
+| `whatsapp_retry_send_intent` | `intentId: string` | Retry a failed or uncertain outbound WhatsApp send intent. |
+| `whatsapp_delete_chat` | `chatId: string` | Delete a chat and its stored records. |
+| `whatsapp_clear_chat_messages` | `chatId: string` | Clear all messages inside a specific WhatsApp chat. |
+| `whatsapp_get_contact_dossier` | `chatId: string` | Retrieve the structured contact dossier (name, stage, facts, commitments). |
+| `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). |
+| `whatsapp_get_predictive_scores` | `limit?: number` | List predictive lead-buy and churn-risk scores across contacts. |
+| `whatsapp_recompute_predictive_scores` | `queueDrafts?: boolean` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. |
+| `whatsapp_get_learning_state` | *(none)* | Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs. |
+| `whatsapp_add_learning_rule` | `rule: string` | Add a permanent enforced rule to the AI learning workbook. |
+| `whatsapp_trigger_reflection` | `chatId?: string` | Trigger offline learning reflection on a specific chatId or sweep all cold threads. |
+| `whatsapp_compact_learning` | *(none)* | Compact and distill the continuous learning workbook rules. |
+| `whatsapp_get_rsi_status` | `brandId?: string` | Get Recursive Self-Improvement (RSI) generations, recent transitions, and JEPA OPF diagnostics. |
+| `whatsapp_rollback_rsi_generation` | `brandId?: string`, `generationId: number` | Roll back an RSI generation by generationId. |
+| `whatsapp_search_learning_harness` | `query?: string`, `chatId?: string` | Search or list entries in the dual-memory learning harness store. |
+| `whatsapp_list_crm_contacts` | `stage?: string`, `tag?: string`, `search?: string` | List CRM contacts with stage, tags, dossier facts/commitments, and predictive scores. |
+| `whatsapp_update_contact_stage` | `chatId: string`, `stage: string` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). |
+| `whatsapp_create_tag` | `name: string`, `color?: string` | Create a CRM tag (or return existing tag with same name). |
+| `whatsapp_delete_tag` | `tagId: string` | Delete a CRM tag by ID. |
+| `whatsapp_update_quick_reply` | `id: string`, `shortcut?: string`, `title?: string`, `body?: string`, `category?: string` | Update an existing CRM quick-reply template. |
+| `whatsapp_delete_quick_reply` | `id: string` | Delete a CRM quick-reply template by ID. |
+| `whatsapp_render_quick_reply` | `id: string`, `chatId?: string`, `variables?: object` | Render a CRM quick-reply template with contact/custom variables without sending it. |
+| `whatsapp_create_automation` | `name: string`, `triggerType: string`, `triggerConfig?: object`, `actions: array`, `enabled?: boolean`, `cooldownSeconds?: number` | Create a CRM keyword/event automation rule. |
+| `whatsapp_delete_automation` | `id: string` | Delete a CRM automation rule by ID. |
+| `whatsapp_list_webhooks` | *(none)* | List configured CRM outbound webhook endpoints. |
+| `whatsapp_create_webhook` | `url: string`, `events: array` | Register a new CRM outbound webhook endpoint (returns signing secret once on creation). |
+| `whatsapp_delete_webhook` | `id: string` | Delete a CRM outbound webhook endpoint by ID. |
+| `whatsapp_get_webhook_deliveries` | `id: string`, `limit?: number` | Inspect recent delivery logs for a CRM webhook endpoint. |
+| `whatsapp_list_api_keys` | *(none)* | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). |
+| `whatsapp_create_api_key` | `name: string`, `scopes: array` | Create a scoped CRM API key. |
+| `whatsapp_delete_api_key` | `id: string` | Revoke and delete a scoped CRM API key by ID. |
+| `whatsapp_list_broadcasts` | `limit?: number` | List WhatsApp broadcast campaigns with status and delivery counts. |
+| `whatsapp_get_broadcast` | `id: string` | Get details, delivery stats, and recipients for a specific broadcast campaign. |
+| `whatsapp_preview_broadcast_audience` | `filter?: object`, `audiencePrompt?: string` | Preview matching recipients for a broadcast audience filter or natural-language audience prompt. |
+| `whatsapp_create_broadcast` | `name: string`, `goal: string`, `richContent: object`, `audienceFilter?: object`, `audiencePrompt?: string`, `permissionConfirmed?: boolean` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. |
+| `whatsapp_control_broadcast` | `id: string`, `action: string` | Approve, pause, or cancel a broadcast campaign. |
+| `whatsapp_tick_broadcast_followups` | *(none)* | Run a follow-up check tick for active broadcast campaigns. |
+| `whatsapp_get_sales_config` | `brandId?: string` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, valueProposition, guaranteeStatement). |
+| `whatsapp_update_sales_config` | `brandId?: string`, `enabled?: boolean`, `personaStyle?: string`, `dialect?: string`, `maxDiscountPct?: number`, `requireApprovalAboveCents?: number`, `autoFollowUpHours?: number`, `valueProposition?: string`, `guaranteeStatement?: string` | Update Sales Agent playbook configuration for a brand. |
+| `whatsapp_list_sales_catalog` | `brandId?: string`, `query?: string` | List or search products in the brand sales catalog. |
+| `whatsapp_upsert_sales_product` | `brandId?: string`, `sku: string`, `name: string`, `category?: string`, `priceCents: number`, `currency?: string`, `stockCount: number`, `description?: string` | Create or update a product in the brand sales catalog. |
+| `whatsapp_delete_sales_product` | `brandId?: string`, `sku: string` | Delete a product from the brand sales catalog by SKU. |
+| `whatsapp_get_sales_pipeline` | `brandId?: string` | Get active sales deals and pipeline metrics for a brand. |
+| `whatsapp_simulate_sales` | `brandId?: string`, `text: string`, `contactId?: string` | Simulate a dry-run Sales Agent turn for a prospect message. |
+| `whatsapp_list_brand_sources` | `brandId?: string` | List BrandBrain knowledge sources configured for a brand. |
+| `whatsapp_add_brand_source` | `brandId?: string`, `title: string`, `content: string`, `type?: string`, `authority?: string`, `locale?: string` | Ingest a knowledge source (text, faq, csv) into BrandBrain. |
+| `whatsapp_delete_brand_source` | `brandId?: string`, `sourceId: string` | Retire/delete a BrandBrain knowledge source by ID. |
+| `whatsapp_retrieve_brand_knowledge` | `brandId?: string`, `question: string`, `limit?: number` | Query BrandBrain knowledge base for grounded evidence answering a question. |
+| `whatsapp_list_brand_conflicts` | `brandId?: string` | List detected knowledge conflicts in BrandBrain. |
+| `whatsapp_list_agent_tools` | `brandId?: string` | List registered BrandBrain / Harness tools available to the internal autonomous agent. |
+| `whatsapp_connect_google_sheets` | `brandId?: string`, `sheetId: string`, `gid?: string` | Connect a Google Sheet inventory source to BrandBrain for a brand. |
+| `whatsapp_run_agent_plan` | `brandId?: string`, `contactId: string`, `goal: string`, `context?: object` | Run the bounded autonomous agent planner for a customer contact goal. |
+| `whatsapp_get_brand_quality` | `brandId?: string` | Get BrandBrain quality evaluation summary and metrics. |
+| `whatsapp_context_find` | `query: string`, `chatId?: string`, `brandId?: string`, `domains?: array`, `level?: number`, `limit?: number`, `eventsTimeDecayProtection?: boolean` | Search tiered WhatsApp context (memories, folds, experiences) with category-aware time-decay and hotness scoring. |
+| `whatsapp_context_inspect` | `uri: string`, `level?: number` | Load L0 abstract, L1 overview, or L2 full detail for a ctx:// virtual context URI. |
+| `whatsapp_plan_retrieval` | `messageText: string`, `hasQuotedReply?: boolean` | Run the zero-LLM Turn Intent & Retrieval Planner on a WhatsApp message to inspect whether retrieval triggers and which typed queries are planned. |
+| `whatsapp_experience_recall` | `query: string`, `intent?: string`, `brandId?: string`, `limit?: number` | Recall proven past Agent Evolution cases/experiences weighted by empirical outcome success rate. |
+| `whatsapp_experience_stats` | `experienceUri: string`, `brandId?: string`, `limit?: number` | Get linked trajectories and 5-outcome distribution (success/partial/failed/escalated/corrected) for an experience URI. |
+| `whatsapp_memory_history` | `scopeId: string`, `scope?: string`, `memoryId?: string`, `brandId?: string`, `limit?: number` | Read immutable provenance audit history (ADD/UPDATE/DELETE) for enterprise memories in a scope. |
+| `whatsapp_memory_search_federated` | `query: string`, `targets: array`, `brandId?: string`, `limit?: number` | Federated multi-scope hybrid retrieval with salience decay across contact, chat, agent, and brand scopes. |
+| `whatsapp_memory_smart_search` | `query: string`, `chatId?: string`, `brandId?: string`, `domains?: array`, `level?: number`, `limit?: number`, `diversityMMR?: boolean` | Bilingual query expansion + Reciprocal Rank Fusion (RRF) + MMR diversity search across tiered memories, folds, and experiences. |
+| `whatsapp_memory_consolidate` | `brandId?: string`, `dedupThreshold?: number`, `maxAgeDays?: number` | Consolidate ExperienceLedger: deduplicate near-identical cases, flag stale entries, and detect semantic contradictions. |
+| `whatsapp_task_switch` | `action: string`, `brandId?: string`, `taskId?: string`, `fromTaskId?: string`, `toTaskId?: string`, `title?: string`, `description?: string`, `chatId?: string`, `assigneeId?: string`, `assigneeName?: string`, `priority?: string`, `summary?: string`, `nextStep?: string`, `contextUris?: array` | Claim tasks, pause with context checkpoint and switch to another task, resume, or view ready queue. |
+| `whatsapp_chat_initiate` | `chatId: string`, `recipientName?: string`, `purpose: string`, `goal: string`, `initialMessage: string`, `linkedTaskId?: string`, `brandId?: string` | Proactively open a WhatsApp conversation with a contact or team member with anti-spam cooldown and goal tracking. |
+| `whatsapp_team_consensus` | `action: string`, `topic?: string`, `options?: array`, `eligibleVoters?: array`, `quorumRatio?: number`, `proposalId?: string`, `voterChatId?: string`, `optionKey?: string`, `reason?: string`, `requiredCapabilities?: array` | Manage team consensus proposals, cast weighted votes, recommend assignees, or detect circular deadlocks. |
+| `whatsapp_get_ceo_settings` | *(none)* | Get CEO Executive Autopilot settings, active follow-up threads, team roster, and conflicts. |
+| `whatsapp_update_ceo_settings` | `settings: object` | Update CEO Executive Autopilot settings (ceoPhone, executionMode, autoFollowUpEnabled, quietStartHour, quietEndHour, nudgeIntervalsMinutes, digestTimes). |
+| `whatsapp_get_workspace_stats` | *(none)* | Get workspace database storage statistics, connection state, and transport mode. |
+| `whatsapp_clean_workspace` | *(none)* | Clean temporary workspace caches and vacuum the SQLite database. |
+| `whatsapp_reset_workspace` | `target: string`, `confirm: boolean` | Reset a specific workspace data scope (cache, drafts, learning, memories, chats, session, or all). Requires confirm: true. |
+| `whatsapp_list_funnel_methods` | *(none)* | List registered Fable Funnel scatter-gather methods and stats. |
+| `whatsapp_reset_funnel_circuit_breaker` | `targetId: string` | Reset a tripped circuit breaker for a Fable Funnel target. |
+| `whatsapp_list_external_mcp` | *(none)* | List connected external MCP servers and their available tools. |
+| `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object` | Invoke a tool on a connected external MCP server by namespacedName. |
+| `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
 
 ## Command-line interface
 

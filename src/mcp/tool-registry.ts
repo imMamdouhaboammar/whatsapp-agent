@@ -1,0 +1,130 @@
+import type { AudioTranscriber } from '../ai/audio-transcriber';
+import type { ModeratorAgent } from '../ai/moderator-agent';
+import type { AiUsageLedger } from '../ai/usage-ledger';
+import type { VoiceSynthesizer } from '../ai/voice-synthesizer';
+import type { VoiceDesignPlan } from '../ai/voice-design-planner';
+import type { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
+import type { CapabilityEngine } from '../agent/capabilities-api';
+import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import type { DualMemoryManager } from '../domain/learning-memory';
+import type { MemoryStore } from '../domain/memory-store';
+import type { ReflectionEngine } from '../ai/reflection-engine';
+import type { ReflectionWorker } from '../agent/reflection-worker';
+import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
+import type { RsiLedger } from '../domain/rsi-ledger';
+import type { JepaWorldModel } from '../ai/jepa-world-model';
+import type { SendIntentService } from '../domain/send-intent-service';
+import type { FableFunnelEngine } from '../funnel';
+import type { DiagnosticsCore } from '../observability/diagnostics-core';
+import type { AiTrafficRadar } from '../server/ai-traffic-radar';
+import type { SSEBroadcaster } from '../server/sse';
+import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
+import type { McpClientManager } from './client-manager';
+import { isRecord } from './records';
+
+export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote'>>;
+
+export interface McpToolContext {
+  memoryStore: MemoryStore;
+  whatsappClient: McpToolTransport;
+  moderatorAgent: ModeratorAgent;
+  getDelivery: () => SendIntentService;
+  audioTranscriber?: AudioTranscriber;
+  voiceSynthesizer?: VoiceSynthesizer;
+  voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
+  funnelEngine?: Pick<FableFunnelEngine, 'dispatch'> & Partial<Pick<FableFunnelEngine, 'registry' | 'getCircuitBreakerStats' | 'resetCircuitBreaker'>>;
+  mcpClientManager?: McpClientManager;
+  usageLedger?: AiUsageLedger;
+  trafficRadar?: AiTrafficRadar;
+  dualMemoryManager?: DualMemoryManager;
+  reflectionWorker?: ReflectionWorker;
+  reflectionEngine?: ReflectionEngine;
+  rsiLedger?: RsiLedger;
+  rsiOrchestrator?: RsiCycleOrchestrator;
+  jepaWorldModel?: JepaWorldModel;
+  broadcastOrchestrator?: BroadcastOrchestrator;
+  ceoSettings?: CeoExecutiveSettingsStore;
+  capabilities?: CapabilityEngine;
+  diagnostics?: DiagnosticsCore;
+  sse?: Pick<SSEBroadcaster, 'broadcast'>;
+  transportMode?: 'baileys' | 'meta-cloud';
+  runtimeProfile?: string;
+  capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
+  dataDir?: string;
+  readOnly?: boolean;
+}
+
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly?: boolean;
+  annotations?: McpToolAnnotations;
+  handler: (args: Record<string, unknown>, ctx: McpToolContext) => Promise<unknown>;
+}
+
+export function requiredString(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+  return value;
+}
+
+export function optionalString(value: unknown, field: string): string | undefined {
+  return value === undefined ? undefined : requiredString(value, field);
+}
+
+export function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`${field} must be a boolean`);
+  return value;
+}
+
+export function optionalNumber(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${field} must be a finite number`);
+  return value;
+}
+
+export function optionalRecord(value: unknown, field: string): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error(`${field} must be a JSON object`);
+  return value;
+}
+
+export function requireService<T>(value: T | undefined | null, label: string): T {
+  if (value === undefined || value === null) {
+    throw new Error(`${label} is not configured in this runtime`);
+  }
+  return value;
+}
+
+export function resolveBrandId(value: unknown): string {
+  const brandId = optionalString(value, 'brandId')?.trim() || 'default';
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(brandId)) {
+    throw new Error('brandId must be 1-64 alphanumeric, underscore, or hyphen characters');
+  }
+  return brandId;
+}
+
+export async function canonicalizeChatId(ctx: McpToolContext, chatId: string): Promise<string> {
+  if (ctx.whatsappClient.canonicalizeJid) {
+    return ctx.whatsappClient.canonicalizeJid(chatId);
+  }
+  return chatId;
+}
+
+export function jsonContent(payload: unknown) {
+  return {
+    content: [{
+      type: 'text' as const,
+      text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)
+    }]
+  };
+}

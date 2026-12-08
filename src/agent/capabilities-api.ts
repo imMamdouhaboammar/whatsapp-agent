@@ -1,4 +1,5 @@
 import type {Hono, Context, Next} from 'hono';
+import { isAppOpenLocal, isAppOwnerSession } from '../server/dashboard-auth';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {join} from 'node:path';
 import {BrandKnowledgeStore} from './brand-knowledge';
@@ -21,6 +22,9 @@ import {
   registerSalesRoutes,
   registerSalesTools
 } from '../sales';
+import { registerOfferLabTools } from './harness-tools';
+import { registerRufloHarnessTools } from './ruflo-harness-tools';
+import { TaskSwitchEngine } from './task-switch-engine';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -49,6 +53,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const quality=new QualityLoop({dbPath:path('agent-quality.sqlite')});
  const salesCatalog=new SalesCatalogStore({dbPath:path('sales-catalog.sqlite')});
  const salesPipeline=new SalesPipelineStore({dbPath:path('sales-pipeline.sqlite')});
+ const taskEngine=new TaskSwitchEngine({dbPath:path('task-claims.sqlite')});
  const documents=new DocumentExtractionService();
  const registry=new ToolRegistry(journal);
  const webScout=model ? new WebScout(model) : undefined;
@@ -56,6 +61,8 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
  const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups}) : undefined;
  registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups});
+ registerOfferLabTools(registry,'default');
+ registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
   const provider=new GoogleSheetsInventory({sheetId,gid});
   registry.register(brandId,{name:'inventory.lookup',kind:'read',scope:'inventory:read',
@@ -67,14 +74,18 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
  return {knowledge,journal,connectors,customers,followups,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
-  close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();}
+  close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();taskEngine.close();}
  };
 }
 export type CapabilityEngine=ReturnType<typeof createCapabilities>;
 
 export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine, token:string) {
  const auth=async(c:Context,next:Next)=>{
-  if(!token)return c.json({error:'Owner token is not configured'},503);
+  if(isAppOwnerSession(app,c)){await next();return undefined;}
+  if(!token){
+   if(isAppOpenLocal(app) && (c.req.method==='GET'||c.req.method==='HEAD'||c.req.method==='OPTIONS')){await next();return undefined;}
+   return c.json({error:'Owner token is not configured'},503);
+  }
   const provided=c.req.header('x-agent-owner-token')??'';
   if(!provided || !timingSafeEqual(digest(provided),digest(token)))return c.json({error:'Unauthorized'},401);
   await next();

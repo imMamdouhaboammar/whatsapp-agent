@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
+import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
 
 export interface TeamCoordinatorExecutiveRoutesConfig {
@@ -12,6 +13,9 @@ export interface TeamCoordinatorExecutiveRoutesConfig {
 }
 
 const PREFIX = '/api/team-coordinator/v1/executive';
+const validPhone = (value: string) => /^[+]?\d[\d ()-]*$/.test(value.trim()) && value.replace(/\D/g, '').replace(/^00/, '').length >= 8 && value.replace(/\D/g, '').replace(/^00/, '').length <= 15;
+const validHour = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23;
+
 
 export function registerTeamCoordinatorExecutiveRoutes(
   app: Hono,
@@ -58,5 +62,194 @@ export function registerTeamCoordinatorExecutiveRoutes(
       actorId: body.actorId,
     });
     return c.json({ ok: true, memoryId }, 200);
+  });
+}
+
+function pageQuery(c: Context, withStatus: boolean) {
+  const params = new URL(c.req.url).searchParams;
+  const keys = [...params.keys()];
+  if (new Set(keys).size !== keys.length || keys.some(k => !['limit', 'offset', ...(withStatus ? ['status'] : [])].includes(k))) return undefined;
+  const offset = params.get('offset') ?? '0', limit = params.get('limit') ?? '20';
+  if (!/^\d{1,8}$/.test(offset) || ! /^(?:[1-9]|1[0-9]|20)$/.test(limit)) return undefined;
+  return { offset: Number(offset), limit: Number(limit) };
+}
+
+export function registerCeoExecutiveSettingsRoutes(
+  app: Hono,
+  isVerifiedOwner: (c: Context) => boolean | Promise<boolean>,
+  store?: CeoExecutiveSettingsStore,
+): void {
+  const guard = async (c: Context): Promise<Response | undefined> => {
+    if (!await isVerifiedOwner(c)) return c.json({ error: 'unauthorized' }, 401);
+    if (!store) return c.json({ error: 'disabled' }, 503);
+    return undefined;
+  };
+  app.get(`${PREFIX}/followups`,async c=>{
+    const denied=await guard(c);if(denied||!store)return denied;
+    c.header('Cache-Control','no-store');
+    const page=pageQuery(c,true),status=c.req.query('status');
+    if(!page||(status!=='active'&&status!=='completed'))return c.json({error:'invalid_page'},400);
+    return c.json(store.pageFollowUps(status,page.offset,page.limit));
+  });
+  app.get(`${PREFIX}/conflict-page`,async c=>{
+    const denied=await guard(c);if(denied||!store)return denied;
+    c.header('Cache-Control','no-store');
+    const page=pageQuery(c,false);
+    if(!page)return c.json({error:'invalid_page'},400);
+    return c.json(store.pageOpenConflicts(page.offset,page.limit));
+  });
+
+  app.get(`${PREFIX}/ceo-settings`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    return c.json({
+      ...store.getSettings(),
+      activeThreads: store.listFollowUpThreads(),
+      roster: store.listRoster(),
+      conflicts: store.listConflicts(),
+    }, 200);
+  });
+
+  app.put(`${PREFIX}/ceo-settings`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body)) return c.json({ error: 'invalid_request' }, 400);
+    const ceoPhone = body.ceoPhone === null || typeof body.ceoPhone === 'string' ? body.ceoPhone : undefined;
+    const executionMode = body.executionMode === 'approval' || body.executionMode === 'direct'
+      ? body.executionMode
+      : undefined;
+    if (body.ceoPhone !== undefined && ceoPhone === undefined) {
+      return c.json({ error: 'invalid_ceo_phone' }, 400);
+    }
+    if (body.executionMode !== undefined && executionMode === undefined) {
+      return c.json({ error: 'invalid_execution_mode' }, 400);
+    }
+    if (typeof ceoPhone === 'string' && ceoPhone.trim() && !validPhone(ceoPhone)) return c.json({ error: 'invalid_ceo_phone' }, 400);
+    if ((body.autoFollowUpEnabled !== undefined && typeof body.autoFollowUpEnabled !== 'boolean') ||
+        (body.quietStartHour !== undefined && !validHour(body.quietStartHour)) ||
+        (body.quietEndHour !== undefined && !validHour(body.quietEndHour)) ||
+        (body.nudgeIntervalsMinutes !== undefined && (!Array.isArray(body.nudgeIntervalsMinutes) ||
+          body.nudgeIntervalsMinutes.length < 1 || body.nudgeIntervalsMinutes.length > 5 ||
+          !body.nudgeIntervalsMinutes.every(n => typeof n === 'number' && Number.isInteger(n) && n >= 5 && n <= 10080))) ||
+        (body.digestTimes !== undefined && (!Array.isArray(body.digestTimes) || body.digestTimes.length < 1 ||
+          body.digestTimes.length > 6 || !body.digestTimes.every(t => typeof t === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t.trim()))))) {
+      return c.json({ error: 'invalid_schedule' }, 400);
+    }
+    const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
+    const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
+    const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
+    const nudgeIntervalsMinutes = Array.isArray(body.nudgeIntervalsMinutes)
+      ? body.nudgeIntervalsMinutes.filter((n): n is number => typeof n === 'number')
+      : undefined;
+    const digestTimes = Array.isArray(body.digestTimes)
+      ? body.digestTimes.filter((s): s is string => typeof s === 'string')
+      : undefined;
+
+    try {
+      const updated = store.updateSettings({
+        ceoPhone,
+        executionMode,
+        autoFollowUpEnabled,
+        quietStartHour,
+        quietEndHour,
+        nudgeIntervalsMinutes,
+        digestTimes,
+      });
+      return c.json({
+        ...updated,
+        activeThreads: store.listFollowUpThreads(),
+        roster: store.listRoster(),
+        conflicts: store.listConflicts(),
+      }, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'invalid_ceo_phone' }, 400);
+    }
+  });
+
+  app.get(`${PREFIX}/roster`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    return c.json({ roster: store.listRoster() }, 200);
+  });
+
+  app.put(`${PREFIX}/roster`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || typeof body.name !== 'string' || typeof body.phone !== 'string' || !validPhone(body.phone)) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const member = store.upsertRosterMember({
+        id: typeof body.id === 'string' ? body.id : undefined,
+        name: body.name,
+        role: typeof body.role === 'string' ? body.role : 'team',
+        phone: body.phone,
+        aliases: Array.isArray(body.aliases) ? body.aliases.filter((a): a is string => typeof a === 'string') : undefined,
+        workStartHour: typeof body.workStartHour === 'number' ? body.workStartHour : undefined,
+        workEndHour: typeof body.workEndHour === 'number' ? body.workEndHour : undefined,
+      });
+      return c.json({ member, roster: store.listRoster() }, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'invalid_roster_member' }, 400);
+    }
+  });
+
+  app.delete(`${PREFIX}/roster/:id`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const deleted = store.deleteRosterMember(c.req.param('id'));
+    return deleted ? c.json({ ok: true, roster: store.listRoster() }, 200) : c.json({ error: 'not_found' }, 404);
+  });
+
+  app.post(`${PREFIX}/followups/:chatId/snooze`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const chatId = c.req.param('chatId');
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!isRecord(body) || (body.hours !== undefined && (typeof body.hours !== 'number' || !Number.isInteger(body.hours) || body.hours < 1 || body.hours > 168))) return c.json({ error: 'invalid_snooze_hours' }, 400);
+    const hours = typeof body.hours === 'number' ? body.hours : 24;
+    const thread = store.getFollowUpThread(chatId);
+    if (!thread) return c.json({ error: 'not_found' }, 404);
+    if (thread.status !== 'active') return c.json({ error: 'followup_not_active' }, 409);
+    const updated = store.updateFollowUpThreadState(chatId, {
+      snoozedUntil: Date.now() + hours * 60 * 60_000,
+    });
+    if (!updated) return c.json({ error: 'not_found' }, 404);
+    return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
+  app.post(`${PREFIX}/followups/:chatId/complete`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const chatId = c.req.param('chatId');
+    const updated = store.updateFollowUpThreadState(chatId, {
+      status: 'completed',
+      state: 'completed',
+      nextNudgeAt: null,
+    });
+    if (!updated) return c.json({ error: 'not_found' }, 404);
+    return c.json({ thread: updated, activeThreads: store.listFollowUpThreads() }, 200);
+  });
+
+  app.get(`${PREFIX}/conflicts`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    return c.json({ conflicts: store.listConflicts() }, 200);
+  });
+
+  app.post(`${PREFIX}/conflicts/:id/resolve`, async (c) => {
+    const denied = await guard(c);
+    if (denied || !store) return denied;
+    const body: unknown = await c.req.json().catch(() => undefined);
+    const resolution = isRecord(body) && typeof body.resolution === 'string' ? body.resolution.trim() : '';
+    if (!resolution) return c.json({ error: 'invalid_resolution' }, 400);
+    const conflict = store.getConflict(c.req.param('id'));
+    if (!conflict) return c.json({ error: 'not_found' }, 404);
+    if (conflict.status !== 'open' && conflict.status !== 'escalated_to_ceo') return c.json({ error: 'conflict_not_open' }, 409);
+    const updated = store.resolveConflict(c.req.param('id'), 'resolved', resolution);
+    if (!updated) return c.json({ error: 'not_found' }, 404);
+    return c.json({ conflict: updated, conflicts: store.listConflicts() }, 200);
   });
 }

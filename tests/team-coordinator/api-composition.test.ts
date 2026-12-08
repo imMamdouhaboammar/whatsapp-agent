@@ -337,3 +337,27 @@ test('context reports only the exact configured workspace and a live browser epo
   expect((await app.request(context, { headers: { ...bearer, cookie } })).status).toBe(401);
   expect(f.resolves()).toBe(0);
 });
+
+test('pending approval catalog is fail-closed and exposes only verified previews, not send effects', async () => {
+  const f=fixture();
+  const path=prefix+'/approvals'+f.query;
+  expect((await f.app({enabled:true}).request(path,{headers:bearer})).status).toBe(503);
+  const app=f.app({enabled:true,preview:true});
+  expect((await app.request(path)).status).toBe(401);
+  expect((await app.request(prefix+'/approvals?projectId='+f.deniedProjectId,{headers:bearer})).status).toBe(404);
+  const before=f.outbox();
+  const response=await app.request(path,{headers:bearer});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({items:[{id:f.input.team.approvalId,revision:0,digest:teamApprovalDigest(f.input),expiresAt:f.input.expiresAt,recipientMemberId:f.input.team.memberId,text:f.input.text,taskId:f.input.team.taskId}],nextCursor:null});
+  expect((await post(app,f.path,f.body,bearer)).status).toBe(200);
+  expect(await (await app.request(path,{headers:bearer})).json()).toEqual({items:[],nextCursor:null});
+  expect(f.outbox()).toEqual(before);
+});
+
+test('main application registers draft route fail-closed without trusted draft host', async () => {
+ const f=fixture();
+ const app=f.app({enabled:true,context:true});
+ const response=await post(app,prefix+'/objectives/propose',{projectId:f.projectId,requestId:id(),brief:'Synthetic'},bearer);
+ expect(response.status).toBe(503);
+ expect(await response.json()).toEqual({error:'TEAM_DRAFT_UNAVAILABLE'});
+});
