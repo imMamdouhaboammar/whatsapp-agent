@@ -165,7 +165,13 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       peerNameOrRole: 'سارة',
     });
     expect(resolvedConflict?.status).toBe('auto_resolved');
-    expect(sent.some((s) => s.chatId === '201111104875@s.whatsapp.net' && s.text.includes('figma.com'))).toBe(true);
+    expect(
+      sent.some(
+        (s) =>
+          s.chatId === '201111104875@s.whatsapp.net' &&
+          s.text === 'يا قسورة، سارة بعتت لينك فيجما النهائي بالفعل: https://figma.com/file/123',
+      ),
+    ).toBe(true);
 
     // Now test escalation + CEO "A" shortcut
     const mediatorEscalate = new ConflictMediator({
