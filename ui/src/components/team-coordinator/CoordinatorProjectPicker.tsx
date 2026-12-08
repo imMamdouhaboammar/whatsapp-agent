@@ -100,7 +100,7 @@ export function CoordinatorProjectPickerContent({ state, selectedProjectId, onSe
             onSelectionChange(visibleSelection(state, event.currentTarget.value))}>
             <option value="">{tr('لم يُحدّد مشروع', 'No project selected')}</option>
             {page.projects.map(project =>
-              <option key={project.id} value={project.id}>{tr('مشروع', 'Project')} {project.id}</option>)}
+              <option key={project.id} value={project.id}>{project.name ?? `${tr('مشروع', 'Project')} ${project.id}`}</option>)}
           </select>
         </>}
         <div className={styles.actions}>
