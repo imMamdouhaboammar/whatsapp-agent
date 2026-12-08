@@ -112,3 +112,10 @@ await test('TeamCoordinatorPage renders left navigation sections in EN and AR RT
   assert.match(en, /Reports/);
   assert.match(en, /Settings/);
 });
+
+await test('Team overview does not render the executive settings or enrollment forms', () => {
+  const html = render(TeamCoordinatorPage, {onClose:()=>{}}, 'en');
+  assert.match(html, /class="tc-page/);
+  assert.match(html, /Project coordination/);
+  assert.doesNotMatch(html, /Save Number|Save Schedule|Enroll team member/);
+});

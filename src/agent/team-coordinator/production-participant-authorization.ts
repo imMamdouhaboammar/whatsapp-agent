@@ -1,0 +1,249 @@
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import type {Database} from 'bun:sqlite';
+import {ContactIdentityDirectory,type IdentityEvidenceClaim} from '../../identity/contact-directory';
+import {sqliteTransaction} from '../../domain/sqlite-values';
+import type {TeamProviderMessage} from '../../transport/whatsapp-socket';
+import {ContactOnboardingService,type ConsentEvidence} from './executive/enrollment';
+import {TeamPolicyStore,type GrantCommand,type Grant} from './policy-store';
+import type {ProductionTeamCoordinatorHost} from './production-host';
+import type {TaskScope} from './contracts';
+
+type Account={account_id:string;account_jid:string;blocked_at:number|null};
+type Challenge={digest:string;workspace_id:string;project_id:string;enrollment_id:string;account_id:string;contact_id:string;identity_version:number;created_at:number;expires_at:number;consumed_at:number|null};
+const phone=/^\d{8,15}@s\.whatsapp\.net$/;
+const lid=/^\d{5,20}@lid$/;
+const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+const WINDOW=15*60_000;
+
+/** Production composition. The only external evidence source is the authenticated socket callback. */
+export class ProductionParticipantAuthorization {
+ private readonly db:Database;
+ private readonly owner:NonNullable<ProductionTeamCoordinatorHost['dashboardOwner']>;
+ private readonly directory:ContactIdentityDirectory;
+ private activeIdentityProof:IdentityEvidenceClaim|undefined;
+ private activeConsentProof:ConsentEvidence|undefined;
+ private policyStore:TeamPolicyStore|undefined;
+ private onboardingService:ContactOnboardingService|undefined;
+ constructor(private readonly host:ProductionTeamCoordinatorHost,identityPath:string,private readonly receivingAccount:()=>string|undefined){
+  if(!host.dashboardOwner||!host.coordinatorId)throw Error('Team owner not provisioned');
+  this.owner=host.dashboardOwner;this.db=host.database;
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_transport_account (
+   workspace_id TEXT PRIMARY KEY REFERENCES tc_host_installation(workspace_id),
+   account_id TEXT NOT NULL UNIQUE, account_jid TEXT NOT NULL, bound_at INTEGER NOT NULL, blocked_at INTEGER) STRICT`);
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_project_policy (
+   workspace_id TEXT NOT NULL,project_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+   mode TEXT NOT NULL CHECK(mode='shadow'),updated_at INTEGER NOT NULL,
+   PRIMARY KEY(workspace_id,project_id),FOREIGN KEY(workspace_id,project_id) REFERENCES tc_host_projects(workspace_id,project_id)) STRICT`);
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_consent_challenges (
+   digest TEXT PRIMARY KEY,workspace_id TEXT NOT NULL,project_id TEXT NOT NULL,enrollment_id TEXT NOT NULL,
+   account_id TEXT NOT NULL,contact_id TEXT NOT NULL,identity_version INTEGER NOT NULL,
+   created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,consumed_at INTEGER,
+   FOREIGN KEY(workspace_id,project_id) REFERENCES tc_host_projects(workspace_id,project_id)) STRICT`);
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_provider_events (
+   account_id TEXT NOT NULL,event_digest TEXT NOT NULL,receipt_id TEXT NOT NULL UNIQUE,observed_at INTEGER NOT NULL,kind TEXT NOT NULL,
+   PRIMARY KEY(account_id,event_digest)) STRICT`);
+  this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_identity_receipts (
+   account_id TEXT NOT NULL,contact_id TEXT NOT NULL,identity_version INTEGER NOT NULL,receipt_id TEXT NOT NULL UNIQUE REFERENCES tc_host_provider_events(receipt_id),
+   PRIMARY KEY(account_id,contact_id,identity_version)) STRICT`);
+  this.directory=new ContactIdentityDirectory({dbPath:identityPath,verifyEvidence:claim=>{
+   const active=this.activeIdentityProof;
+   return !!active&&this.readyAccount()!==undefined&&claim.brandId===active.brandId&&claim.primaryJid===active.primaryJid
+    &&claim.relatedJid===active.relatedJid&&claim.source===active.source&&claim.evidenceRef===active.evidenceRef;
+  }});
+ }
+ private account():Account|null{return this.db.query<Account,[string]>('SELECT account_id,account_jid,blocked_at FROM tc_host_transport_account WHERE workspace_id=?').get(this.owner.workspaceId);}
+ private readyAccount():Account|undefined{
+  if(this.host.status()!=='ready')return undefined;
+  const live=this.receivingAccount(),bound=this.account();
+  return live&&phone.test(live)&&bound&&bound.blocked_at===null&&bound.account_jid===live?bound:undefined;
+ }
+ readiness(projectId?:string){
+  const live=this.receivingAccount(),bound=this.account();
+  const provider=!live||!phone.test(live)?'provider_unavailable':!bound?'binding_required':bound.blocked_at!==null?'identity_conflict':bound.account_jid!==live?'account_mismatch':'ready';
+  const policyRevision=projectId?this.revision(projectId):null;
+  const policy=policyRevision!==null?'ready':'policy_unavailable';
+  return {provider,policy,policyRevision,consent:provider==='ready'?'ready':'unavailable',grants:provider==='ready'&&policy==='ready'?'ready':'unavailable',liveEffects:false as const};
+ }
+ bind(): 'ready'|'provider_unavailable'|'account_mismatch'{
+  const live=this.receivingAccount();
+  if(this.host.status()!=='ready'||!live||!phone.test(live))return 'provider_unavailable';
+  return sqliteTransaction(this.db,'immediate',()=>{
+   const current=this.account();
+   if(current)return current.account_jid===live&&current.blocked_at===null?'ready':'account_mismatch';
+   this.db.query('INSERT INTO tc_host_transport_account(workspace_id,account_id,account_jid,bound_at) VALUES (?,?,?,?)')
+    .run(this.owner.workspaceId,randomUUID(),live,Date.now());
+   return 'ready';
+  });
+ }
+ private brand(account:Account){return 'tc-'+account.account_id;}
+ policy():TeamPolicyStore|undefined{
+  const account=this.account();
+  const coordinatorId=this.host.coordinatorId;
+  if(!account||!coordinatorId||this.host.status()!=='ready')return undefined;
+  if(!this.policyStore){
+   this.policyStore=new TeamPolicyStore(this.db,{workspaceId:this.owner.workspaceId,ownerId:this.owner.actorId,
+    coordinatorId,brandId:this.brand(account),transportAccountId:account.account_id},this.directory);
+   this.onboardingService=new ContactOnboardingService(this.db,{consentAuthority:{policy:this.policyStore,directory:this.directory,
+    canManageProject:this.host.canReadProject,verifyEvidence:e=>this.activeConsentProof!==undefined&&this.readyAccount()?.account_id===e.transportAccountId
+     &&JSON.stringify(e)===JSON.stringify(this.activeConsentProof)}});
+  }
+  return this.policyStore.authority.transportAccountId===account.account_id?this.policyStore:undefined;
+ }
+ private revision(projectId:string):number|null{
+  return this.db.query<{revision:number},[string,string]>('SELECT revision FROM tc_host_project_policy WHERE workspace_id=? AND project_id=? AND mode=\'shadow\'').get(this.owner.workspaceId,projectId)?.revision??null;
+ }
+ currentPolicyRevision=(scope:TaskScope,db:Database):number|null=>
+  scope.workspaceId===this.owner.workspaceId&&this.host.canReadProject({...this.owner,projectId:scope.projectId},db)?this.revision(scope.projectId):null;
+ setPolicy(projectId:string,expectedRevision:number):number|undefined{
+  return sqliteTransaction(this.db,'immediate',()=>{
+   if(!this.host.canReadProject({...this.owner,projectId},this.db))return undefined;
+   const current=this.revision(projectId);
+   if((current??0)!==expectedRevision||expectedRevision>=Number.MAX_SAFE_INTEGER)throw Error('policy_revision_conflict');
+   const revision=expectedRevision+1;
+   this.db.query(`INSERT INTO tc_host_project_policy(workspace_id,project_id,revision,mode,updated_at) VALUES (?,?,?,'shadow',?)
+     ON CONFLICT(workspace_id,project_id) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at`).run(this.owner.workspaceId,projectId,revision,Date.now());
+   return revision;
+  });
+ }
+ private hasIdentityReceipt(accountId:string,contactId:string,version:number):boolean{
+  return this.db.query("SELECT 1 FROM tc_host_identity_receipts i JOIN tc_host_provider_events e ON e.receipt_id=i.receipt_id AND e.account_id=i.account_id WHERE i.account_id=? AND i.contact_id=? AND i.identity_version=? AND e.kind='identity'").get(accountId,contactId,version)!==null;
+ }
+ private participantReason(scope:Pick<TaskScope,'workspaceId'|'projectId'>,id:string):string|null{
+  const policy=this.policy(),account=this.readyAccount();
+  if(!policy||!account)return 'provider_unavailable';
+  const member=policy.readEnrollment(scope,id);
+  if(!member?.active)return 'consent_revoked';
+  if(member.transportAccountId!==account.account_id||member.binding.brandId!==this.brand(account))return 'identity_changed';
+  const proof=this.db.query('SELECT 1 FROM tc_contact_consent_evidence WHERE workspace_id=? AND project_id=? AND contact_id=? AND receipt_id=?')
+    .get(scope.workspaceId,scope.projectId,id,member.consentSource);
+  if(!proof)return 'consent_unverified';
+  try{
+   const jid=this.directory.revalidateRecipient(member.binding);
+   const identity=this.directory.resolve({brandId:this.brand(account),jid});
+   if(!identity?.verified||!this.hasIdentityReceipt(account.account_id,identity.contactId,identity.version))return 'identity_changed';
+  }catch{return 'identity_changed'}
+  return null;
+ }
+ participants(projectId:string,after:string){
+  const policy=this.policy();
+  if(!policy)throw Error('policy_unavailable');
+  return sqliteTransaction(this.db,'deferred',()=>{
+   if(!this.host.canReadProject({...this.owner,projectId},this.db))return undefined;
+   const scope={workspaceId:this.owner.workspaceId,projectId};
+   const rows=this.db.query<{member_id:string;display_name:string|null},[string,string,string]>(`
+    SELECT e.member_id, r.display_name FROM tc_enrollments e
+    LEFT JOIN tc_contact_consent_evidence c ON c.receipt_id=e.consent_ref AND c.workspace_id=e.workspace_id AND c.project_id=e.project_id
+    LEFT JOIN tc_contact_enrollments r ON r.enrollment_id=c.enrollment_id AND r.workspace_id=e.workspace_id AND r.project_id=e.project_id
+    WHERE e.workspace_id=? AND e.project_id=? AND e.member_id>? AND e.revision=(SELECT MAX(v.revision) FROM tc_enrollments v WHERE v.workspace_id=e.workspace_id AND v.project_id=e.project_id AND v.member_id=e.member_id)
+    ORDER BY e.member_id LIMIT 21`).all(scope.workspaceId,projectId,after);
+   return {items:rows.slice(0,20).map(row=>{
+    const reason=this.participantReason(scope,row.member_id);
+    return {memberId:row.member_id,displayName:row.display_name??row.member_id,eligible:reason===null,reason};
+   }),nextCursor:rows.length>20?rows[19]?.member_id??null:null};
+  });
+ }
+ canIssueGrant=(input:GrantCommand,db:Database):boolean=>
+  db===this.db&&db.inTransaction&&input.mode==='shadow'&&input.approvedInstructionIds.length===0&&
+   input.memberIds.every(id=>this.participantReason(input,id)===null);
+ inspectGrant=(grant:Grant,db:Database)=>{
+  if(db!==this.db||!db.inTransaction)throw Error('invalid_inspection');
+  const now=Date.now(),policy=this.policy();
+  let reason:string|null=grant.revokedAt!==null?'grant_revoked':grant.endsAt<=now?'grant_expired':grant.startsAt>now?'grant_not_started':
+    this.currentPolicyRevision(grant,db)!==grant.policyRevision?'stale_policy_revision':null;
+  if(!reason)for(const consent of grant.memberConsent){
+   reason=this.participantReason(grant,consent.memberId);
+   if(reason)break;
+   const member=policy?.readEnrollment(grant,consent.memberId);
+   if(!member||member.consentGeneration!==consent.generation||member.binding.contactId!==consent.contactId){reason='consent_generation_changed';break}
+  }
+  return {eligible:false as const,grantValid:reason===null,reason:reason??'live_effects_disabled',liveEffects:false as const};
+ };
+ challenge(projectId:string,enrollmentId:string):{token:string;expiresAt:number;scope:'project_coordination';participantPhone:string;projectName:string;receivingPhone:string}|undefined{
+  const account=this.readyAccount(),policy=this.policy();
+  if(!account||!policy||!this.onboardingService)throw Error('provider_unavailable');
+  const service=this.onboardingService;
+  return sqliteTransaction(this.db,'immediate',()=>{
+   if(!this.host.canReadProject({...this.owner,projectId},this.db))return undefined;
+   const record=service.getEnrollment(this.owner.workspaceId,enrollmentId);
+   if(!record||record.projectId!==projectId)return undefined;
+   if(record.status!=='pending_consent')throw Error('enrollment_not_pending');
+   const identity=this.directory.resolve({brandId:this.brand(account),jid:record.e164.slice(1)+'@s.whatsapp.net'});
+   if(!identity?.verified||!this.hasIdentityReceipt(account.account_id,identity.contactId,identity.version))throw Error('identity_unverified');
+   const token=randomBytes(32).toString('hex'),now=Date.now(),expiresAt=now+WINDOW;
+   this.db.query('UPDATE tc_host_consent_challenges SET consumed_at=? WHERE workspace_id=? AND project_id=? AND enrollment_id=? AND consumed_at IS NULL')
+    .run(now,this.owner.workspaceId,projectId,enrollmentId);
+   this.db.query('INSERT INTO tc_host_consent_challenges VALUES (?,?,?,?,?,?,?,?,?,NULL)')
+    .run(digest(token),this.owner.workspaceId,projectId,enrollmentId,account.account_id,identity.contactId,identity.version,now,expiresAt);
+   const project=this.db.query<{name:string},[string,string]>('SELECT name FROM tc_host_projects WHERE workspace_id=? AND project_id=?').get(this.owner.workspaceId,projectId);
+   if(!project)throw Error('project_not_found');
+   return {token,expiresAt,scope:'project_coordination',participantPhone:record.e164,projectName:project.name,receivingPhone:'+'+account.account_jid.split('@')[0]};
+  });
+ }
+ /** Synchronous after provider validation; no generic reply, task, grant or outbox side effect. */
+ accept(event:TeamProviderMessage):void{
+  const account=this.readyAccount(),now=Date.now();
+  if(!account||event.accountJid!==account.account_jid||!phone.test(event.phoneJid)||event.phoneJid===event.accountJid
+    ||(event.lidJid!==null&&!lid.test(event.lidJid))||typeof event.messageId!=='string'||!event.messageId||event.messageId.length>256
+    ||!Number.isSafeInteger(event.observedAt)||event.observedAt>now+5000||now-event.observedAt>300000||typeof event.text!=='string')return;
+  const policy=this.policy(),service=this.onboardingService;
+  if(!policy||!service)return;
+  const brandId=this.brand(account),eventDigest=digest(JSON.stringify([event.phoneJid,event.messageId]));
+  const consent=/^TC-CONSENT ([a-f0-9]{64}) (GRANT|DECLINE)$/.exec(event.text);
+  const revoke=/^TC-REVOKE ([0-9a-f-]{36})$/.exec(event.text);
+  if(event.text!=='TC-ID'&&!consent&&!revoke)return;
+  sqliteTransaction(this.db,'immediate',()=>{
+   if(this.readyAccount()?.account_id!==account.account_id||this.db.query('SELECT 1 FROM tc_host_provider_events WHERE account_id=? AND event_digest=?').get(account.account_id,eventDigest))return;
+   const receiptId=randomUUID();
+   if(event.lidJid&&this.directory.hasConflictingProviderPair(brandId,event.phoneJid,event.lidJid)){
+    this.db.query('UPDATE tc_host_transport_account SET blocked_at=? WHERE workspace_id=?').run(now,this.owner.workspaceId);
+    return;
+   }
+   if(event.text==='TC-ID'){
+    // Only an explicit identity probe can change the verified alias graph.
+    this.directory.observeAlias({brandId,jid:event.phoneJid});
+    const related=event.lidJid;
+    if(related){
+     this.directory.observeAlias({brandId,jid:related});
+     const p=this.directory.resolve({brandId,jid:event.phoneJid}),l=this.directory.resolve({brandId,jid:related});
+     if(!p?.verified||!l?.verified||p.contactId!==l.contactId){
+      this.activeIdentityProof={brandId,primaryJid:event.phoneJid,relatedJid:related,source:'provider_verified',evidenceRef:receiptId};
+      try{this.directory.verifyAliasRelationship(this.activeIdentityProof);}finally{this.activeIdentityProof=undefined;}
+     }
+    }else if(!this.directory.resolve({brandId,jid:event.phoneJid})?.verified){
+     this.activeIdentityProof={brandId,primaryJid:event.phoneJid,relatedJid:event.phoneJid,source:'provider_verified',evidenceRef:receiptId};
+     try{this.directory.verifyDirectIdentity({brandId,jid:event.phoneJid,evidenceRef:receiptId});}finally{this.activeIdentityProof=undefined;}
+    }
+   }else{
+    const identity=this.directory.resolve({brandId,jid:event.phoneJid});
+    const alias=event.lidJid?this.directory.resolve({brandId,jid:event.lidJid}):identity;
+    if(!identity?.verified||!alias?.verified||alias.contactId!==identity.contactId||!this.hasIdentityReceipt(account.account_id,identity.contactId,identity.version))return;
+    const consentToken=consent?.[1];
+    if(consent&&!consentToken)return;
+    const challenge=consentToken?this.db.query<Challenge,[string]>('SELECT * FROM tc_host_consent_challenges WHERE digest=?').get(digest(consentToken)):null;
+    if(consent&&(!challenge||challenge.workspace_id!==this.owner.workspaceId||challenge.account_id!==account.account_id
+      ||challenge.contact_id!==identity.contactId||challenge.identity_version!==identity.version||challenge.consumed_at!==null
+      ||now>=challenge.expires_at||event.observedAt<Math.floor(challenge.created_at/1000)*1000))return;
+    const enrollmentId=challenge?.enrollment_id??revoke?.[1];
+    if(!enrollmentId)return;
+    const record=service.getEnrollment(this.owner.workspaceId,enrollmentId);
+    if(!record||record.e164.slice(1)+'@s.whatsapp.net'!==event.phoneJid
+      ||(challenge&&challenge.project_id!==record.projectId)||(!challenge&&record.status!=='enrolled'))return;
+    const decision=consent?(consent[2]==='GRANT'?'granted':'declined'):'revoked';
+    const proof:ConsentEvidence={receiptId,workspaceId:this.owner.workspaceId,projectId:record.projectId,enrollmentId,
+     contactId:identity.contactId,jid:identity.jid,identityVersion:identity.version,transportAccountId:account.account_id,
+     decision,scope:'project_coordination',method:'participant_message',observedAt:now};
+    this.activeConsentProof=proof;
+    try{service.recordConsent({workspaceId:this.owner.workspaceId,enrollmentId,decision,evidence:proof});}
+    finally{this.activeConsentProof=undefined;}
+    if(challenge)this.db.query('UPDATE tc_host_consent_challenges SET consumed_at=? WHERE digest=? AND consumed_at IS NULL').run(now,challenge.digest);
+   }
+   this.db.query('INSERT INTO tc_host_provider_events VALUES (?,?,?,?,?)').run(account.account_id,eventDigest,receiptId,event.observedAt,event.text==='TC-ID'?'identity':consent?'consent':'revocation');
+   if(event.text==='TC-ID'){
+    const identity=this.directory.resolve({brandId,jid:event.phoneJid});
+    if(!identity?.verified)throw Error('verified_identity_required');
+    this.db.query('INSERT OR IGNORE INTO tc_host_identity_receipts(account_id,contact_id,identity_version,receipt_id) VALUES (?,?,?,?)').run(account.account_id,identity.contactId,identity.version,receiptId);
+   }
+  });
+ }
+ close(){this.directory.close();}
+}

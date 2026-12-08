@@ -6,6 +6,8 @@ import type { TeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-
 export interface TeamCoordinatorProjectRoutes extends TeamCoordinatorMetadataRoutes {
   /** Explicit installed-project candidates for this dashboard owner, not a grant by itself. */
   readonly candidateProjectIds?: readonly string[];
+  /** Trusted persisted owner catalog; returns an ACL-filtered page inside this read transaction. */
+  readonly readProjectPage?: (owner: DashboardOwner, db: TeamCoordinatorMetadataRoutes['database'], after: string | null, limit: number) => ProjectCatalogPage | undefined;
 }
 
 const PATH = '/api/team-coordinator/v1/projects';
@@ -14,6 +16,7 @@ const MAX_PAGE = 20;
 const MAX_QUERY_LENGTH = 512;
 const QUERY_FIELDS = new Set(['limit', 'afterProjectId']);
 type DashboardOwner = TeamCoordinatorMetadataRoutes['dashboardOwner'];
+interface ProjectCatalogPage { projects: { id: string; name?: string }[]; nextCursor: string | null }
 
 function candidates(input: readonly string[] | undefined): readonly string[] | undefined {
   if (!Array.isArray(input) || input.length > MAX_CANDIDATES) return undefined;
@@ -37,7 +40,7 @@ function parseQuery(url: string) {
 }
 
 function catalog(
-  config: TeamCoordinatorProjectRoutes, owner: DashboardOwner, installed: readonly string[],
+  config: TeamCoordinatorProjectRoutes, owner: DashboardOwner, installed: readonly string[] | undefined,
   afterProjectId: string | null, limit: number,
 ) {
   return sqliteTransaction(config.database, 'deferred', () => {
@@ -48,6 +51,23 @@ function catalog(
         && Object.is(config.canReadProject(scope, config.database), true);
     };
 
+    if (config.readProjectPage) {
+      if (afterProjectId !== null && !authorized(afterProjectId)) return undefined;
+      const page = config.readProjectPage(owner, config.database, afterProjectId, limit);
+      if (!page) return undefined;
+      let previous = afterProjectId ?? '';
+      if (page.projects.length > limit || (page.nextCursor !== null && page.nextCursor !== page.projects.at(-1)?.id)) {
+        throw new Error('Invalid project catalog page');
+      }
+      for (const project of page.projects) {
+        if (!isTeamCoordinatorId(project.id) || project.id <= previous || !authorized(project.id)) {
+          throw new Error('Invalid project catalog entry');
+        }
+        previous = project.id;
+      }
+      return page;
+    }
+    if (!installed) return undefined;
     let start = 0;
     if (afterProjectId !== null) {
       const cursor = installed.indexOf(afterProjectId);
@@ -77,7 +97,7 @@ export function registerTeamCoordinatorProjectRoutes(
 
   app.get(PATH, (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!config || !owner || !installed || !ready) return c.json({ error: 'TEAM_PROJECTS_UNAVAILABLE' }, 503);
+    if (!config || !owner || (!installed && !config.readProjectPage) || !ready) return c.json({ error: 'TEAM_PROJECTS_UNAVAILABLE' }, 503);
     if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'OWNER_AUTH_REQUIRED' }, 401);
     const query = parseQuery(c.req.url);
     if (!query) return c.json({ error: 'INVALID_TEAM_PROJECTS_QUERY' }, 400);
