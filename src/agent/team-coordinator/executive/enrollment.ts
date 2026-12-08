@@ -189,18 +189,24 @@ export class ContactOnboardingService {
         throw new Error('consent_evidence_replayed');
       }
       const scope = {workspaceId: current.workspaceId, projectId: current.projectId};
-      const member = authority.policy.readEnrollment(scope, proof.contactId);
+      const initialEvidence = this.db
+        .query<{ contact_id: string }, [string]>(
+          'SELECT contact_id FROM tc_contact_consent_evidence WHERE enrollment_id=? ORDER BY generation ASC LIMIT 1',
+        )
+        .get(current.enrollmentId);
+      const policyMemberId = initialEvidence?.contact_id ?? proof.contactId;
+      const member = authority.policy.readEnrollment(scope, policyMemberId);
       let status: EnrollmentStatus;
       const canGrant = current.status === 'pending_consent' || current.status === 'declined' || current.status === 'revoked';
       if (input.decision === 'granted' && canGrant && !member?.active) {
-        authority.policy.recordEnrollment(owner, {...scope, memberId:proof.contactId, jid:phone.jid,
+        authority.policy.recordEnrollment(owner, {...scope, memberId:policyMemberId, jid:phone.jid,
           intent:'grant', consentSource:proof.receiptId, expectedRevision:member?.revision??0,
           expectedIdentity: { contactId: identity.contactId, version: identity.version }}, this.now());
         status = 'enrolled';
       } else if (input.decision === 'declined' && current.status === 'pending_consent') {
         status = 'declined';
       } else if (input.decision === 'revoked' && current.status === 'enrolled' && member?.active) {
-        authority.policy.recordEnrollment(owner, {...scope, memberId:proof.contactId, jid:phone.jid,
+        authority.policy.recordEnrollment(owner, {...scope, memberId:policyMemberId, jid:phone.jid,
           intent:'revoke', consentSource:proof.receiptId, expectedRevision:member.revision,
           expectedIdentity: { contactId: identity.contactId, version: identity.version }}, this.now());
         status = 'revoked';
