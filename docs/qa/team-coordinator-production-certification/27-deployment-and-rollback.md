@@ -1,0 +1,12 @@
+# 27. Deployment and rollback
+
+Do not deploy this unreviewed work to the user's active runtime. At final check port 3000 refused connection (curl 000); previous HTTP 503/404 not current. No live token, session, DB, or process altered.
+
+1. Independent review of stacked draft PRs #182 consent, #183 provider, #184 backend composition; UI stack still needs review. Verify clean branch and exact approved SHA, run bun install --frozen-lockfile, build UI and backend checks.
+2. Identify active dataDir and current process/service owner configuration; quiesce workers and disconnect safely. Back up fable_whatsapp.db and contact-identity.sqlite with SQLite backup/checkpoint-safe procedure, plus session/config using restricted permissions; verify restorability on clone. Do not copy secrets into logs or tickets. Check host schema v2 and receipt tables on clone; migrate there first.
+3. Owner sets AGENT_DASHBOARD_TOKEN securely (existing authorized secret, minimum 24 chars) and safe loopback/reverse proxy trust; never use token in URL. Start reviewed runtime through documented project entrypoint. Confirm /team and owner login; setup host then restart and reauthenticate. Verify owner-scoped /context and /projects, cross-origin rejection, host/status and readiness.
+4. Reconnect only approved WhatsApp account; explicitly bind currently authenticated account in UI. Initialize shadow-only policy. Create approved pending enrollment; dedicated authorized participant sends TC-ID and exact challenge confirmation; do not send invitation automatically. Verify receipt and current identity. Select existing objective only; no production objective activation. Inspect denial for live delivery and validate revocation with approved dedicated account.
+5. If readiness fails, leave live effects disabled. Account mismatch/conflict requires owner security review, no automatic rebind. External instruction verifier, live transport release and dispatch worker fences not approved.
+6. Rollback: stop candidate service, preserve failed DB/logs with access controls; restore verified pre-migration database/session backup to separate location, redeploy last approved SHA against restored data; verify authentication and pending send safety before service start. Never blindly roll back delivered messages or re-enable unauthorized outbox. Reconcile writes since backup rather than discard them.
+
+The fourth draft #185 now completes the reviewable UI stack. Review all four in dependency order; do not deploy directly from the dirty integration worktree.

@@ -57,11 +57,13 @@ A first asynchronous PostgreSQL `PostgresActionJournal` slice now has an injecta
 ## Execution stages
 
 ### S0: baseline and contract
+
 - [x] Count the SQLite stores, tables, access paths and synchronous callsites
 - [x] Start a clean Git worktree so concurrent UI changes remain untouched
 - [x] Capture full baseline Bun suite/build on worktree (151 tests, production UI build, TypeScript check)
 
 ### S1: PostgreSQL foundation
+
 - [x] Write versioned SQL schema with private namespace, indexes and constraints
 - [x] Add Bun SQL migrator with transaction/advisory lock and schema-version ledger
 - [x] Add TDD contract tests for every source table and schema guard
@@ -69,6 +71,7 @@ A first asynchronous PostgreSQL `PostgresActionJournal` slice now has an injecta
 - [ ] Validate actual DDL against a reachable PostgreSQL/Supabase instance
 
 ### S2: offline import and verification
+
 - [x] Implement read-only SQLite importer; missing optional stores must be reported, not silently synthesized
 - [x] Require `--legacy-brand`, explicit `--apply`, explicit source directory and database URL
 - [x] Validate SQLite integrity and foreign-key references, source counts and row hashes
@@ -77,6 +80,7 @@ A first asynchronous PostgreSQL `PostgresActionJournal` slice now has an injecta
 - [ ] On a live PG target: run schema + import + rerun prevention + restore rehearsal
 
 ### S3: application runtime
+
 - [ ] Introduce async persistence contracts; remove direct `SqliteStore` exposure in API/MCP
 - [ ] Move action journal first; test atomic idempotent concurrent claims
 - [ ] Move follow-ups, opt-outs and customer context; test concurrent claims and customer erasure
@@ -86,6 +90,7 @@ A first asynchronous PostgreSQL `PostgresActionJournal` slice now has an injecta
 - [ ] Add `DATASTORE=postgres` only after feature-parity acceptance; fail closed on bad connection, no fallback to another active writer
 
 ### S4: production pilot and release gates
+
 - [ ] Stop application, make tested SQLite backup/snapshot, import, verify row counts and deterministic row-level hashes
 - [ ] Verify each tenant boundary, retention and erasure; verify identity of legacy conversations
 - [ ] Test cold start, concurrent messages, restart, webhook reconnect, data import/export, idempotent retries, RTL and dashboard

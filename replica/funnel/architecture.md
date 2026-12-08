@@ -4,7 +4,8 @@
 
 The **Fable Agentic Funnel Engine** is a high-throughput, fault-tolerant Scatter-Gather and Hedged Request dispatcher engineered for AI Agent workflows and WhatsApp automation.
 
-### Invariants:
+### Invariants
+
 1. **The Isolation Invariant**: Target failures never crash the caller. Each target operates in an isolated promise boundary.
 2. **The Fast-Fail Invariant**: Tripped circuit breakers reject execution immediately (0ms overhead) without making network calls.
 3. **The Hedged-Race Invariant**: In `RACE_FIRST_SUCCESS` mode, the engine returns as soon as the first healthy response lands, immediately aborting pending requests via `AbortController`.
@@ -39,6 +40,7 @@ flowchart TD
 ## 3. Data Model & Contracts
 
 ### Method Target Definition
+
 ```typescript
 export interface FunnelTarget {
   id: string;
@@ -55,6 +57,7 @@ export interface FunnelTarget {
 ```
 
 ### Funnel Method Config
+
 ```typescript
 export type FunnelExecutionMode = 'ALL_SETTLED' | 'FIRST_SUCCESS' | 'QUORUM';
 
@@ -71,6 +74,7 @@ export interface FunnelMethodConfig {
 ```
 
 ### Execution Receipt
+
 ```typescript
 export interface TargetResult {
   targetId: string;
@@ -102,7 +106,7 @@ export interface FunnelReceipt {
 ## 4. API Specification
 
 | Method | Path | Auth | Description | Flow |
-|:---|:---|:---|:---|:---|
+| :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/funnel/dispatch` | Bearer/API Key | Execute scatter-gather or hedged dispatch for a method | Agent/External |
 | `GET` | `/api/funnel/methods` | Public/Read | List registered funnel methods and targets (credentials redacted) | UI/Inspector |
 | `POST` | `/api/funnel/methods` | Admin Token | Register or update a funnel method | System Config |
@@ -114,6 +118,7 @@ export interface FunnelReceipt {
 ---
 
 ## 5. Failure Modes & Mitigations
+
 1. **Slow Upstream Target**: Mitigated by per-target `AbortSignal.timeout(ms)` to avoid resource starvation.
 2. **Cascading Downtime**: Mitigated by per-target Circuit Breakers with 3 states (`CLOSED`, `OPEN`, `HALF_OPEN`).
 3. **Thundering Herd**: Mitigated by exponential backoff with randomized jitter on retries.

@@ -82,7 +82,9 @@ flowchart TD
 ### Component 1: SQLite Storage & Folds Schema
 
 #### [MODIFY] `src/domain/types.ts`
+
 - Define `ConversationFold` type:
+
   ```typescript
   export interface ConversationFold {
     id: string;
@@ -97,10 +99,13 @@ flowchart TD
     createdAt: number;
   }
   ```
+
 - Add fold query and retrieval types for context building.
 
 #### [MODIFY] `src/domain/db.ts`
+
 - Add `conversation_folds` table and indexes:
+
   ```sql
   CREATE TABLE IF NOT EXISTS conversation_folds (
     id TEXT PRIMARY KEY,
@@ -116,10 +121,12 @@ flowchart TD
   );
   CREATE INDEX IF NOT EXISTS idx_folds_chat_tier ON conversation_folds(chat_id, tier, created_at);
   ```
+
 - Implement CRUD methods: `saveFold()`, `getFolds(chatId, tier?, limit?)`, `getFold(id)`, `getUnfoldedMessages(chatId, keepRecentCount)`.
 - Add full-text search capability for messages and fold summaries.
 
 #### [MODIFY] `src/domain/memory-store.ts`
+
 - Expose fold operations to the domain layer:
   - `saveFold(fold: ConversationFold): void`
   - `getFolds(chatId: string, limit?: number): ConversationFold[]`
@@ -130,6 +137,7 @@ flowchart TD
 ### Component 2: Context Fold Engine
 
 #### [NEW] `src/domain/context-fold-engine.ts`
+
 - Implements the demand-driven Growth-Gated folding logic:
   - `shouldFold(chatId: string): Promise<boolean>`: checks if uncompressed history exceeds threshold (e.g. >15 messages or session idle time >2 hours).
   - `foldChatIncrement(chatId: string): Promise<ConversationFold | null>`:
@@ -144,6 +152,7 @@ flowchart TD
 ### Component 3: Prompt Architecture & Cache Alignment
 
 #### [MODIFY] `src/ai/moderator-agent.ts`
+
 - Restructure `processInboundMessage()`:
   - Fetch recent verbatim zone (10–12 messages).
   - Fetch active Tier-1 & Tier-2 folds via `memoryStore.getFolds(chatId)`.
@@ -160,12 +169,14 @@ flowchart TD
 ### Component 4: Decompress & Memory Search Tools
 
 #### [MODIFY] `src/mcp/server.ts`
+
 - Register new MCP tools:
   - `whatsapp_search_chat_memory`: search both fold summaries and raw historical messages by keyword.
   - `whatsapp_get_chat_folds`: list historical conversation epochs and milestone summaries.
   - `whatsapp_decompress_fold`: expand a specific historical epoch into its constituent raw messages.
 
 #### [MODIFY] `src/server/api.ts`
+
 - Expose REST endpoints for UI and client inspection:
   - `GET /api/chats/:id/folds`: return all conversation folds for a chat thread.
   - `POST /api/chats/:id/fold-now`: trigger manual fold generation.
@@ -175,6 +186,7 @@ flowchart TD
 ## Verification Plan
 
 ### Automated Tests
+
 1. **Database Schema & Fold CRUD**:
    - `bun test tests/db.test.ts`: verify `conversation_folds` table creation, indexing, insertion, and range queries.
 2. **Context Fold Engine Unit Tests**:
@@ -191,6 +203,7 @@ flowchart TD
    - `bun test`: all 31 existing tests + new fold tests must pass green (100% pass rate).
 
 ### Manual Verification
+
 1. Run `bun run cli simulate "إيه اللي كنا اتفقنا عليه بخصوص الأسعار الأسبوع اللي فات؟"` and inspect agent reasoning trace.
 2. Open Web UI at `http://localhost:3000` and inspect chat thread headers for active fold summaries and memory depth indicators.
 

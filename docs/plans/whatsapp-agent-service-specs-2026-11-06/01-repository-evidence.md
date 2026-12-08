@@ -18,7 +18,7 @@ Evidence tags: **Observed** = inspected source or PR; **Inferred** = potential f
 | Audio transcription and TTS | Existing audio-transcriber and voice-synthesizer | src/ai/ |
 | Browser API, drafts and SSE | Hono endpoints and server events | src/server/api.ts, src/server/sse.ts |
 | MCP read/write access | Seven documented tools, including send and draft approval | README.md, src/mcp/server.ts |
-| RTL/LTR UI, inspector, settings and receipts | Merged PR #2 | https://github.com/imMamdouhaboammar/whatsapp-agent/pull/2 |
+| RTL/LTR UI, inspector, settings and receipts | Merged PR #2 | <https://github.com/imMamdouhaboammar/whatsapp-agent/pull/2> |
 
 ## High-value integration seams
 

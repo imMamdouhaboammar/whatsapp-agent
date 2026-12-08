@@ -32,7 +32,7 @@ Store only necessary metadata for delivery reconciliation; sensitive payloads re
 
 Baileys is an unofficial WhatsApp Web implementation. Its maintainers disclaim any affiliation with WhatsApp and discourage spam, stalkerware and bulk automated messaging. Do not present the transport as an official WhatsApp Business API integration or claim policy compliance without separate review
 
-Source: https://github.com/WhiskeySockets/Baileys
+Source: <https://github.com/WhiskeySockets/Baileys>
 
 ## Review requirements
 
