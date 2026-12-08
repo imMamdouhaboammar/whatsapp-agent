@@ -1,47 +1,63 @@
 # Failure Lesson: FL-057: Baileys Offline Batch Truncation & Silent Inbound Message Stalls
 
 ## Context
+
 Baileys v7 (`@whiskeysockets/baileys@^7.0.0-rc14`) WhatsApp socket transport (`src/transport/whatsapp-socket.ts` and `patch-baileys.mjs`) running in `whatsapp-agent` with accumulated offline notifications (`count > 100`, e.g., 435 items).
 
 ## What happened
+
 Encountered failure during active execution turn.
 
 ## Observable symptom
+
 Incoming WhatsApp messages did not appear in real time while the socket was connected (only arriving after a server restart + 30-second delay), while outbound sends succeeded and `Buffer timeout reached, auto-flushing` occurred without `CB:ib,,offline`.
 
 ## Impact
+
 Engineering toil, broken contracts, or potential silent regression.
 
 ## Incorrect assumption
+
 Assumed default framework handling without verifying physical constraints.
 
 ## Root cause
+
 **Confirmed**. In `@whiskeysockets/baileys` `Socket/socket.js`, the `CB:ib,,offline_preview` handler hardcodes `offline_batch` `count: '100'`. When more than 100 offline items are queued (e.g., 435 notifications/messages), only 100 are drained; `CB:ib,,offline` never arrives, `makeEventBuffer` stalls for 30s until `Buffer timeout reached, auto-flushing`, and WhatsApp withholds real-time inbound pushes behind the undrained offline queue. Additionally, `pino({ level: 'silent' })` in `src/transport/whatsapp-socket.ts` hid Baileys warnings and buffer timeouts.
 
 ## Why the architecture allowed it
+
 System lacked mechanical compile-time or preflight boundary validation.
 
 ## Fix
+
 1. Extended `patch-baileys.mjs` to patch `Socket/socket.js` so `CB:ib,,offline_preview` responds with `count: String(Math.max(100, Number(getBinaryNodeChild(node, 'offline_preview')?.attrs?.count || 100)))`, draining the entire offline queue in one shot so `CB:ib,,offline` fires immediately.
 2. Updated `src/transport/whatsapp-socket.ts` to default Pino logging to `process.env.BAILEYS_LOG_LEVEL || 'warn'` (instead of `'silent'`) and log skipped `messages.upsert` entries that lack `raw.message` (`stubType`).
 
 ## Verification
+
 ```bash
-python3 -m unittest discover -s tests -v
+bun test tests/patch-baileys.test.ts tests/whatsapp-lifecycle.test.ts
 ```
 
 ## Prevention rule
+
 - **Rule**: "Always drain the full `offline_preview` count in Baileys `offline_batch` requests (`Math.max(100, Number(preview.attrs.count || 100))`) via `patch-baileys.mjs`, and never set Baileys' Pino logger to `'silent'` in production/dev without a `warn` default and stubbed-message logging."
 - **Enforcement Level**: Mandated in `AGENTS.md` and enforced via automated test or hook.
 
 ## Reusable lesson
+
 Apply single-source invariant validation and physical runtime guards.
 
 ## Related code
-- `plugins/gate0-preflight/hooks/capability-preflight.js`
+
+- `patch-baileys.mjs`
+- `src/transport/whatsapp-socket.ts`
 
 ## Related tests
-- `tests/test_audit.py`
+
+- `tests/patch-baileys.test.ts`
+- `tests/whatsapp-lifecycle.test.ts`
 
 ## Status
+
 Resolved
