@@ -442,7 +442,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         <fieldset
           className="flex flex-wrap gap-2 border-0 p-0"
           aria-label={tr('وضع تنفيذ أوامر الـ CEO', 'CEO command execution mode')}
-          disabled={loading || saving}
+          disabled={saving}
         >
           <button
             type="button"
@@ -481,11 +481,11 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
             aria-invalid={!phoneValid || undefined}
             onChange={(e) => setCeoPhone(e.target.value)}
             placeholder="+20…"
-            disabled={loading || saving}
+            disabled={saving}
             className="min-h-10 w-60 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm"
           />
         </label>
-        <button type="submit" disabled={loading || saving || !phoneValid} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
+        <button type="submit" disabled={saving || !phoneValid} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
           {saving ? tr('جاري الحفظ...', 'Saving...') : tr('حفظ الرقم', 'Save Number')}
         </button>
         {!phoneValid && <p className="tc-danger text-sm">{tr('أدخل رقمًا دوليًا صالحًا من 8 إلى 15 رقمًا.', 'Enter a valid international number with 8–15 digits.')}</p>}
@@ -495,27 +495,27 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       <form onSubmit={handleAutopilotSave} className="tc-schedule">
         <div className="tc-schedule-heading"><h3>{tr('جدولة المتابعة', 'Follow-up schedule')}</h3><p>{tr('اضبط فواصل التذكير ومواعيد الملخص وساعات الهدوء.', 'Set reminder intervals, digest times and quiet hours.')}</p></div>
         <label className="flex min-h-10 items-center gap-2 text-sm font-medium">
-          <input type="checkbox" checked={autoFollowUp} onChange={(e) => setAutoFollowUp(e.target.checked)} disabled={loading || saving} />
+          <input type="checkbox" checked={autoFollowUp} onChange={(e) => setAutoFollowUp(e.target.checked)} disabled={saving} />
           <span>{tr('تفعيل المتابعة التلقائية (Auto-Follow-Up)', 'Auto-Initiate Follow-Up')}</span>
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span>{tr('فواصل التذكير (بالدقائق)', 'Nudge Cadence (mins)')}</span>
-          <input type="text" dir="ltr" value={cadenceInput} onChange={(e) => setCadenceInput(e.target.value)} placeholder="180, 360, 60" disabled={loading || saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+          <input type="text" dir="ltr" value={cadenceInput} onChange={(e) => setCadenceInput(e.target.value)} placeholder="180, 360, 60" disabled={saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span>{tr('مواعيد الملخص اليومي (Digest)', 'Daily Digest Times')}</span>
-          <input type="text" dir="ltr" value={digestInput} onChange={(e) => setDigestInput(e.target.value)} placeholder="10:00, 18:00" disabled={loading || saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+          <input type="text" dir="ltr" value={digestInput} onChange={(e) => setDigestInput(e.target.value)} placeholder="10:00, 18:00" disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span>{tr('ساعات الهدوء (من - إلى)', 'Quiet Hours (Start - End)')}</span>
           <div className="flex items-center gap-1" dir="ltr">
-            <input type="number" aria-label={tr('بداية ساعات الهدوء', 'Quiet hours start')} min={0} max={23} value={Number.isNaN(quietStart) ? '' : quietStart} onChange={(e) => setQuietStart(e.target.valueAsNumber)} disabled={loading || saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
+            <input type="number" aria-label={tr('بداية ساعات الهدوء', 'Quiet hours start')} min={0} max={23} value={Number.isNaN(quietStart) ? '' : quietStart} onChange={(e) => setQuietStart(e.target.valueAsNumber)} disabled={saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
             <span>-</span>
-            <input type="number" aria-label={tr('نهاية ساعات الهدوء', 'Quiet hours end')} min={0} max={23} value={Number.isNaN(quietEnd) ? '' : quietEnd} onChange={(e) => setQuietEnd(e.target.valueAsNumber)} disabled={loading || saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
+            <input type="number" aria-label={tr('نهاية ساعات الهدوء', 'Quiet hours end')} min={0} max={23} value={Number.isNaN(quietEnd) ? '' : quietEnd} onChange={(e) => setQuietEnd(e.target.valueAsNumber)} disabled={saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
           </div>
         </label>
         {!schedule && <output className="tc-danger block text-sm">{tr('أدخل 1–5 فواصل صحيحة (5–10080 دقيقة)، و1–6 مواعيد صالحة، وساعات بين 0 و23.', 'Enter 1–5 whole intervals (5–10080 minutes), 1–6 valid times, and hours from 0 to 23.')}</output>}
-        <button type="submit" disabled={loading || saving || !schedule} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
+        <button type="submit" disabled={saving || !schedule} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
           {tr('حفظ الجدولة', 'Save Schedule')}
         </button>
       </form>
