@@ -33,6 +33,7 @@ export interface EnrollmentCommand extends ProjectScope {
   intent: 'grant' | 'revoke';
   consentSource: string;
   expectedRevision: number;
+  expectedIdentity?: { contactId: string; version: number };
 }
 
 export interface Enrollment extends ProjectScope {
@@ -285,6 +286,13 @@ export class TeamPolicyStore {
       throw new Error('Coordinator enrollment requires verified direct identity');
     }
     const binding = this.directory.bindRecipient({ brandId: this.authority.brandId, jid: identity.jid });
+    if (
+      input.expectedIdentity &&
+      (binding.contactId !== input.expectedIdentity.contactId ||
+        binding.identityVersion !== input.expectedIdentity.version)
+    ) {
+      throw new Error('Coordinator enrollment identity mismatch');
+    }
     const sameConsent = previous?.active === true && previous.consentSource === input.consentSource
       && previous.transportAccountId === this.authority.transportAccountId && previous.binding.contactId === binding.contactId;
     if (!sameConsent) this.requireFreshConsent(input);
@@ -324,7 +332,14 @@ export class TeamPolicyStore {
         try {
           const jid = this.directory.revalidateRecipient(enrolled.binding);
           const identity = this.directory.resolve({ brandId: this.authority.brandId, jid });
-          if (!identity?.verified || identity.kind !== 'direct') throw new Error('Identity unavailable');
+          if (
+            !identity?.verified ||
+            identity.kind !== 'direct' ||
+            identity.contactId !== enrolled.binding.contactId ||
+            identity.version !== enrolled.binding.identityVersion
+          ) {
+            throw new Error('Identity unavailable');
+          }
         } catch { throw new Error('Grant requires current verified enrollment'); }
         return { memberId, contactId: enrolled.binding.contactId, generation: enrolled.consentGeneration };
       });
@@ -363,7 +378,9 @@ export class TeamPolicyStore {
       if(record.revision!==row.revision)throw new Error('Invalid stored grant revision');
       return record;
     });
-    return {items,nextCursor:rows.length>20?items.at(-1)!.revision:null};
+    const last = items.at(-1);
+    if (rows.length > 20 && !last) throw new Error('Invalid grant history page');
+    return {items,nextCursor:rows.length>20 && last ? last.revision : null};
   }
 
   private requireOwner(actor: TeamPrincipal, scope: ProjectScope): void {

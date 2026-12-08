@@ -55,7 +55,7 @@ export function registerTeamCoordinatorGrantRoutes(app:Hono,auth:DashboardAuth,c
     if(mutation&&((origin&&origin!==effectiveOrigin(c))||(site&&site!=='same-origin'&&site!=='none')))return c.json({error:'CROSS_ORIGIN_FORBIDDEN'},403);
     return undefined;
   };
-  const allowed=(config:TeamCoordinatorGrantRoutes,scope:TaskScope)=>Boolean(config.canManageProject({...config.dashboardOwner,projectId:scope.projectId},config.database)===true
+  const allowed=(config:TeamCoordinatorGrantRoutes,scope:TaskScope)=>Boolean(Object.is(config.canManageProject({...config.dashboardOwner,projectId:scope.projectId},config.database),true)
     &&config.database.query('SELECT 1 FROM tc_objectives WHERE workspace_id=? AND project_id=? AND objective_id=?').get(scope.workspaceId,scope.projectId,scope.objectiveId));
   const principal=(config:TeamCoordinatorGrantRoutes)=>({...config.dashboardOwner,role:'owner' as const});
   const clock=(config:TeamCoordinatorGrantRoutes)=>config.now?.()??Date.now();
@@ -66,8 +66,8 @@ export function registerTeamCoordinatorGrantRoutes(app:Hono,auth:DashboardAuth,c
     if(!isTeamCoordinatorId(projectId)||q.size!==1)return c.json({error:'INVALID_GRANT_QUERY'},400);
     try{
       const status=sqliteTransaction(config.database,'deferred',()=>{
-        if(config.canManageProject({...config.dashboardOwner,projectId},config.database)!==true)return 404;
-        return config.isAvailable&&config.isAvailable(projectId,config.database)!==true?503:200;
+        if(!Object.is(config.canManageProject({...config.dashboardOwner,projectId},config.database),true))return 404;
+        return config.isAvailable&&!Object.is(config.isAvailable(projectId,config.database),true)?503:200;
       });
       return status===200?c.json({available:true,projectId}):c.json({error:status===404?'GRANT_SCOPE_NOT_FOUND':'GRANT_MANAGEMENT_UNAVAILABLE'},status);
     }catch{return c.json({error:'GRANT_MANAGEMENT_UNAVAILABLE'},503);}
@@ -83,7 +83,7 @@ export function registerTeamCoordinatorGrantRoutes(app:Hono,auth:DashboardAuth,c
         if(!allowed(config,scope))return undefined;
         const rows=config.database.query<{id:string},[string,string,string,string]>('SELECT DISTINCT grant_id AS id FROM tc_grants WHERE workspace_id=? AND project_id=? AND objective_id=? AND grant_id>? ORDER BY grant_id LIMIT 21').all(scope.workspaceId,projectId,objectiveId,after??'');
         const revision=config.currentPolicyRevision(scope,config.database);
-        return {currentPolicyRevision:isRevision(revision)?revision:null,items:rows.slice(0,20).map(row=>{const item=config.policy.readGrant(scope,row.id);if(!item)throw Error('Grant missing');return item;}),nextCursor:rows.length>20?rows[19]!.id:null};
+        return {currentPolicyRevision:isRevision(revision)?revision:null,items:rows.slice(0,20).map(row=>{const item=config.policy.readGrant(scope,row.id);if(!item)throw Error('Grant missing');return item;}),nextCursor:rows.length>20?rows[19]?.id??null:null};
       });
       return page?c.json(page):c.json({error:'GRANT_SCOPE_NOT_FOUND'},404);
     }catch{return c.json({error:'GRANT_MANAGEMENT_UNAVAILABLE'},503);}
@@ -101,7 +101,7 @@ export function registerTeamCoordinatorGrantRoutes(app:Hono,auth:DashboardAuth,c
         const current=config.policy.readGrant(value,value.grantId);
         if((current?.revision??0)!==value.expectedRevision||(current&&current.revokedAt!==null)||clock(config)>=value.endsAt
           ||config.currentPolicyRevision(value,config.database)!==value.policyRevision
-          ||(config.canIssueGrant&&config.canIssueGrant(value,config.database)!==true)
+          ||(config.canIssueGrant&&!Object.is(config.canIssueGrant(value,config.database),true))
           ||(value.approvedInstructionIds.length>0&&config.canApproveInstructions?.(value,value.approvedInstructionIds,config.database)!==true))return {status:409 as const};
         try{return {status:current?200 as const:201 as const,item:config.policy.issueGrant(principal(config),value)};}
         catch(error){if(error instanceof Error&&(error.message==='Grant includes member without active enrollment'||error.message==='Grant requires current verified enrollment'))return {status:409 as const};throw error;}
@@ -140,7 +140,7 @@ export function registerTeamCoordinatorGrantRoutes(app:Hono,auth:DashboardAuth,c
       const result=sqliteTransaction(config.database,'deferred',()=>{
         if(!allowed(config,scope))return undefined;
         const grant=config.policy.readGrant(scope,id);
-        return grant?config.inspectGrant!(grant,config.database):undefined;
+        return grant?config.inspectGrant?.(grant,config.database):undefined;
       });
       return result?c.json(result):c.json({error:'GRANT_SCOPE_NOT_FOUND'},404);
     }catch{return c.json({error:'GRANT_INSPECTION_UNAVAILABLE'},503);}

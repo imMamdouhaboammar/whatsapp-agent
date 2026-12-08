@@ -16,7 +16,7 @@ test('owner can propose pending consent only within authorized project; duplicat
  expect((await request('','POST',{...body,phone:'abc12025550102'})).status).toBe(400);
  expect((await request('','POST',{...body,zone:'Invalid/Zone'})).status).toBe(400);
  const res=await request('','POST',body);expect(res.status).toBe(201);
- const result=await res.json() as {enrollmentId:string;status:string};expect(result.status).toBe('pending_consent');
+ const result:unknown=await res.json();if(typeof result!=='object'||result===null||!('enrollmentId' in result)||typeof result.enrollmentId!=='string'||!('status' in result))throw Error('Expected enrollment response');expect(result.status).toBe('pending_consent');
  expect((await request('','POST',body)).status).toBe(409);
  expect(await (await request('?projectId='+projectId)).json()).toMatchObject({items:[{enrollmentId:result.enrollmentId,status:'pending_consent'}]});
  expect((await request('/'+result.enrollmentId+'/cancel','POST',{projectId:other})).status).toBe(404);

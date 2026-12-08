@@ -464,7 +464,15 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
     },
-    onTeamProviderMessage: event => participantAuthorization?.accept(event),
+    onTeamProviderMessage: event => {
+      try {
+        participantAuthorization?.accept(event);
+      } catch (err) {
+        logEvent('warn', 'team_provider_message_error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
     onMessage: handleInboundMessage
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);

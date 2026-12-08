@@ -7,9 +7,11 @@ import { TeamPolicyStore } from '../../src/agent/team-coordinator/policy-store';
 import { registerDashboardAuth } from '../../src/server/dashboard-auth';
 import { registerTeamCoordinatorGrantRoutes } from '../../src/server/team-coordinator-grant-routes';
 
+const id=()=>crypto.randomUUID();
+
 test('verified owner can issue, revise, inspect and revoke a scoped grant through the authoritative policy store', async()=>{
   using db=new Database(':memory:');db.exec('PRAGMA foreign_keys=ON');
-  const id=()=>crypto.randomUUID(),token=id(),now=Date.now();
+  const token=id(),now=Date.now();
   const workspaceId=id(),projectId=id(),objectiveId=id(),deniedProject=id(),deniedObjective=id();
   const scope={workspaceId,projectId,objectiveId},owner={workspaceId,actorId:id()};
   const authority={workspaceId,ownerId:owner.actorId,coordinatorId:id(),brandId:'qa-grant',transportAccountId:id()};
@@ -27,7 +29,8 @@ test('verified owner can issue, revise, inspect and revoke a scoped grant throug
       canManageProject:(s,tx)=>tx===db&&tx.inTransaction&&s.workspaceId===workspaceId&&s.actorId===owner.actorId&&s.projectId===projectId,
       currentPolicyRevision:()=>2,now:()=>now},c=>new URL(c.req.url).origin);
     const login=await app.request('/api/auth/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token})});
-    const cookie=login.headers.get('set-cookie')!.split(';')[0]!;
+    const cookie=login.headers.get('set-cookie')?.split(';')[0];
+    if(!cookie)throw Error('Expected owner cookie');
     const base='/api/team-coordinator/v1/grants';
     const call=(path:string,body?:unknown,headers:Record<string,string>={cookie})=>app.request(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
     expect((await call('/status?projectId='+projectId,undefined,{authorization:'Bearer '+token})).status).toBe(401);
