@@ -77,7 +77,38 @@ describe('executive contact onboarding (TC20)', () => {
       using check=new Database(join(dir,'team.sqlite'),{readonly:true});
       expect(check.query('SELECT status FROM tc_contact_enrollments').get()).toEqual({status:'revoked'});
       expect(check.query('SELECT count(*) AS n FROM tc_enrollments').get()).toEqual({n:2});
+      // Stale observedAt older than latest evidence is rejected; fresh observedAt allows rejoining after revocation.
+      const staleRejoin={...valid,receiptId:crypto.randomUUID(),observedAt:now-1};
+      accepted=staleRejoin;
+      expect(()=>apply(staleRejoin)).toThrow('verified_consent_required');
+      const rejoin={...valid,receiptId:crypto.randomUUID(),observedAt:now};
+      accepted=rejoin;
+      expect(apply(rejoin).status).toBe('enrolled');
+      expect(policy.readEnrollment(scope,valid.contactId)).toMatchObject({active:true,revision:3});
     } finally {db.close();directory.close();rmSync(dir,{recursive:true,force:true});}
+  });
+
+  test('rejects pending revocation when authority denies project management', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-tc-unauth-'));
+    const db = new Database(join(dir, 'team.sqlite'));
+    db.exec('PRAGMA foreign_keys=ON');
+    const brandId = 'qa-unauth';
+    const directory = new ContactIdentityDirectory({ dbPath: join(dir, 'identity.sqlite') });
+    try {
+      const authority = { workspaceId, ownerId: crypto.randomUUID(), coordinatorId: crypto.randomUUID(), brandId, transportAccountId: crypto.randomUUID() };
+      const policy = new TeamPolicyStore(db, authority, directory);
+      const svc = new ContactOnboardingService(db, {
+        now: () => Date.UTC(2026, 11, 4, 12, 0),
+        consentAuthority: { policy, directory, canManageProject: () => false, verifyEvidence: () => false },
+      });
+      const pending = svc.proposeEnrollment({ workspaceId, projectId, displayName: 'QA', rawPhoneOrCard: '+201000000002', role: 'ops', zone: 'UTC' });
+      expect(() => svc.recordConsent({ workspaceId, enrollmentId: pending.enrollmentId, decision: 'revoked' })).toThrow('verified_consent_required');
+      expect(svc.getEnrollment(workspaceId, pending.enrollmentId)?.status).toBe('pending_consent');
+    } finally {
+      db.close();
+      directory.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
