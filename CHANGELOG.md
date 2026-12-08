@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.7.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.6.0...v1.7.0) (2026-12-08)
+
+
+### Features
+
+* **agent:** authenticate team consent ingress at provider boundary ([33f726f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/33f726fd5ba3828fbd36b16a598352159a6494ce))
+* **agent:** compose production team authorization runtime ([3fef452](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/3fef452996d8184501392deb70dc624deb303c9f))
+* **domain:** add CRM store, memory/context folding engines, and ops security routes ([#190](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/190)) ([2755c1d](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/2755c1d43fcebf5f2dcbe1fd7601222a8a5aa588))
+* **mcp:** wire executive command handler, agent harness tools, and MCP control ([#191](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/191)) ([d0ccf11](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d0ccf11d77e6226f24ec7966ce6f395a411a4892))
+* **server:** add founder economics lab, key transparency, and usage ledger ([#189](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/189)) ([40c25c4](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/40c25c42565be1471049488b14562060d6fb52b1))
+* **ui:** connect scoped team grant and consent controls ([707711c](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/707711c4811c73f72bd3131d175e736859d6f937))
+* **ui:** upgrade cockpit shell, CRM hub, and team executive panels ([#192](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/192)) ([ac3225d](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/ac3225de6e4b9f09c47c973a2b111117879f0509))
+
+
+### Bug Fixes
+
+* **agent:** drain full offline_batch count and preserve warning-level Baileys logs ([#188](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/188)) ([4a789ba](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4a789ba1ed9a9c698f2e7d1a73d99711c80ab9ab))
+* **agent:** enforce identity binding, authorization, and observedAt ordering in consent ([c881439](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c8814390656ecba4c386633fafe0c519a618ebbb))
+* **agent:** keep stable policyMemberId across identity merges in enrollment ([515f32a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/515f32a263200c5a593392cfa0a22192474185cc))
+* **agent:** require scoped team consent and current identity for grants ([822d6c8](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/822d6c8ee731282a44221e5894d3bc811715b0bf))
+* **agent:** require scoped team consent and current identity for grants ([d577d05](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d577d056af1a926fc96290f12407ba20b0d086da))
+* **agent:** validate consent and grant history without unsafe assertions ([9c0835f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/9c0835f553edda08f595383b945351160ed86ea6))
+* **agent:** validate runtime authority and test response invariants ([d76389d](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d76389d7844136381f0ace6bfdfe56b15f78b854))
+* **server:** log and contain transient storage errors in provider consent handler ([baafb08](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/baafb086fa0d1876efcddaef2773520f51a30304))
+* **ui:** remove card styling on grant rows and use portable browser launch in QA ([cc6259e](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/cc6259e14355d412b4491db55419398d02ab2afa))
+* **ui:** remove constant conditions flagged by DeepScan ([a833b0d](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a833b0d4b8f0b8799a59367f93115879176b36ef))
+* **ui:** resolve oxlint and python quality gate findings in authorization UI ([0c78751](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/0c78751fe4ab9b0489ff6cbd9b5459ef69d87097))
+
+
+### Documentation
+
+* **release:** unslop README and add architecture and QA documentation ([#193](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/193)) ([e637d61](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/e637d6197a65f63afb23f5468c02565ccaadd60b))
+
 ## [1.6.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.5.0...v1.6.0) (2026-12-04)
 
 
