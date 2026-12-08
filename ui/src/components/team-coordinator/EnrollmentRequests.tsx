@@ -5,7 +5,14 @@ type Item={enrollmentId:string;projectId:string;displayName:string;e164:string;r
 type Page={items:Item[];nextCursor:string|null};
 const base='/api/team-coordinator/v1/enrollment-requests';
 const object=(v:unknown):v is Record<string,unknown>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
-const isValidTimeZone=(timeZone:string)=>{try{const fmt=new Intl.DateTimeFormat('en',{timeZone});return Boolean(fmt&&timeZone.trim())}catch{return false}};
+const isValidTimeZone = (timeZone: string) => {
+  if (!timeZone.trim()) return false;
+  try {
+    return Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone.length > 0;
+  } catch {
+    return false;
+  }
+};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
 const item=(v:unknown,projectId:string):v is Item=>object(v)&&uuid(v.enrollmentId)&&v.projectId===projectId&&typeof v.displayName==='string'&&typeof v.e164==='string'&&typeof v.role==='string'&&typeof v.zone==='string'&&['pending_consent','enrolled','declined','revoked'].includes(String(v.status));
 async function request(url:string,init:RequestInit):Promise<unknown>{

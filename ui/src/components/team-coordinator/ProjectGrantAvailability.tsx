@@ -7,13 +7,15 @@ const localDate=(time:number)=>{const d=new Date(time);return new Date(time-d.ge
 interface GrantForm{id:string;revision:number;members:string[];actions:GrantAction[];purpose:string;max:number;start:string;end:string}
 const fresh=():GrantForm=>({id:crypto.randomUUID(),revision:0,members:[],actions:[],purpose:'',max:5,start:localDate(Date.now()),end:localDate(Date.now()+86400000)});
 const toggle=<T,>(values:T[],value:T)=>values.includes(value)?values.filter(x=>x!==value):[...values,value];
-export function ProjectGrantAvailability({projectId}:{projectId:string}){
- const {tr}=useLocale();
- const [ready,setReady]=useState<Readiness|null>(null),[objectives,setObjectives]=useState<string[]>([]),[objective,setObjective]=useState('');
- const [participants,setParticipants]=useState<Participant[]>([]),[now,setNow]=useState(()=>Date.now());
- const [objectiveCursor,setObjectiveCursor]=useState<string|null>(null),[participantCursor,setParticipantCursor]=useState<string|null>(null);
- const [form,setForm]=useState(fresh),[revision,setRevision]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const loadKey=`${projectId}:${revision}`;
+ export function ProjectGrantAvailability({projectId}:{projectId:string}){
+  const {tr}=useLocale();
+  const [objectives,setObjectives]=useState<string[]>([]),[objective,setObjective]=useState('');
+  const [participants,setParticipants]=useState<Participant[]>([]),[now,setNow]=useState(()=>Date.now());
+  const [objectiveCursor,setObjectiveCursor]=useState<string|null>(null),[participantCursor,setParticipantCursor]=useState<string|null>(null);
+  const [form,setForm]=useState(fresh),[revision,setRevision]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  const loadKey=`${projectId}:${revision}`;
+  const [readyState,setReadyState]=useState<{key:string;value:Readiness|null}>({key:'',value:null});
+  const ready=readyState.key===loadKey?readyState.value:null;
  const grantKey=`${projectId}:${objective}:${revision}`;
  const [grantsState,setGrantsState]=useState<{
   key:string;grants:Grant[];grantCursor:string|null;policy:number|null;
@@ -29,14 +31,13 @@ export function ProjectGrantAvailability({projectId}:{projectId:string}){
  const operation=useRef<AbortController|null>(null);
  useEffect(()=>()=>operation.current?.abort(),[]);
  useEffect(()=>{
-  if(!loadKey)return undefined;
   const c=new AbortController();
   const loadReadiness=async()=>{
    try{
     const v=await api.readiness(projectId,c.signal);
-    if(!c.signal.aborted)setReady(v);
+    if(!c.signal.aborted)setReadyState({key:loadKey,value:v});
    }catch{
-    if(!c.signal.aborted)setReady(null);
+    if(!c.signal.aborted)setReadyState({key:loadKey,value:null});
    }
   };
   const loadObjectives=async()=>{
