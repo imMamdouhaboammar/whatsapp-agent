@@ -78,3 +78,54 @@
   .bs-page .wa-broadcast-header h1 { font-size: 24px; }
   .bs-form h3 { font-size: 18px; }
 }
+
+/* Broadcast-only layout, matching the product's semantic colors. */
+.bs-page { container: broadcast / inline-size; color:var(--text-primary); background:var(--bg-canvas); }
+.bs-inner { max-width:1200px; padding:32px clamp(16px,3vw,40px); gap:24px; }
+.saas-shell .bs-page .wa-broadcast-header { background:transparent; border:0; padding:0; flex-wrap:wrap; align-items:flex-start; }
+.bs-page .wa-broadcast-back { min-height:44px; }
+.bs-page .wa-tool-button,.bs-page .bs-preset-chip { min-height:44px; }
+.bs-page .wa-tool-button.wa-tool-primary { background:var(--brand-primary); color:var(--bg-surface); border-color:var(--brand-primary); }
+.bs-page .wa-tool-button.wa-tool-primary:hover:not(:disabled) { background:var(--brand-primary-hover); }
+.bs-page .bs-workspace { background:transparent; border:0; padding:0; }
+.bs-page .bs-history { padding:16px; background:var(--bg-surface); border-radius:8px; border-color:var(--border-subtle); gap:12px; }
+.bs-history-list { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.bs-page .bs-history-toggle { display:none; }
+.bs-page .wa-broadcast-campaign { background:var(--bg-surface); border-color:var(--border-subtle); }
+.bs-page .wa-broadcast-campaign[aria-pressed=true] { background:var(--agent-bubble-bg); border-color:var(--brand-primary); }
+.bs-page .bs-steps { border-color:var(--border-subtle); padding-block-end:16px; }
+.bs-page .bs-steps li { min-width:0; overflow-wrap:anywhere; }
+.bs-page .bs-steps li[aria-current=step] { color:var(--brand-primary); }
+.bs-page .bs-steps li[aria-current=step] span { background:var(--brand-primary); border-color:var(--brand-primary); }
+.bs-page .wa-broadcast-check { min-height:44px; align-items:flex-start; padding-block:8px; }
+.bs-page .wa-broadcast-check input { margin-block-start:3px; accent-color:var(--brand-primary); }
+.bs-page .bs-contact-list,.bs-page .bs-recipient-list { background:var(--bg-surface); }
+.bs-page .bs-recipient[aria-pressed=true] { box-shadow:none; background:var(--agent-bubble-bg); }
+.bs-page .bs-incoming { background:var(--bg-subtle); color:var(--text-primary); }
+.bs-page .bs-outgoing { background:var(--agent-bubble-bg); border:1px solid var(--agent-bubble-border); color:var(--agent-bubble-text); }
+.bs-page .bs-preview { background:var(--bg-surface); border:1px solid var(--border-subtle); }
+.bs-page .bs-policy { background:var(--bg-surface); }
+.bs-page .bs-metrics { background:var(--bg-surface); }
+.bs-page .bs-metrics > div:nth-last-child(-n+3) { border-block-end:0; }
+.bs-page .bs-status { display:inline-flex; width:fit-content; max-width:100%; padding:3px 7px; border:1px solid var(--border-subtle); border-radius:4px; background:var(--bg-subtle); color:var(--text-muted); font-size:12px; font-weight:500; overflow-wrap:anywhere; }
+.bs-page .bs-status:is([data-status=approved],[data-status=running],[data-status=completed],[data-status=sent],[data-status=delivered],[data-status=read],[data-status=replied],[data-status=followed_up]) { background:var(--agent-bubble-bg); border-color:var(--agent-bubble-border); color:var(--agent-bubble-text); }
+.bs-page .bs-status:is([data-status=paused],[data-status=queued]) { background:var(--mode-copilot-bg); border-color:var(--mode-copilot-border); color:var(--mode-copilot-text); }
+.bs-page .bs-status:is([data-status=failed],[data-status=opted_out]) { background:var(--fy-rose-bg); border-color:var(--fy-danger-border); color:var(--fy-danger-text); }
+.bs-field-error { color:var(--fy-danger-text); font-size:13px; }
+.bs-page .bs-empty { border:0; text-align:start; padding:12px; background:var(--bg-subtle); }
+.bs-page .bs-form h3:focus { outline:none; }
+@container broadcast (max-width: 850px) {
+  .bs-layout.wa-broadcast-layout { grid-template-columns:minmax(0,1fr); }
+  .bs-page .bs-history { grid-row:1; }
+  .bs-page .bs-history-toggle { display:inline-flex; }
+  .bs-history-list[data-open=false] { display:none; }
+}
+@container broadcast (max-width: 640px) {
+  .bs-inner { padding:20px 12px; gap:16px; }
+  .bs-page .bs-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .bs-page .wa-broadcast-pair,.bs-page .bs-review { grid-template-columns:minmax(0,1fr); }
+  .bs-page .bs-recipient-list { max-height:180px; }
+  .bs-page .bs-contact { grid-template-columns:auto minmax(0,1fr); }
+  .bs-page .bs-contact>small { grid-column:2; }
+  .bs-page .bs-footer .wa-tool-primary { flex:1; }
+}

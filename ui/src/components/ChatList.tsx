@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from 'react';
 import { MessageCircle, Search } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import type { ChatSummary } from '../api/types';
-import { useLocale, type Language } from '../locale-context';
+import { useLocale } from '../locale-context';
 
 interface ChatListProps {
   chats: ChatSummary[];
@@ -13,19 +13,8 @@ interface ChatListProps {
 
 type ChatFilter = 'all' | 'unread' | 'review';
 
-function displayTime(timestamp: number | undefined, language: Language): string {
-  if (!timestamp) return '';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '';
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString(language === 'ar' ? 'ar-EG' : 'en-US', { hour: 'numeric', minute: '2-digit' });
-  }
-  return date.toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { day: 'numeric', month: 'short' });
-}
-
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
-  const { language, tr } = useLocale();
+  const { tr } = useLocale();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   const query = search.trim().toLocaleLowerCase();
@@ -71,7 +60,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
               onClick={() => setFilter(key)}
             >
               {label}
-              {key === 'review' && pendingDraftChatIds.length > 0 && (
+              {key === 'review' && pendingDraftSet.size > 0 && (
                 <span className="wa-filter-count">{pendingDraftSet.size}</span>
               )}
             </button>
@@ -83,8 +72,8 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
         {filtered.length === 0 ? (
           <div className="wa-inbox-empty">
             <MessageCircle size={30} strokeWidth={1.5} />
-            <strong>{search ? tr('مفيش نتائج للبحث', 'No matching chats') : filter === 'review' ? tr('كل الردود اتراجعت', 'All caught up') : tr('لسه مفيش محادثات', 'No chats yet')}</strong>
-            <p>{search ? tr('جرّب اسم أو كلمة تانية', 'Try a different name or keyword') : filter === 'review' ? tr('أي رد محتاج موافقتك هيظهر هنا', 'Drafts that need your approval appear here') : tr('اربط واتساب علشان تظهر محادثاتك هنا', 'Link WhatsApp to see your conversations')}</p>
+            <strong>{search ? tr('مفيش نتائج للبحث', 'No matching chats') : filter === 'review' ? tr('كل الردود اتراجعت', 'All caught up') : filter === 'unread' ? tr('لا توجد محادثات غير مقروءة', 'No unread chats') : tr('لسه مفيش محادثات', 'No chats yet')}</strong>
+            <p>{search ? tr('جرّب اسم أو كلمة تانية', 'Try a different name or keyword') : filter === 'review' ? tr('أي رد محتاج موافقتك هيظهر هنا', 'Drafts that need your approval appear here') : filter === 'unread' ? tr('ستظهر الرسائل الجديدة هنا', 'New unread conversations appear here') : tr('اربط واتساب علشان تظهر محادثاتك هنا', 'Link WhatsApp to see your conversations')}</p>
           </div>
         ) : filtered.map((chat) => {
           const selected = chat.id === selectedChatId;
@@ -101,10 +90,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
               <span className="wa-chat-content">
                 <span className="wa-chat-primary">
                   <strong title={chat.name}><bdi dir="auto">{chat.name}</bdi></strong>
-                  <time dir="auto">{displayTime(chat.lastTimestamp, language)}</time>
-                </span>
-                <span className="wa-chat-preview-line">
-                  <span className="wa-chat-preview"><bdi dir="auto">{chat.lastMessage || tr('لا توجد رسائل بعد', 'No messages yet')}</bdi></span>
+
                   {chat.unreadCount > 0 && <span className="wa-count" aria-label={chat.unreadCount+' '+tr('غير مقروءة','unread')}>{chat.unreadCount}</span>}
                 </span>
                 {(chat.agentMode !== 'autopilot' || hasDraft || chat.predictiveClassification === 'hot_lead' || chat.predictiveClassification === 'churn_risk') && <span className="wa-chat-bottom">

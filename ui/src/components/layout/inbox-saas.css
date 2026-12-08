@@ -1,0 +1,429 @@
+/* Messaging workspace: quiet navigation, readable rows, and contextual controls. */
+.saas-shell .wa-inbox {
+  background: var(--bg-canvas);
+  border-inline-end: 1px solid var(--border);
+}
+.saas-shell .wa-inbox-header {
+  padding: 20px 16px 0;
+  background: var(--bg-canvas);
+}
+.saas-shell .wa-section-heading {
+  margin: 0 0 16px;
+  align-items: center;
+}
+.saas-shell .wa-section-heading h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.saas-shell .wa-inbox-total {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 6px;
+  background: var(--muted);
+  color: var(--fy-readable-muted);
+  font-variant-numeric: tabular-nums;
+}
+.saas-shell .wa-search {
+  height: 40px;
+  border-radius: 8px;
+  padding-inline: 10px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+.saas-shell .wa-search input { font-size: 14px; }
+.saas-shell .wa-search:focus-within {
+  border-color: var(--fy-700);
+  outline: 2px solid var(--fy-700);
+  outline-offset: 1px;
+}
+.saas-shell .wa-filters {
+  gap: 12px;
+  background: transparent;
+  padding: 0;
+  margin-block-start: 12px;
+  border-radius: 0;
+  overflow: auto;
+}
+.saas-shell .wa-filter {
+  flex: 1;
+  justify-content: center;
+  min-height: 40px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--fy-readable-muted);
+}
+.saas-shell .wa-filter.is-active {
+  color: var(--fy-text);
+  background: transparent;
+  border-bottom-color: var(--fy-700);
+  font-weight: 600;
+}
+.saas-shell .wa-chat-list { padding: 6px 8px; }
+.saas-shell .wa-chat-item {
+  min-height: 64px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 9px 8px;
+  gap: 10px;
+  align-items: center;
+}
+.saas-shell .wa-chat-item:hover { background: var(--muted); }
+.saas-shell .wa-chat-item.is-selected { background: var(--fy-soft); border-color: color-mix(in srgb, var(--fy-700) 18%, var(--border)); }
+.saas-shell .wa-avatar-chat { width: 36px; height: 36px; font-size: 15px; }
+.saas-shell .wa-chat-content { gap: 4px; }
+.saas-shell .wa-chat-primary strong { font-size: 14px; }
+.saas-shell .wa-chat-primary time,
+.saas-shell .wa-chat-preview,
+.saas-shell .wa-mode-chip,
+.saas-shell .wa-needs-review { font-size: 12px; }
+.saas-shell .wa-chat-bottom { gap: 5px; }
+.saas-shell .wa-mode-chip { border-radius: 4px; padding: 1px 5px; }
+.saas-shell .wa-thread { --wa-thread-canvas: var(--bg-surface); background: var(--wa-thread-canvas); }
+.saas-shell .wa-thread-header {
+  min-height: 68px;
+  padding: 10px 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.saas-shell .wa-thread-contact h2 { font-size: 16px; }
+.saas-shell .wa-thread-contact p { font-size: 12px; }
+.saas-shell .wa-context-trigger {
+  background: transparent;
+  border-color: transparent;
+  font-size: 12px;
+}
+/* The selected response mode is a status/control, not a persistent toolbar. */
+.saas-shell .wa-mode-trigger {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--foreground);
+  background: var(--card);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.saas-shell .wa-mode-trigger:hover { border-color: var(--fy-700); }
+.saas-shell .wa-mode-trigger:disabled { opacity: .7; cursor: wait; }
+.saas-shell .wa-mode-trigger:focus-visible { outline: 2px solid var(--fy-700); outline-offset: 2px; }
+.wa-mode-menu { min-width: 244px; max-width: calc(100vw - 24px); font-family: var(--fy-font); background: var(--card); color: var(--foreground); }
+.wa-mode-menu [role="menuitemradio"] { min-height: 48px; gap: 10px; padding-block: 8px; cursor: pointer; }
+.wa-mode-menu [role="menuitemradio"] > svg { flex: none; color: var(--fy-readable-muted); }
+.wa-mode-menu [role="menuitemradio"] > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wa-mode-menu strong { font-size: 14px; font-weight: 600; }
+.wa-mode-menu small { font-size: 12px; color: var(--fy-readable-muted); line-height: 1.4; }
+.wa-mode-menu [data-highlighted] { background: var(--muted); }
+.wa-mode-menu [data-state="checked"] { color: var(--fy-text); }
+
+.saas-shell .wa-thread-agent { display: none; }
+.saas-shell .wa-message-canvas { background: var(--wa-thread-canvas); scrollbar-width: thin; }
+.saas-shell .wa-message-stream {
+  gap: 12px;
+  padding: 24px clamp(16px, 3vw, 40px) 20px;
+  max-inline-size: 960px;
+  width: 100%;
+  margin-inline: auto;
+}
+.saas-shell .wa-message-date { display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--fy-readable-muted); margin: 4px 0 8px; font-size: 12px; font-weight: 500; }
+.saas-shell .wa-message-date::before, .saas-shell .wa-message-date::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.saas-shell .wa-message-date time { white-space: nowrap; }
+.saas-shell .wa-message { max-width: min(85%, 540px); box-shadow: none; }
+.saas-shell .wa-message.has-reactions { margin-block-end: 12px; }
+.saas-shell .wa-bubble { border-radius: 12px; padding: 10px 13px 8px; box-shadow: none; border: 1px solid var(--border); overflow-wrap: anywhere; }
+.saas-shell .wa-message.is-inbound .wa-bubble { background: var(--bg-subtle); color: var(--text-primary); border-color: var(--border-subtle); border-start-start-radius: 4px; }
+.saas-shell .wa-message.is-outbound .wa-bubble { background: var(--agent-bubble-bg); color: var(--agent-bubble-text); border-color: var(--agent-bubble-border); border-start-end-radius: 4px; }
+.saas-shell .wa-message-text { font-size: 14px; line-height: 1.7; }
+.saas-shell .wa-message-meta { font-size: 12px; margin-top: 5px; }
+.saas-shell .wa-audio-note { min-width: 0; align-items: flex-start; }
+.saas-shell .wa-audio-icon { flex: none; width: 30px; height: 30px; border-radius: 8px; }
+.saas-shell .wa-audio-note strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.saas-shell .wa-audio-note div > span { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.saas-shell .wa-audio-note .wa-transcript-label { color: var(--fy-readable-muted); font-size: 12px; font-weight: 400; }
+.saas-shell .wa-quoted-message { max-width: 100%; background: color-mix(in srgb, var(--card) 76%, transparent); }
+.saas-shell .wa-quoted-message strong, .saas-shell .wa-quoted-message span { font-size: 12px; }
+.saas-shell .wa-media-placeholder { padding: 0; gap: 8px; }
+.saas-shell .wa-media-placeholder svg { width: 20px; height: 20px; }
+.saas-shell .wa-media-placeholder small { font-size: 12px; }
+.saas-shell .wa-message-actions { border-radius: 8px; }
+.saas-shell .wa-message-actions button { border-radius: 6px; }
+.saas-shell .wa-composer {
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  padding: 12px clamp(12px, 2vw, 24px) 8px;
+}
+.saas-shell .wa-composer-row {
+  max-inline-size: 912px;
+  margin-inline: auto;
+  border: 1px solid var(--fy-field-border);
+  border-radius: 10px;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  background: var(--card);
+}
+.saas-shell .wa-composer-row:focus-within { outline: 2px solid var(--fy-700); outline-offset: 1px; border-color: var(--fy-700); }
+.saas-shell .wa-composer textarea {
+  resize: none;
+  min-width: 0;
+  flex: 1;
+  min-height: 38px;
+  max-height: 144px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 8px 4px;
+  outline: none;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  box-sizing: border-box;
+  caret-color: var(--fy-700);
+}
+.saas-shell .wa-composer textarea::placeholder { color: var(--fy-readable-muted); }
+.saas-shell .wa-composer-row > .wa-icon-button { width: 38px; height: 38px; flex: none; border-radius: 7px; }
+.saas-shell .wa-send-button { display: inline-flex; width: auto; height: 38px; padding: 0 12px; justify-content: center; align-items: center; gap: 7px; border-radius: 7px; font-size: 13px; font-weight: 600; }
+.saas-shell .wa-send-button:disabled { color: var(--fy-readable-muted); background: var(--muted); }
+.saas-shell .wa-composer-hint { display: flex; justify-content: space-between; align-items: center; gap: 8px; max-inline-size: 912px; margin: 6px auto 0; padding-inline: 4px; color: var(--fy-readable-muted); font-size: 12px; line-height: 1.5; }
+.saas-shell .wa-quick-replies {
+  position: absolute;
+  inset-inline-start: 16px;
+  bottom: 100%;
+  margin-bottom: 8px;
+  width: min(360px, calc(100% - 32px));
+  max-height: min(300px, 45vh);
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 10px 28px rgb(19 26 21 / .12);
+  z-index: 30;
+}
+.saas-shell .wa-quick-replies-header { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px; font-size: 14px; border-bottom: 1px solid var(--border); }
+.saas-shell .wa-quick-replies p { padding: 12px; margin: 0; font-size: 13px; color: var(--fy-readable-muted); }
+.saas-shell .wa-quick-reply-item { display: flex; flex-direction: column; gap: 4px; width: 100%; border: 0; border-radius: 7px; background: transparent; padding: 10px; text-align: start; color: var(--foreground); }
+.saas-shell .wa-quick-reply-item:hover, .saas-shell .wa-quick-reply-item:focus-visible { background: var(--muted); }
+.saas-shell .wa-quick-reply-item > span { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.saas-shell .wa-quick-reply-item small { color: var(--fy-readable-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.saas-shell .wa-quick-reply-item code { font-size: 12px; color: var(--fy-readable-muted); }
+.saas-shell .wa-agent-shell { background: var(--card); border-inline-start: 1px solid var(--border); }
+.saas-shell .wa-agent-header { min-height: 68px; padding: 14px 16px; align-items: center; background: var(--card); }
+.saas-shell .wa-agent-heading { align-items: center; }
+.saas-shell .wa-agent-heading h2 { font-size: 16px; margin-bottom: 2px; }
+.saas-shell .wa-agent-heading p { font-size: 12px; }
+.saas-shell .wa-inspector-tabs { min-width: 0; }
+.saas-shell .wa-inspector-tablist {
+  display: flex;
+  width: auto;
+  margin: 12px 16px 0;
+  border-radius: 8px;
+  gap: 2px;
+}
+.saas-shell .wa-inspector-tablist [role="tab"] { flex: 1; min-width: 0; font-size: 12px; min-height: 36px; gap: 5px; color: var(--fy-readable-muted); transition: color .14s ease, background-color .14s ease; }
+.saas-shell .wa-inspector-tablist [role="tab"][data-state="active"] { color: var(--fy-text); }
+.saas-shell .wa-inspector-tabpanel { margin: 0; }
+.saas-shell .wa-agent-section { padding: 16px; }
+.saas-shell .wa-agent-section-heading { margin-bottom: 12px; }
+.saas-shell .wa-agent-empty {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  text-align: start;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+}
+.saas-shell .wa-agent-empty > span { width: 30px; height: 30px; margin: 0; grid-row: span 2; }
+.saas-shell .wa-agent-empty > span svg { width: 18px; height: 18px; }
+.saas-shell .wa-agent-empty strong { font-size: 13px; }
+.saas-shell .wa-agent-empty p { font-size: 12px; line-height: 1.5; }
+.saas-shell .wa-memory-group { border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 12px 0; background: transparent; }
+.saas-shell .wa-memory-group-heading { font-size: 13px; }
+.saas-shell .wa-memory-group-heading button { font-size: 12px; }
+.saas-shell .wa-draft { border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.saas-shell .wa-agent-footer { font-size: 12px; }
+@container (max-width: 650px) {
+  .saas-shell .wa-thread-header { flex-wrap: nowrap; }
+  .saas-shell .wa-thread-mode { order: initial; width: auto; }
+}
+@container (max-width: 440px) {
+  .saas-shell .wa-thread-header { flex-wrap: wrap; gap: 8px; }
+  .saas-shell .wa-thread-contact { flex: 1 1 calc(100% - 100px); }
+  .saas-shell .wa-thread-mode { order: 1; }
+  .saas-shell .wa-thread-actions { order: 2; margin-inline-start: auto; }
+  .saas-shell .wa-composer-key-hint, .saas-shell .wa-send-label { display: none; }
+  .saas-shell .wa-send-button { width: 40px; padding: 0; }
+  .saas-shell .wa-message { max-width: 90%; }
+}
+@media (pointer: coarse) {
+  .saas-shell .wa-filter, .saas-shell .wa-mode-trigger, .saas-shell .wa-inspector-tablist [role="tab"],
+  .saas-shell .wa-composer-row > .wa-icon-button, .saas-shell .wa-send-button { min-height: 44px; min-width: 44px; }
+}
+
+.saas-shell .wa-review-trigger {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 10px;
+  border: 1px solid var(--fy-warning-border);
+  border-radius: 7px;
+  color: var(--fy-warning-text);
+  background: var(--fy-amber-bg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.saas-shell .wa-review-trigger:hover { border-color: var(--fy-warning-text); }
+.saas-shell .wa-review-trigger:focus-visible { outline: 2px solid var(--fy-warning-text); outline-offset: 2px; }
+.saas-shell .wa-review-count { font-variant-numeric: tabular-nums; }
+@container (max-width: 440px) {
+  .saas-shell .wa-review-trigger { order: 1; }
+  .saas-shell .wa-thread-mode { order: 2; }
+  .saas-shell .wa-thread-actions { order: 3; }
+}
+@media (pointer: coarse) {
+  .saas-shell .wa-review-trigger { min-height: 44px; }
+}
+
+/* Review is a reading-and-decision surface, not a dashboard of cards. */
+.wa-app .saas-shell .wa-agent-header { padding-inline: 16px 44px; }
+.wa-app .saas-shell .wa-agent-heading { gap: 8px; }
+.wa-app .saas-shell .wa-agent-heading h2 { font-size: 16px; }
+.wa-app .saas-shell .wa-agent-heading p { color: var(--fy-readable-muted); }
+.wa-app .saas-shell .wa-agent-symbol { background: transparent; }
+.wa-app .saas-shell .wa-inspector-tablist {
+  margin: 0; padding: 0 16px; background: transparent; border-radius: 0;
+  border-bottom: 1px solid var(--border); gap: 16px;
+}
+.wa-app .saas-shell .wa-inspector-tablist [role="tab"] {
+  min-height: 42px; border-radius: 0; border: 0;
+  border-bottom: 2px solid transparent; box-shadow: none; background: transparent;
+  font-size: 13px; font-weight: 500;
+}
+.wa-app .saas-shell .wa-inspector-tablist [role="tab"][data-state="active"] {
+  border-bottom-color: var(--fy-700); color: var(--fy-text); font-weight: 600;
+}
+.wa-app .saas-shell .wa-agent-section { padding: 16px; }
+.wa-app .saas-shell .wa-draft { border: 0; border-radius: 0; padding: 0 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--border); }
+.wa-app .saas-shell .wa-draft:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.wa-app .saas-shell .wa-incoming-context {
+  padding: 0 0 12px; background: transparent; border-radius: 0; margin: 0 0 12px; border-bottom: 1px solid var(--border);
+}
+.wa-app .saas-shell .wa-incoming-context > span { font-size: 12px; font-weight: 500; color: var(--fy-readable-muted); }
+.wa-app .saas-shell .wa-incoming-context p { font-size: 13px; line-height: 1.65; }
+.wa-app .saas-shell .wa-draft-meta { margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
+.wa-app .saas-shell .wa-draft-meta h3 { font-size: 14px; margin: 0; }
+.wa-app .saas-shell .wa-draft-confidence { font-size: 12px; color: var(--fy-readable-muted); font-weight: 400; white-space: nowrap; }
+.wa-app .saas-shell .wa-draft-confidence bdi { color: var(--foreground); font-weight: 600; }
+.wa-app .saas-shell .wa-proposed-reply,
+.wa-app .saas-shell .wa-draft-edit textarea {
+  padding: 12px; font-size: 14px; line-height: 1.75; border: 1px solid var(--border);
+  background: var(--muted); border-radius: 8px; margin-bottom: 12px;
+}
+.wa-app .saas-shell .wa-draft-edit { font-size: 12px; margin-bottom: 0; }
+.wa-app .saas-shell .wa-draft-approve {
+  width: 100%; min-height: 40px; border: 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 13px; font-weight: 600; background: var(--brand-primary); color: var(--bg-surface);
+}
+.wa-app .saas-shell .wa-draft-approve:hover:not(:disabled) { background: var(--brand-primary-hover); }
+.wa-app .saas-shell .wa-draft-approve:disabled { opacity: .6; cursor: wait; }
+.wa-app .saas-shell .wa-draft-more-actions { margin-top: 6px; gap: 2px; justify-content: space-between; flex-wrap: wrap; }
+.wa-app .saas-shell .wa-draft-more-actions button { font-size: 12px; padding: 6px 4px; font-weight: 500; color: var(--fy-readable-muted); }
+.wa-app .saas-shell .wa-draft-more-actions button:first-child:hover { color: var(--foreground); background: var(--muted); }
+.wa-app .saas-shell .wa-draft-more-actions .wa-draft-reject:hover { color: var(--fy-danger-text); background: var(--fy-rose-bg); }
+.wa-app .saas-shell .wa-draft-more-actions button:disabled { opacity: .6; cursor: wait; }
+.wa-app .saas-shell .wa-reason-details { margin-top: 10px; padding-top: 10px; }
+.wa-app .saas-shell .wa-reason-details summary { font-size: 12px; font-weight: 500; }
+.wa-app .saas-shell .wa-agent-footer { margin: 0 16px; padding-block: 12px; font-size: 12px; }
+.wa-app .saas-shell .wa-composer-hint { font-size: 12px; }
+.wa-app .saas-shell .wa-composer-row { border-color: var(--border); }
+.wa-app .saas-shell .wa-composer-row:focus-within { outline: 1px solid var(--fy-700); outline-offset: 1px; }
+.wa-app .saas-shell .wa-thread-header { gap: 8px; }
+.wa-app .saas-shell .wa-review-trigger { background: transparent; border-color: transparent; padding-inline: 6px; }
+.wa-app .saas-shell .wa-review-trigger:hover { background: var(--mode-copilot-bg); border-color: var(--mode-copilot-border); }
+.wa-app .saas-shell .wa-mode-trigger { border-radius: 8px; }
+.wa-app .saas-shell .wa-message-stream { gap: 10px; padding-inline: clamp(12px, 2vw, 24px); }
+.wa-app .saas-shell .wa-bubble { border-radius: 10px; }
+.wa-app .saas-shell .wa-message-text, .wa-app .saas-shell .wa-audio-note div > span { font-size: 14px; line-height: 1.65; }
+.wa-app .saas-shell .wa-quoted-message { padding: 8px; border-radius: 6px; }
+.wa-app .saas-shell .wa-chat-item.is-selected { border-color: transparent; background: var(--fy-soft); }
+.wa-app .saas-shell .wa-chat-item { padding-block: 8px; }
+.wa-app .saas-shell :is(button, summary, a, textarea, input):focus-visible { outline-color: var(--fy-700); }
+.wa-app .saas-shell .saas-nav-item:focus-visible { outline: 2px solid var(--fy-700); outline-offset: -2px; box-shadow: none; }
+@media (pointer: coarse) {
+  .wa-app .saas-shell .wa-draft-approve, .wa-app .saas-shell .wa-draft-more-actions button { min-height: 44px; }
+}
+
+.saas-shell .wa-mode-trigger.is-autopilot, .saas-shell .wa-mode-chip.wa-mode-autopilot { color: var(--mode-autopilot-text); background: var(--mode-autopilot-bg); border: 1px solid var(--mode-autopilot-border); }
+
+.saas-shell .wa-mode-trigger.is-copilot, .saas-shell .wa-mode-chip.wa-mode-copilot { color: var(--mode-copilot-text); background: var(--mode-copilot-bg); border: 1px solid var(--mode-copilot-border); }
+
+.saas-shell .wa-mode-trigger.is-human, .saas-shell .wa-mode-chip.wa-mode-human { color: var(--mode-human-text); background: var(--mode-human-bg); border: 1px solid var(--mode-human-border); }
+
+.saas-shell .wa-review-trigger, .wa-app .saas-shell .wa-review-trigger { color: var(--mode-copilot-text); background: var(--mode-copilot-bg); border-color: var(--mode-copilot-border); }
+.saas-shell .wa-needs-review { color: var(--mode-copilot-text); }
+.wa-app .saas-shell[dir="rtl"] .wa-bubble, .wa-app[dir="rtl"] .saas-shell .wa-bubble, .wa-app[dir="rtl"] .saas-shell .wa-bubble :is(.wa-message-text,.wa-audio-note div > span) { line-height: 1.7; letter-spacing: 0; }
+
+/* Compact contact directory: name first, exceptional state only. */
+.wa-app .saas-shell .wa-chat-item { min-height:48px; padding:6px 8px; background:transparent; border-radius:6px; }
+.wa-app .saas-shell .wa-chat-item:hover { background:var(--bg-subtle); }
+.wa-app .saas-shell .wa-chat-item.is-selected { background:var(--agent-bubble-bg); border-color:var(--agent-bubble-border); }
+.wa-app .saas-shell .wa-avatar-chat { width:32px; height:32px; font-size:13px; }
+.wa-app .saas-shell .wa-chat-primary { gap:8px; }
+.wa-app .saas-shell .wa-chat-primary strong { flex:1; font-size:14px; font-weight:500; }
+.wa-app .saas-shell .wa-chat-item.is-selected strong { font-weight:600; }
+.wa-app .saas-shell .wa-chat-primary .wa-count { flex:none; }
+.wa-app .saas-shell .wa-chat-content { gap:3px; }
+.wa-app .saas-shell .wa-chat-bottom { gap:4px 6px; }
+.wa-app .saas-shell .wa-search { height:44px; background:var(--bg-surface); }
+.wa-app .saas-shell .wa-filters { gap:4px; }
+.wa-app .saas-shell .wa-filter { flex:1 0 auto; min-height:44px; white-space:nowrap; font-size:13px; padding-inline:4px; gap:4px; }
+.wa-app .saas-shell .wa-inspector-tablist { gap:8px; }
+.wa-app .saas-shell .wa-inspector-tablist [role="tab"] { flex:1 0 auto; min-height:44px; white-space:nowrap; padding-inline:6px; }
+.wa-app .saas-shell .wa-agent-heading { padding-inline-end:0; }
+.wa-app .saas-shell .wa-agent-header { padding-inline-end:60px; }
+.wa-app .saas-shell .wa-inspector-close { width:44px; height:44px; }
+.wa-app .saas-shell .wa-agent-section { border-bottom:0; }
+.wa-app .saas-shell .wa-agent-section + .wa-agent-section { border-top:1px solid var(--border-subtle); }
+.wa-app .saas-shell .wa-memory-group-heading { font-size:14px; }
+.wa-app .saas-shell .wa-memory-group-heading button,.wa-app .saas-shell .wa-memory-refresh { min-height:44px; padding:6px 8px; font-size:13px; color:var(--brand-primary); }
+.wa-app .saas-shell .wa-tone-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.wa-app .saas-shell .wa-tone-option { min-height:44px; border-radius:6px; background:var(--bg-surface); font-size:13px; white-space:normal; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-tone-option.is-active { color:var(--brand-primary); background:var(--agent-bubble-bg); border-color:var(--brand-primary); }
+.wa-app .saas-shell .wa-memory-form { flex-wrap:wrap; }
+.wa-app .saas-shell .wa-memory-form input { min-height:44px; font-size:14px; flex:1 1 150px; background:var(--bg-surface); }
+.wa-app .saas-shell .wa-memory-form .wa-primary-button { min-height:44px; font-size:13px; background:var(--brand-primary); color:var(--bg-surface); }
+.wa-app .saas-shell .wa-memory-item button { width:44px; min-height:44px; flex:none; }
+.wa-app .saas-shell .wa-memory-item { align-items:center; }
+.wa-app .saas-shell .wa-memory-item > span { min-width:0; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-draft-approve,.wa-app .saas-shell .wa-draft-more-actions button,.wa-app .saas-shell .wa-draft-contact { min-height:44px; }
+.wa-app .saas-shell .wa-reason-details summary { min-height:44px; }
+.wa-app .saas-shell .wa-agent-error { margin:8px 16px; overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-memory-load-error { color:var(--text-muted); font-size:14px; }
+.wa-app .saas-shell .wa-thought-routing { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-block-start:8px; font-family:var(--font-product-mono); font-size:12px; color:var(--text-muted); overflow-wrap:anywhere; }
+.wa-app .saas-shell .wa-agent-footer { overflow-wrap:anywhere; }
+@media(max-width:780px) {
+  .wa-app .saas-shell .wa-thread :is(.wa-mode-trigger,.wa-review-trigger,.wa-icon-button,.wa-send-button,.wa-context-trigger) { min-height:44px; min-width:44px; }
+  .wa-app .saas-shell .wa-chat-item { min-height:48px; }
+}
+
+.wa-app .saas-shell .wa-draft-more-actions button { white-space:nowrap; }
+.wa-app .saas-shell .wa-memory-group-heading button { flex:none; white-space:nowrap; }
+.wa-app .saas-shell .wa-memory-group-heading > span { min-width:0; }
+
+.wa-app .saas-shell .wa-tool-approval-note { display:flex; flex-direction:column; gap:4px; margin-block:0 12px; padding:10px; border:1px solid var(--mode-copilot-border); background:var(--mode-copilot-bg); color:var(--mode-copilot-text); border-radius:6px; font-size:13px; overflow-wrap:anywhere; }

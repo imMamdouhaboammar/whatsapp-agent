@@ -1,9 +1,11 @@
-import { memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Check, CheckCheck, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, Trash2, Video, X } from 'lucide-react';
+import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus } from '../api/types';
 import { api } from '../api/client';
+import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
 import { ContextCompressionModal } from './ContextCompressionModal';
 import { useModalDismiss } from '../hooks/useModalDismiss';
@@ -11,6 +13,7 @@ import { useModalDismiss } from '../hooks/useModalDismiss';
 interface ChatThreadProps {
   chat?: ChatSummary;
   messages: ChatMessage[];
+  pendingDraftCount?: number;
   onSendMessage: (text: string, replyToMessageId?: string, clientMutationId?: string) => Promise<void>;
   onRetrySendIntent: (intentId: string, clientMutationId: string) => Promise<void>;
   onSendReaction: (messageId: string, emoji: string) => Promise<void>;
@@ -23,11 +26,21 @@ interface ChatThreadProps {
   onClearMessages?: (chatId: string) => Promise<void>;
 }
 
-const modeOptions: Array<{ value: AgentMode; label: string }> = [
-  { value: 'autopilot', label: 'تلقائي' },
-  { value: 'copilot', label: 'بالموافقة' },
-  { value: 'human', label: 'يدوي' }
-];
+const modeOptions = [
+  { value: 'autopilot', ar: 'تلقائي', en: 'Auto-Pilot', descriptionAr: 'المساعد يرد تلقائيًا', descriptionEn: 'AI replies automatically', icon: Bot },
+  { value: 'copilot', ar: 'بالموافقة', en: 'Co-Pilot', descriptionAr: 'تراجع الرد قبل الإرسال', descriptionEn: 'Review replies before sending', icon: ShieldCheck },
+  { value: 'human', ar: 'يدوي', en: 'Human', descriptionAr: 'أنت تتولى الردود', descriptionEn: 'You handle replies', icon: UserRound },
+] as const;
+
+function localDateKey(timestamp: number): string {
+  const d = new Date(timestamp);
+  if (!Number.isFinite(d.getTime())) return '';
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+
+function messageDate(timestamp: number, language: Language): string {
+  return new Date(timestamp).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 function messageTime(timestamp: number, language: Language): string {
   return new Date(timestamp).toLocaleTimeString(language === 'ar' ? 'ar-EG' : 'en-US', { hour: 'numeric', minute: '2-digit' });
@@ -50,10 +63,11 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
-  const { language, tr } = useLocale();
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
+  const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [changingMode, setChangingMode] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [error, setError] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -63,9 +77,21 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
   const [actionLoading, setActionLoading] = useState(false);
   const [contextStatus, setContextStatus] = useState<ContextBudgetStatus | null>(null);
   const [showContextModal, setShowContextModal] = useState(false);
+  const [showQuickReplies, setShowQuickReplies] = useState(false);
+  const [quickReplies, setQuickReplies] = useState<QuickReplyDto[]>([]);
+  const [loadingQuickReplies, setLoadingQuickReplies] = useState(false);
+  const [quickReplyError, setQuickReplyError] = useState(false);
   const sendMutationId = useRef(crypto.randomUUID());
   const retryMutationIds = useRef(new Map<string, string>());
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const field = composerInputRef.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = Math.min(field.scrollHeight, 144) + 'px';
+  }, [inputText, chat?.id]);
 
   const manageDialogRef = useModalDismiss(showManageModal, () => setShowManageModal(false));
 
@@ -78,7 +104,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
     const loadContext = async (chatId: string) => {
       try {
         const res = await api.getContextStatus(chatId);
-        if (!cancelled && res?.status) setContextStatus(res.status);
+        if (!cancelled) setContextStatus(res.status);
       } catch (err) {
         if (!cancelled) console.warn('[ChatThread] Failed to fetch context status:', err);
       }
@@ -91,9 +117,38 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
     messagesEndRef.current?.scrollIntoView({ block: 'end', behavior: 'auto' });
   }, [messages, chat?.id]);
 
+  const openQuickReplies = async () => {
+    const nextOpen = !showQuickReplies;
+    setShowQuickReplies(nextOpen);
+    if (nextOpen && quickReplies.length === 0) {
+      setLoadingQuickReplies(true);
+      setQuickReplyError(false);
+      try {
+        const res = await crmApi.listQuickReplies();
+        setQuickReplies(res.quickReplies ?? []);
+      } catch {
+        setQuickReplyError(true);
+      } finally {
+        setLoadingQuickReplies(false);
+      }
+    }
+  };
+
+  const insertQuickReply = async (qr: QuickReplyDto) => {
+    setShowQuickReplies(false);
+    try {
+      const res = await crmApi.renderQuickReply(qr.id, chat?.id);
+      setInputText(res.rendered);
+    } catch {
+      setInputText(qr.contentText);
+    }
+    sendMutationId.current = crypto.randomUUID();
+    composerInputRef.current?.focus();
+  };
+
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
-    if (!inputText.trim() || sending) return;
+    if (!inputText.trim() || sending || (showQuickReplies && inputText.startsWith('/'))) return;
     setSending(true);
     setError('');
     try {
@@ -129,12 +184,15 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
   };
 
   const changeMode = async (mode: AgentMode) => {
-    if (!chat || chat.agentMode === mode) return;
+    if (!chat || chat.agentMode === mode || changingMode) return;
+    setChangingMode(true);
     try {
       await onChangeMode(mode);
       setError('');
     } catch {
       setError(tr('تعذّر تغيير وضع المحادثة', 'Could not change the chat mode'));
+    } finally {
+      setChangingMode(false);
     }
   };
 
@@ -161,6 +219,12 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
     ['audio', 'image', 'video', 'document'].includes(message.type)
   );
 
+  const currentMode = modeOptions.find((mode) => mode.value === chat.agentMode) ?? modeOptions[0];
+  const filteredQuickReplies = quickReplies.filter((qr) => {
+    const query = inputText.startsWith('/') ? inputText.slice(1).toLocaleLowerCase() : '';
+    return !query || qr.title.toLocaleLowerCase().includes(query) || (qr.shortcut?.toLocaleLowerCase().includes(query) ?? false);
+  });
+
   return (
     <main className="wa-thread" aria-label={tr('محادثة ', 'Conversation with ') + chat.name}>
       <header className="wa-thread-header">
@@ -170,18 +234,36 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
           <h2><bdi dir="auto">{chat.name}</bdi> {chat.isGroup && <span className="wa-group-label">{tr('مجموعة', 'Group')}</span>}</h2>
           {chat.phoneNumber && (!/^[+\d\s().-]+$/.test(chat.name.trim()) || chat.name.replace(/[^0-9]/g,'') !== chat.phoneNumber.replace(/[^0-9]/g,'')) && <p><bdi dir="ltr">{chat.phoneNumber}</bdi></p>}
         </div>
+        {pendingDraftCount > 0 && (
+          <button type="button" className="wa-review-trigger" onClick={onOpenInspector} aria-controls="wa-agent-panel"
+            aria-label={tr('مراجعة ' + pendingDraftCount + ' ردود معلقة', 'Review ' + pendingDraftCount + (pendingDraftCount === 1 ? ' pending reply' : ' pending replies'))}>
+            <ShieldCheck size={16} aria-hidden="true" /><span>{tr('مراجعة', 'Review')}</span><span className="wa-review-count">{pendingDraftCount}</span>
+          </button>
+        )}
         <div className="wa-thread-mode">
-          <fieldset className="wa-segmented" style={{ minInlineSize: 0, marginInline: 0 }} aria-label={tr('وضع المحادثة', 'Chat mode')}>
-            {modeOptions.map((mode) => (
-              <button
-                type="button"
-                key={mode.value}
-                className={chat.agentMode === mode.value ? 'is-active' : ''}
-                aria-pressed={chat.agentMode === mode.value}
-                onClick={() => void changeMode(mode.value)}
-              >{mode.value === 'autopilot' ? tr('تلقائي', 'Auto-Pilot') : mode.value === 'copilot' ? tr('بالموافقة', 'Co-Pilot') : tr('يدوي', 'Human')}</button>
-            ))}
-          </fieldset>
+          <DropdownMenu dir={direction} modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={'wa-mode-trigger is-' + currentMode.value} disabled={changingMode} aria-label={tr('وضع المحادثة', 'Chat mode') + ': ' + (changingMode ? tr('جارٍ التغيير', 'Changing…') : tr(currentMode.ar, currentMode.en))}>
+                <currentMode.icon size={16} aria-hidden="true" />
+                <span>{changingMode ? tr('جارٍ التغيير', 'Changing…') : tr(currentMode.ar, currentMode.en)}</span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="wa-mode-menu" sideOffset={8}>
+              <DropdownMenuLabel>{tr('وضع المحادثة', 'Chat mode')}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={chat.agentMode} onValueChange={(value) => {
+                const option = modeOptions.find((mode) => mode.value === value);
+                if (option) void changeMode(option.value);
+              }}>
+                {modeOptions.map((mode) => (
+                  <DropdownMenuRadioItem key={mode.value} value={mode.value} className="wa-mode-option">
+                    <mode.icon size={17} aria-hidden="true" />
+                    <span><strong>{tr(mode.ar, mode.en)}</strong><small>{tr(mode.descriptionAr, mode.descriptionEn)}</small></span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <div className="wa-thread-actions">
@@ -190,11 +272,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
               type="button"
               className="wa-context-trigger"
               onClick={() => setShowContextModal(true)}
-              aria-label={tr('السياق','Context')+' '+Math.round(contextStatus.compressionRatio*100)+'% '+tr('ضغط المحادثة (ACP)','compression (ACP)')}
-              title={tr('ضغط سياق المحادثة', 'Context compression')+' '+Math.round(contextStatus.compressionRatio*100)+'%'}
+              aria-label={tr('السياق','Context')+' '+Math.round(contextStatus.currentTokens / Math.max(1,contextStatus.targetContextBudget)*100)+'% '+tr('استهلاك السياق','context usage')}
+              title={tr('استهلاك السياق', 'Context usage')+' '+Math.round(contextStatus.currentTokens / Math.max(1,contextStatus.targetContextBudget)*100)+'%'}
             >
               <Layers size={16} />
-              <span>{tr('السياق','Context')} <bdi dir="ltr">{Math.round(contextStatus.compressionRatio * 100)}%</bdi></span>
+              <span>{tr('السياق','Context')} <bdi dir="ltr">{Math.round(contextStatus.currentTokens / Math.max(1,contextStatus.targetContextBudget) * 100)}%</bdi></span>
             </button>
           )}
           <button
@@ -214,7 +296,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
         <div className="wa-message-stream">
           {visibleMessages.length === 0 ? (
             <p className="wa-thread-empty-message">{tr('لسه مفيش رسائل في المحادثة دي', 'No messages in this conversation yet')}</p>
-          ) : visibleMessages.map((message) => {
+          ) : visibleMessages.map((message, index) => {
             const quotedFallback = message.replyToId ? messages.find((item) => item.id === message.replyToId) : undefined;
             const quoted = message.quotedMessage || (quotedFallback ? {
               id: quotedFallback.id,
@@ -224,8 +306,13 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
             } : undefined);
             const { sendIntentId } = message;
             const isOutbound = message.isFromMe;
+            const day = localDateKey(message.timestamp);
+            const previous = visibleMessages[index - 1];
+            const startsDay = Boolean(day && (!previous || localDateKey(previous.timestamp) !== day));
             return (
-              <article key={message.id} id={'msg-' + message.id} className={'wa-message ' + (isOutbound ? 'is-outbound' : 'is-inbound')}>
+              <Fragment key={message.id}>
+                {startsDay && <div className="wa-message-date"><time dateTime={day}>{messageDate(message.timestamp, language)}</time></div>}
+              <article id={'msg-' + message.id} className={'wa-message ' + (isOutbound ? 'is-outbound' : 'is-inbound') + (message.reactions?.length ? ' has-reactions' : '')}>
                 <div className={'wa-bubble ' + (highlightedId === message.id ? 'is-highlighted' : '')}>
                   {quoted && (
                     <button type="button" className="wa-quoted-message" onClick={() => scrollToMessage(quoted.id)} title={tr('الانتقال للرسالة الأصلية', 'Jump to quoted message')}>
@@ -237,7 +324,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
                     <div className="wa-audio-note">
                       <span className="wa-audio-icon"><Mic size={17} /></span>
                       <div>
-                        <strong>{tr('رسالة صوتية', 'Voice message')}</strong>
+                        <strong>{tr('رسالة صوتية', 'Voice message')}{message.transcription && <span className="wa-transcript-label">{tr('النص المفرغ', 'Transcript')}</span>}</strong>
                         <span dir="auto">{message.transcription || message.text || tr('رسالة صوتية', 'Voice message')}</span>
                       </div>
                     </div>
@@ -294,16 +381,17 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
                   {reactionsEnabled && ['👍', '❤️', '🙏'].map((emoji) => (
                     <button key={emoji} type="button" onClick={() => void onSendReaction(message.id, emoji).catch(() => setError(tr('تعذّر إرسال التفاعل', 'Could not send reaction')))} aria-label={tr('التفاعل ', 'React ') + emoji}>{emoji}</button>
                   ))}
-                  <button type="button" onClick={() => setReplyingTo(message)} aria-label={tr('الرد على الرسالة', 'Reply to message')} title={tr('الرد', 'Reply')}><Reply size={15} /></button>
+                  <button type="button" onClick={() => { setReplyingTo(message); composerInputRef.current?.focus(); }} aria-label={tr('الرد على الرسالة', 'Reply to message')} title={tr('الرد', 'Reply')}><Reply size={15} /></button>
                 </div>
               </article>
+              </Fragment>
             );
           })}
           <div ref={messagesEndRef} />
         </div>
       </div>
 
-      <form className="wa-composer" onSubmit={handleSend}>
+      <form className="wa-composer" onSubmit={handleSend} style={{ position: 'relative' }}>
         {replyingTo && (
           <div className="wa-replying-to">
             <div>
@@ -315,19 +403,74 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
         )}
         {error && <p className="wa-inline-error" role="alert">{error}</p>}
         <div className="wa-composer-row">
-          <input
-            type="text"
+          <button
+            type="button"
+            className="wa-icon-button"
+            onClick={() => void openQuickReplies()}
+            aria-label={tr('الردود السريعة', 'Quick replies')}
+            title={tr('الردود السريعة (/)', 'Quick replies (/)')}
+            aria-expanded={showQuickReplies}
+            aria-controls={showQuickReplies ? "wa-quick-replies" : undefined}
+          >
+            <Zap size={18} />
+          </button>
+          <textarea
+            ref={composerInputRef}
+            rows={1}
             value={inputText}
-            onChange={(event) => { setInputText(event.target.value); sendMutationId.current = crypto.randomUUID(); }}
+            onChange={(event) => {
+              const nextVal = event.target.value;
+              setInputText(nextVal);
+              sendMutationId.current = crypto.randomUUID();
+              if (nextVal.startsWith('/') && !showQuickReplies) {
+                void openQuickReplies();
+              } else if (!nextVal.startsWith('/') && showQuickReplies && nextVal.length > 0) {
+                setShowQuickReplies(false);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && showQuickReplies) {
+                setShowQuickReplies(false);
+                return;
+              }
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (!showQuickReplies) event.currentTarget.form?.requestSubmit();
+              }
+            }}
             placeholder={tr('اكتب رسالة...', 'Type a message...')}
+            aria-describedby="wa-composer-hint"
             disabled={sending}
             aria-label={tr('نص الرسالة', 'Message text')}
             dir="auto"
           />
-          <button type="submit" className="wa-send-button" disabled={sending || !inputText.trim()} aria-label={tr('إرسال الرسالة', 'Send message')} title={tr('إرسال الرسالة', 'Send message')}>
-            <Send size={19} />
+          <button type="submit" className="wa-send-button" disabled={sending || !inputText.trim() || (showQuickReplies && inputText.startsWith('/'))} aria-label={tr('إرسال الرسالة', 'Send message')} title={tr('إرسال الرسالة', 'Send message')}>
+            <Send size={18} /><span className="wa-send-label">{tr('إرسال', 'Send')}</span>
           </button>
         </div>
+        {showQuickReplies && (
+          <section id="wa-quick-replies" className="wa-quick-replies" aria-label={tr('الردود السريعة', 'Quick replies')}>
+            <header className="wa-quick-replies-header">
+              <strong>{tr('الردود السريعة', 'Quick replies')}</strong>
+              <button type="button" className="wa-icon-button" onClick={() => { setShowQuickReplies(false); composerInputRef.current?.focus(); }} aria-label={tr('إغلاق', 'Close')}><X size={16} /></button>
+            </header>
+            {loadingQuickReplies ? (
+              <output>{tr('جارٍ التحميل...', 'Loading...')}</output>
+            ) : quickReplyError ? (
+              <p role="alert">{tr('تعذر تحميل الردود السريعة. أغلق القائمة وافتحها للمحاولة مرة أخرى.', 'Could not load quick replies. Close and reopen to retry.')}</p>
+            ) : quickReplies.length === 0 ? (
+              <p>{tr('لا توجد ردود سريعة بعد. أضفها من مركز CRM.', 'No quick replies yet. Add them in CRM Hub.')}</p>
+            ) : filteredQuickReplies.length === 0 ? (
+              <p>{tr('لا توجد ردود مطابقة', 'No matching quick replies')}</p>
+            ) : filteredQuickReplies.map((qr) => (
+              <button key={qr.id} type="button" className="wa-quick-reply-item" onClick={() => void insertQuickReply(qr)}>
+                <span><strong>{qr.title}</strong>{qr.shortcut && <code>{qr.shortcut}</code>}</span>
+                <small>{qr.contentText}</small>
+              </button>
+            ))}
+          </section>
+        )}
+        <div className="wa-composer-hint" id="wa-composer-hint"><span>{tr('/ للردود السريعة', '/ for quick replies')}</span><span className="wa-composer-key-hint">{tr('Enter للإرسال · Shift + Enter لسطر جديد', 'Enter to send · Shift + Enter for a new line')}</span></div>
       </form>
       {showManageModal && (
         <div
@@ -428,7 +571,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, onSendMessa
         </div>
       )}
 
-      {showContextModal && contextStatus && <ContextCompressionModal chatId={chat.id} status={contextStatus} onClose={() => setShowContextModal(false)} onRefresh={async () => {
+      {showContextModal && contextStatus && <ContextCompressionModal chatId={chat.id} status={contextStatus} onStatusChange={setContextStatus} onClose={() => setShowContextModal(false)} onRefresh={async () => {
         const result = await api.getContextStatus(chat.id);
         if (!result.status) throw new Error('Context status unavailable');
         setContextStatus(result.status);

@@ -5,15 +5,16 @@ export interface PlaybookSummaryRow {
   slug: string;
   activeRevision: number;
   lifecycle: string;
-  triggerCount: number;
+  stepCount: number;
 }
 
 export interface PlaybookLibraryPanelProps {
   playbooks: readonly PlaybookSummaryRow[];
-  onRevoke: (playbookId: string) => Promise<void>;
+  busy?:boolean;
+  onRevoke: (playbookId: string, revision:number) => Promise<void>;
 }
 
-export function PlaybookLibraryPanel({ playbooks, onRevoke }: PlaybookLibraryPanelProps) {
+export function PlaybookLibraryPanel({ playbooks, onRevoke,busy }: PlaybookLibraryPanelProps) {
   const { language, direction, tr } = useLocale();
   return (
     <section lang={language} dir={direction} className="flex flex-col gap-3 text-[var(--wa-text)]">
@@ -27,13 +28,13 @@ export function PlaybookLibraryPanel({ playbooks, onRevoke }: PlaybookLibraryPan
               <div>
                 <div className="text-sm font-medium">{pb.slug}</div>
                 <div className="text-xs text-[var(--wa-text-muted)]">
-                  v{pb.activeRevision} · {pb.lifecycle} · {pb.triggerCount} {tr('مشغّلات', 'triggers')}
+                  v{pb.activeRevision} · {pb.lifecycle} · {pb.stepCount} {tr('خطوات', 'steps')}
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => void onRevoke(pb.playbookId)}
-                className="min-h-9 rounded-md border border-[var(--wa-border)] px-3 text-sm"
+                disabled={busy} onClick={() => void onRevoke(pb.playbookId,pb.activeRevision)}
+                className="min-h-11 rounded-md border border-[var(--wa-border)] px-3 text-sm"
               >
                 {tr('إلغاء', 'Revoke')}
               </button>

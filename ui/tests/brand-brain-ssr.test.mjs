@@ -8,21 +8,17 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const vite=await createServer({root,configFile:false,server:{middlewareMode:true},appType:'custom'});
 after(async()=>{await vite.close()});
 const {LocaleProvider}=await vite.ssrLoadModule('/src/i18n.tsx');
-const {BrandBrainPage}=await vite.ssrLoadModule('/src/components/BrandBrainPage.tsx');
+const {BrandBrainPage,BrandWorkspace}=await vite.ssrLoadModule('/src/components/BrandBrainPage.tsx');
 const {brandBrainApi}=await vite.ssrLoadModule('/src/api/client.ts');
 const render=lang=>renderToStaticMarkup(React.createElement(LocaleProvider,{initial:lang},React.createElement(BrandBrainPage,{onClose:()=>{}})));
-await test('Brand Brain supports accessible Arabic RTL and English controls',()=>{
+await test('Customization supports accessible Arabic RTL and English without Brand ID or Owner token gate',()=>{
  const ar=render('ar'),en=render('en');
  assert.match(ar,/dir="rtl"/);
- assert.match(ar,/فتح مساحة العلامة/);
- assert.match(ar,/رمز وصول المالك/);
+ assert.match(ar,/التخصيص/);
  assert.match(en,/dir="ltr"/);
- assert.match(en,/Open brand workspace/);
- assert.match(en,/Owner access token/);
- assert.match(ar,/type="password"/);
- assert.match(en,/type="password"/);
- assert.doesNotMatch(en,/Save source|Connect sheet|Test without sending/);
- assert.match(en,/Load brand/);
+ assert.match(en,/Customization/);
+ assert.doesNotMatch(ar,/رمز وصول المالك|معرف العلامة|type="password"/);
+ assert.doesNotMatch(en,/Owner access token|Brand ID|type="password"|Load brand/);
 });
 
 await test('Brand Brain loads source, tool and conflict responses atomically and rejects invalid payloads', async () => {
@@ -64,4 +60,14 @@ await test('Brand Brain preserves simulation status and evidence and sends crede
   globalThis.fetch=async()=>Response.json({reply:'looks successful'});
   await assert.rejects(brandBrainApi.simulate(scope,'Question'),/invalid response body/);
  }finally{globalThis.fetch=original;}
+});
+
+await test('empty knowledge workspace exposes accessible tabs and no irrelevant search field', async () => {
+ assert.equal(typeof BrandWorkspace,'function');
+ const html=renderToStaticMarkup(React.createElement(LocaleProvider,{initial:'en'},React.createElement(BrandWorkspace,{scope:{brandId:'default'},initial:{sources:[],tools:[],conflicts:[]}})));
+ assert.match(html,/role="tablist"/);
+ assert.match(html,/aria-controls=/);
+ assert.match(html,/role="tabpanel"/);
+ assert.match(html,/No sources yet/);
+ assert.doesNotMatch(html,/Find a source/);
 });

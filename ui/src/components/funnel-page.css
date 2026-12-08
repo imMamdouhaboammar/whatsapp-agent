@@ -30,12 +30,12 @@
 .wa-funnel-method-name, .wa-funnel-method-count { min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 .wa-funnel-method small { color: var(--wa-muted); font-size: 12px; }
 .wa-funnel-method-name code, .wa-funnel-selected { font-weight: 600; color: var(--wa-green-dark); }
-.wa-funnel-page code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.wa-funnel-page code { font-family: var(--font-product-mono); font-size: 12px; overflow-wrap: anywhere; }
 .wa-funnel-workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap: 20px; align-items: stretch; }
 .wa-funnel-form { display: flex; flex-direction: column; gap: 11px; min-width: 0; }
 .wa-funnel-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; font-weight: 600; font-size: 13px; }
 .wa-funnel-field input, .wa-funnel-field textarea { min-width: 0; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--fy-input-border); border-radius: 8px; color: var(--wa-ink); background: var(--wa-surface); font-size: 14px; font-weight: 400; }
-.wa-funnel-field textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; background: var(--muted); line-height: 1.55; tab-size: 2; }
+.wa-funnel-field textarea { resize: vertical; font-family: var(--font-product-mono); font-size: 13px; background: var(--muted); line-height: 1.55; tab-size: 2; }
 .wa-funnel-field input::placeholder, .wa-funnel-field textarea::placeholder { color: var(--wa-muted); }
 .wa-funnel-targets { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--wa-line); background: var(--muted); border-radius: 8px; font-size: 12px; }
 .wa-funnel-targets > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

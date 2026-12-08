@@ -68,3 +68,22 @@ await test('broadcast page uses a responsive workspace with named composer and c
 await test('settings no longer call blocking JS confirm dialogs', () => {
   assert.doesNotMatch(read('../src/components/PersonaSettingsPage.tsx'), /window\.(confirm|prompt|alert)\(/);
 });
+
+await test('global navigation has bilingual search and never introduces demo account or billing content', () => {
+  const en = render('en', App);
+  const ar = render('ar', App);
+  assert.match(en, /aria-label="Search navigation"/);
+  assert.match(ar, /aria-label="البحث في القائمة"/);
+  assert.match(en, /Linked Device/);
+  assert.doesNotMatch(en, /Alex Doe|Upgrade Now|Pro Workspace/);
+});
+
+await test('sidebar exposes only Inbox, Broadcast, Customization, Team, and CRM', () => {
+  const en = render('en', App);
+  for (const label of ['Inbox', 'Broadcast', 'Customization', 'Team', 'CRM']) {
+    assert.ok(en.includes(label), `Missing sidebar item: ${label}`);
+  }
+  for (const removed of ['Sales Agent', 'Offer Lab', 'Funnel', 'Sticker Studio', 'Brand Brain', 'Team Coordinator', 'CRM Hub']) {
+    assert.ok(!en.includes(removed), `Unexpected sidebar item: ${removed}`);
+  }
+});

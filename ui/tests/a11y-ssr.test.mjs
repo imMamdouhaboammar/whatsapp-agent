@@ -149,12 +149,13 @@ await test('message timestamps meet AA contrast on the outgoing bubble', () => {
   const tokens = readFileSync(new URL('../src/fernly-tokens.css', import.meta.url), 'utf8');
   const stylesheet = parseCSS(css);
   const palette = parseCSS(tokens);
+  const product = parseCSS(readFileSync(new URL('../src/components/layout/product-tokens.css', import.meta.url), 'utf8'));
   const resolve = (value, seen = new Set()) => {
     const variable = /^var\((--[\w-]+)\)$/.exec(value ?? '')?.[1];
     if (!variable) return value;
     assert.ok(!seen.has(variable), 'circular CSS token: ' + variable);
     seen.add(variable);
-    return resolve(stylesheet.getPropertyValue(':root', variable) ?? palette.getPropertyValue(':root', variable), seen);
+    return resolve(stylesheet.getPropertyValue(':root', variable) ?? palette.getPropertyValue(':root', variable) ?? product.getPropertyValue(':root', variable), seen);
   };
   const outgoing = resolve(stylesheet.getPropertyValue(':root', '--wa-outgoing'));
   const meta = resolve(stylesheet.getPropertyValue('.wa-message-meta', 'color'));

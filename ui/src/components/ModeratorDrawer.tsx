@@ -1,9 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { BookOpenText, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
-import { Gemini, ModelIcon } from '@lobehub/icons';
-import { AgentAvatar } from '@lobehub/ui';
-import { Button } from '@astryxdesign/core/Button';
-import { Badge } from '@astryxdesign/core/Badge';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { BookOpenText, Bot, CalendarCheck, Check, CheckCircle2, ChevronLeft, Edit3, Lightbulb, Mic, Plus, SlidersHorizontal, Trash2, X, ShieldAlert, Zap } from 'lucide-react';
+import { ModelIcon } from '@lobehub/icons';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import type { AgentDecision, AgentDraft, AgentMode, ContactDossier, ModeratorPersona } from '../api/types';
 import { api } from '../api/client';
 import { useLocale } from '../locale-context';
@@ -16,6 +14,8 @@ export interface ModeratorThought {
 
 interface ModeratorDrawerProps {
   view: 'assistant' | 'drafts' | 'memory';
+  assistantTab?: string;
+  onAssistantTabChange?: (tab: string) => void;
   drafts: AgentDraft[];
   latestThought?: ModeratorThought;
   persona?: ModeratorPersona;
@@ -31,10 +31,10 @@ function confidenceLabel(value: number): string {
 }
 
 export function ModeratorDrawer({
-  view, drafts, latestThought, persona, selectedChatId, selectedChatMode,
+  view, drafts, latestThought, persona, selectedChatId, selectedChatMode, assistantTab, onAssistantTabChange,
   onSelectChat, onApproveDraft, onRejectDraft
 }: ModeratorDrawerProps) {
-  const { tr } = useLocale();
+  const { tr, direction } = useLocale();
   const [dossier, setDossier] = useState<ContactDossier | null>(null);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -49,114 +49,105 @@ export function ModeratorDrawer({
   const [memories, setMemories] = useState<Array<{ id: string; content: string; created_at: number }>>([]);
   const [newMemory, setNewMemory] = useState('');
   const [addingMemory, setAddingMemory] = useState(false);
-  const [chatStyle, setChatStyle] = useState<string>('casual');
+  const [chatStyle, setChatStyle] = useState<string | null>(null);
+  const [memoryState, setMemoryState] = useState<{ key: string; failed: boolean } | null>(null);
+  const [memoryRevision, setMemoryRevision] = useState(0);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const memoryLock = useRef(false);
+  const draftLock = useRef(false);
+  const readRevision = useRef(0);
+  const [localTab, setLocalTab] = useState('review');
+  const activeTab = assistantTab ?? localTab;
+  const memoryVisible = view === 'memory' || (view === 'assistant' && activeTab === 'memory');
 
   const contactThought = latestThought?.chatId === selectedChatId ? latestThought : undefined;
+  const memoryKey = selectedChatId && memoryVisible ? `${selectedChatId}:${memoryRevision}:${contactThought?.messageId ?? ''}` : null;
+  const memoryLoading = Boolean(memoryKey && memoryState?.key !== memoryKey);
+  const memoryFailed = Boolean(memoryKey && memoryState?.key === memoryKey && memoryState.failed);
   useEffect(() => {
-    const chatId = contactThought?.chatId ?? selectedChatId;
-    if (!chatId) return undefined;
+    if (!selectedChatId || !memoryVisible || !memoryKey) return undefined;
     let active = true;
-    const getDossier = async () => {
-      try {
-        const response = await api.getDossier(chatId);
-        if (active) setDossier(response.dossier);
-      } catch (err) {
-        if (active) {
-          setDossier(null);
-          console.warn('Failed to fetch contact dossier:', err);
-        }
-      }
-    };
-    void getDossier();
-
-    const getMemories = async () => {
-      try {
-        const res = await api.getMemories(chatId);
-        if (active) setMemories(res.memories || []);
-      } catch (err) {
-        if (active) {
-          setMemories([]);
-          console.warn('Failed to fetch contact memories:', err);
-        }
-      }
-    };
-    void getMemories();
-
-    const getChatStyle = async () => {
-      try {
-        const res = await api.getChatStyle(chatId);
-        if (active) setChatStyle(res.style || 'casual');
-      } catch (err) {
-        if (active) {
-          setChatStyle('casual');
-          console.warn('Failed to fetch chat style:', err);
-        }
-      }
-    };
-    void getChatStyle();
-
+    const revision = ++readRevision.current;
+    void Promise.all([
+      api.getDossier(selectedChatId),
+      api.getMemories(selectedChatId),
+      api.getChatStyle(selectedChatId)
+    ]).then(([details, saved, style]) => {
+      if (!active || revision !== readRevision.current) return null;
+      setDossier(details.dossier);
+      setMemories(saved.memories);
+      setChatStyle(style.style);
+      setMemoryState({ key: memoryKey, failed: false });
+      return null;
+    }, () => {
+      if (active && revision === readRevision.current) setMemoryState({ key: memoryKey, failed: true });
+      return null;
+    });
     return () => { active = false; };
-  }, [selectedChatId, contactThought]);
+  }, [selectedChatId, memoryVisible, memoryKey]);
 
-  const addMemoryEntry = async (e: FormEvent) => {
+  async function runMemoryAction(action: () => Promise<void>) {
+    if (memoryLock.current || memoryLoading || memoryFailed) return;
+    memoryLock.current = true;
+    setMemoryBusy(true);
+    setError('');
+    try { await action(); }
+    catch (err) { setError(err instanceof Error ? err.message : tr('تعذّر تنفيذ الطلب', 'Action failed')); }
+    finally { memoryLock.current = false; setMemoryBusy(false); }
+  }
+
+  const addMemoryEntry = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedChatId || !newMemory.trim()) return;
-    setError('');
-    try {
+    void runMemoryAction(async () => {
       const res = await api.addMemory(selectedChatId, newMemory.trim());
-      if (res.status === 'rejected_credential') {
-        setError(tr('تم رفض الحفظ: لا يمكن تخزين كلمات المرور أو البيانات السرية', 'Security block: Passwords or secrets cannot be stored'));
-      } else {
-        setNewMemory('');
-        setAddingMemory(false);
-        const updated = await api.getMemories(selectedChatId);
-        setMemories(updated.memories || []);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save memory');
-    }
+      if (res.status !== 'saved') throw new Error(res.status === 'rejected_credential'
+        ? tr('لا يمكن حفظ كلمات المرور أو البيانات السرية', 'Passwords or secrets cannot be stored')
+        : tr('تعذّر حفظ التفضيل', 'Could not save memory'));
+      setNewMemory(''); setAddingMemory(false);
+      const nextMemories = res.memories;
+      if (nextMemories) setMemories(previous => [...new Map([...previous, ...nextMemories].map(item => [item.id, item])).values()].toSorted((a, b) => a.created_at - b.created_at));
+      else setMemoryRevision(value => value + 1);
+    });
   };
 
-  const deleteMemoryEntry = async (id: string) => {
+  const deleteMemoryEntry = (id: string) => {
     if (!selectedChatId) return;
-    try {
-      await api.deleteMemory(selectedChatId, id);
-      setMemories(memories.filter((m) => m.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete memory');
-    }
+    void runMemoryAction(async () => {
+      const response = await api.deleteMemory(selectedChatId, id);
+      if (!response.success) throw new Error(tr('تعذّر حذف التفضيل', 'Could not delete memory'));
+      setMemories(previous => previous.filter(m => m.id !== id));
+    });
   };
 
-  const handleStyleChange = async (newStyle: string) => {
-    if (!selectedChatId) return;
-    setChatStyle(newStyle);
-    try {
-      await api.setChatStyle(selectedChatId, newStyle);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update style');
-    }
+  const handleStyleChange = (newStyle: string) => {
+    if (!selectedChatId || newStyle === chatStyle) return;
+    void runMemoryAction(async () => {
+      const response = await api.setChatStyle(selectedChatId, newStyle);
+      if (!response.success) throw new Error(tr('تعذّر تغيير الأسلوب', 'Could not update style'));
+      setChatStyle(response.style);
+    });
   };
 
-  const addEntry = async (event: FormEvent, type: 'fact' | 'commitment') => {
+  const addEntry = (event: FormEvent, type: 'fact' | 'commitment') => {
     event.preventDefault();
     if (!selectedChatId) return;
     const value = type === 'fact' ? newFact.trim() : newCommitment.trim();
     if (!value) return;
-    setError('');
-    try {
+    void runMemoryAction(async () => {
       const response = type === 'fact'
         ? await api.addFact(selectedChatId, value)
         : await api.addCommitment(selectedChatId, value);
+      if (!response.success) throw new Error(tr('تعذّر حفظ المعلومة', 'Could not save information'));
       setDossier(response.dossier);
       if (type === 'fact') { setNewFact(''); setAddingFact(false); }
       else { setNewCommitment(''); setAddingCommitment(false); }
-    } catch {
-      setError(tr('تعذّر حفظ المعلومة، حاول مرة تانية', 'Could not save this information. Try again'));
-    }
+    });
   };
 
   const performDraftAction = async (draft: AgentDraft, action: 'approve' | 'voice' | 'reject') => {
-    if (workingDraftId) return;
+    if (draftLock.current || draft.status !== 'pending' || (action !== 'reject' && (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim()))) return;
+    draftLock.current = true;
     setWorkingDraftId(draft.id);
     setError('');
     try {
@@ -166,39 +157,23 @@ export function ModeratorDrawer({
     } catch {
       setError(tr('تعذّر تنفيذ الطلب، المسودة لسه موجودة', 'Action failed. Your draft is still here'));
     } finally {
+      draftLock.current = false;
       setWorkingDraftId(null);
     }
   };
 
-  const visibleDrafts = view === 'drafts' ? drafts : drafts.filter((draft) => draft.chatId === selectedChatId);
+  const visibleDrafts = drafts.filter(draft => draft.status === 'pending' && (view === 'drafts' || draft.chatId === selectedChatId));
   const thought = latestThought?.chatId === selectedChatId ? latestThought?.decision : undefined;
   const showMemory = view === 'assistant' || view === 'memory';
 
-  return (
-    <div className="wa-agent">
-      <header className="wa-agent-header">
-        <div className="wa-agent-heading">
-          <AgentAvatar
-            seed={persona?.name || 'Moderator'}
-            size={36}
-            shape="hex"
-            color="geekblue"
-            state={visibleDrafts.length > 0 ? 'waiting' : 'idle'}
-          />
-          <div>
-            <h2>{view === 'drafts' ? tr('المسودات المعلقة', 'Pending drafts') : view === 'memory' ? tr('ذاكرة المحادثة', 'Chat memory') : tr('المساعد الذكي', 'AI assistant')}</h2>
-            <p><span className="wa-live-dot" /> {selectedChatMode === 'autopilot' ? tr('Auto-Pilot مفعّل', 'Auto-Pilot active') : selectedChatMode === 'copilot' ? tr('Co-Pilot مفعّل', 'Co-Pilot active') : selectedChatMode === 'human' ? tr('الوضع اليدوي', 'Human mode') : tr('جاهز للمتابعة', 'Ready')}</p>
-          </div>
-        </div>
-      </header>
-
-      <div className="wa-agent-scroll">
-        {view !== 'memory' && (
+  const queueContent = (
+    <>
+      {view !== 'memory' && (
           <section className="wa-agent-section">
-            <div className="wa-agent-section-heading">
-              <h3>{view === 'drafts' ? tr('بانتظار موافقتك', 'Needs your approval') : tr('ردود بانتظار الموافقة', 'Replies awaiting approval')}</h3>
+            {view === 'drafts' && <div className="wa-agent-section-heading">
+              <h3>{tr('بانتظار موافقتك', 'Needs your approval')}</h3>
               <span className="wa-count wa-count-subtle">{visibleDrafts.length}</span>
-            </div>
+            </div>}
 
             {visibleDrafts.length === 0 ? (
               <div className="wa-agent-empty">
@@ -208,10 +183,6 @@ export function ModeratorDrawer({
               </div>
             ) : visibleDrafts.map((draft) => (
               <article className="wa-draft" key={draft.id}>
-                <div className="wa-draft-meta">
-                  <Badge variant="warning" label={tr('مراجعة مطلوبة', 'Review required')} />
-                  <Badge variant="success" icon={<CheckCircle2 size={13} />} label={<>{tr('الثقة', 'Confidence')} <b dir="ltr">{confidenceLabel(draft.confidence)}</b></>} />
-                </div>
                 {view === 'drafts' && (
                   <button type="button" className="wa-draft-contact" onClick={() => onSelectChat(draft.chatId)}>
                     <span dir="ltr">{draft.chatId.split('@')[0]}</span><ChevronLeft size={14} />
@@ -221,50 +192,39 @@ export function ModeratorDrawer({
                   <span>{tr('الرسالة الواردة', 'Incoming message')}</span>
                   <p dir="auto">{draft.incomingText}</p>
                 </div>
+                <div className="wa-draft-meta">
+                  <h3>{tr('الرد المقترح', 'Suggested reply')}</h3>
+                  <span className="wa-draft-confidence">{tr('الثقة', 'Confidence')} <bdi dir="ltr">{confidenceLabel(draft.confidence)}</bdi></span>
+                </div>
                 {editingDraftId === draft.id ? (
                   <label className="wa-draft-edit">
                     <span>{tr('عدّل الرد قبل الإرسال', 'Edit before sending')}</span>
-                    <textarea dir="auto" value={editText} onChange={(event) => setEditText(event.target.value)} rows={4} />
+                    <textarea disabled={Boolean(workingDraftId)} dir="auto" value={editText} onChange={(event) => setEditText(event.target.value)} rows={4} />
                   </label>
                 ) : (
                   <p className="wa-proposed-reply" dir="auto">{draft.proposedReply}</p>
                 )}
+                {draft.toolCall && <div className="wa-tool-approval-note"><strong>{tr('يتضمن تنفيذ أداة', 'Includes a tool action')}</strong><code dir="ltr">{draft.toolCall.namespacedName}</code></div>}
                 <div className="wa-draft-actions">
-                  <Button
-                    variant="primary"
-                    className="wa-primary-button"
-                    label={tr('اعتماد وإرسال', 'Approve & send')}
-                    icon={<Check size={16} />}
-                    isDisabled={Boolean(workingDraftId)}
-                    onClick={() => void performDraftAction(draft, 'approve')}
-                  />
-                  <Button
-                    variant="secondary"
-                    label={editingDraftId === draft.id ? tr('إلغاء', 'Cancel') : tr('تعديل', 'Edit')}
-                    icon={editingDraftId === draft.id ? <X size={15} /> : <Edit3 size={15} />}
-                    isDisabled={Boolean(workingDraftId)}
-                    onClick={() => {
-                      if (editingDraftId === draft.id) setEditingDraftId(null);
-                      else { setEditingDraftId(draft.id); setEditText(draft.proposedReply); }
-                    }}
-                  />
+                  <button type="button" className="wa-draft-approve" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())}
+                    onClick={() => void performDraftAction(draft, 'approve')}>
+                    <Check size={16} aria-hidden="true" />{workingDraftId === draft.id ? tr('جارٍ التنفيذ…', 'Working…') : tr('اعتماد وإرسال', 'Approve & send')}
+                  </button>
                 </div>
                 <div className="wa-draft-more-actions">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label={tr('رفض', 'Reject')}
-                    isDisabled={Boolean(workingDraftId)}
-                    onClick={() => void performDraftAction(draft, 'reject')}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label={tr('إرسال صوتي', 'Send as voice')}
-                    icon={<Mic size={14} />}
-                    isDisabled={Boolean(workingDraftId)}
-                    onClick={() => void performDraftAction(draft, 'voice')}
-                  />
+                  <button type="button" disabled={Boolean(workingDraftId)} onClick={() => {
+                    if (editingDraftId === draft.id) setEditingDraftId(null);
+                    else { setEditingDraftId(draft.id); setEditText(draft.proposedReply); }
+                  }}>
+                    {editingDraftId === draft.id ? <X size={14} aria-hidden="true" /> : <Edit3 size={14} aria-hidden="true" />}
+                    {editingDraftId === draft.id ? tr('إلغاء', 'Cancel') : tr('تعديل', 'Edit')}
+                  </button>
+                  <button type="button" disabled={Boolean(workingDraftId) || (!draft.toolCall && !(editingDraftId === draft.id ? editText : draft.proposedReply).trim())} onClick={() => void performDraftAction(draft, 'voice')}>
+                    <Mic size={14} aria-hidden="true" />{tr('إرسال صوتي', 'Send as voice')}
+                  </button>
+                  <button type="button" className="wa-draft-reject" disabled={Boolean(workingDraftId)} onClick={() => void performDraftAction(draft, 'reject')}>
+                    {tr('رفض', 'Reject')}
+                  </button>
                 </div>
                 {draft.reasoning && (
                   <details className="wa-reason-details">
@@ -282,9 +242,9 @@ export function ModeratorDrawer({
             <div className="wa-agent-section-heading"><h3><Lightbulb size={17} /> {tr('آخر قرار للمساعد', 'Latest AI decision')}</h3></div>
             <p dir="auto">{thought.reasoning}</p>
             {thought.modelRouting && (
-              <div className="wa-thought-routing" style={{ fontSize: '11px', color: 'var(--wa-muted)', marginTop: '4px', display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <div className="wa-thought-routing" >
                 <Zap size={12} />
-                <span>Jev:</span>
+                <span>{tr('التوجيه', 'Routing')}:</span>
                 <b dir="ltr">{thought.modelRouting.tier} &rarr; {thought.modelRouting.selectedModel}</b>
                 <span>({Math.round(thought.modelRouting.confidence * 100)}%, {thought.modelRouting.routerLatencyMs}ms)</span>
               </div>
@@ -295,12 +255,19 @@ export function ModeratorDrawer({
             </div>
           </section>
         )}
-
-        {showMemory && (
+    </>
+  );
+  const memoryContent = (
+    <>
+      {showMemory && (
           <section className="wa-agent-section wa-memory-section">
-            <div className="wa-agent-section-heading"><h3><BookOpenText size={17} /> {tr('ذاكرة المحادثة', 'Chat memory')}</h3></div>
+            <div className="wa-agent-section-heading"><h3>{tr('ذاكرة المحادثة', 'Chat memory')}</h3>{selectedChatId && <button type="button" className="wa-memory-refresh" disabled={memoryLoading || memoryBusy} onClick={() => setMemoryRevision(value => value + 1)}>{tr('تحديث', 'Refresh')}</button>}</div>
             {!selectedChatId ? (
               <p className="wa-agent-hint">{tr('اختار محادثة لعرض المعلومات المحفوظة', 'Select a chat to view saved details')}</p>
+            ) : memoryLoading ? (
+              <output className="wa-agent-hint">{tr('جارٍ تحميل الذاكرة والأسلوب…', 'Loading memory and style…')}</output>
+            ) : memoryFailed ? (
+              <div className="wa-memory-load-error" role="alert"><p>{tr('تعذّر تحميل بيانات جهة الاتصال', 'Could not load contact details')}</p><button type="button" className="wa-secondary-button" onClick={() => setMemoryRevision(value => value + 1)}>{tr('إعادة المحاولة', 'Retry')}</button></div>
             ) : (
               <>
                 {dossier?.stage && <div className="wa-contact-stage-row"><span>{tr('مرحلة جهة الاتصال','Contact stage')}</span><span className="wa-contact-stage">{dossier.stage === 'lead' ? tr('جهة اتصال جديدة', 'New contact') : dossier.stage === 'customer' ? tr('عميل حالي', 'Customer') : dossier.stage === 'qualified' ? tr('عميل محتمل', 'Qualified lead') : dossier.stage === 'negotiation' ? tr('مرحلة تفاوض', 'Negotiation') : dossier.stage === 'vip' ? 'VIP' : dossier.stage}</span></div>}
@@ -316,7 +283,7 @@ export function ModeratorDrawer({
                         <button
                           key={st}
                           type="button"
-                          onClick={() => void handleStyleChange(st)}
+                          disabled={memoryBusy} onClick={() => handleStyleChange(st)}
                           aria-pressed={active}
                           className={'wa-tone-option'+(active?' is-active':'')}
                         >
@@ -337,7 +304,7 @@ export function ModeratorDrawer({
                     <span title={tr('ذاكرة مؤمنة لا تقبل كلمات المرور أو الأسرار', 'Secured memory rejecting credentials')}>
                       <ShieldAlert size={15} className="wa-memory-icon" /> {tr('ذكريات مفضلة (مؤمنة)', 'Explicit memories')}
                     </span>
-                    <button type="button" onClick={() => setAddingMemory(!addingMemory)} aria-label={tr('إضافة تفضيل', 'Add memory')}>
+                    <button type="button" disabled={memoryBusy} aria-expanded={addingMemory} onClick={() => setAddingMemory(!addingMemory)} aria-label={tr('إضافة تفضيل', 'Add memory')}>
                       <Plus size={16} /> {tr('إضافة', 'Add')}
                     </button>
                   </div>
@@ -346,8 +313,8 @@ export function ModeratorDrawer({
                       <span>{m.content}</span>
                       <button
                         type="button"
-                        onClick={() => void deleteMemoryEntry(m.id)}
-                        className="opacity-70 hover:opacity-100 p-1 text-[#b4342a] hover:text-[#8f271f] transition-colors"
+                        disabled={memoryBusy} aria-label={tr('حذف التفضيل', 'Delete memory')} onClick={() => deleteMemoryEntry(m.id)}
+                        className="opacity-70 hover:opacity-100 p-1 text-[var(--fy-danger-text)] hover:text-[var(--fy-rose)] transition-colors"
                         title={tr('حذف', 'Delete')}
                       >
                         <Trash2 size={13} />
@@ -356,13 +323,13 @@ export function ModeratorDrawer({
                   ))}
                   {!memories.length && <p className="wa-agent-hint">{tr('لا توجد تفضيلات مخصصة مسجلة', 'No custom preferences recorded')}</p>}
                   {addingMemory && (
-                    <form className="wa-memory-form" onSubmit={(e) => void addMemoryEntry(e)}>
+                    <form className="wa-memory-form" onSubmit={addMemoryEntry}>
                       <input
-                        value={newMemory}
+                        aria-label={tr('تفضيل جديد', 'New memory')} disabled={memoryBusy} value={newMemory}
                         onChange={(e) => setNewMemory(e.target.value)}
                         placeholder={tr('اكتب تفضيل جديد (مثلاً: يفضل الشحن الصباحي)', 'e.g. Prefers morning delivery')}
                       />
-                      <button type="submit" className="wa-primary-button">{tr('حفظ', 'Save')}</button>
+                      <button type="submit" className="wa-primary-button" disabled={memoryBusy || !newMemory.trim()}>{tr('حفظ', 'Save')}</button>
                     </form>
                   )}
                 </div>
@@ -371,28 +338,28 @@ export function ModeratorDrawer({
                 <div className="wa-memory-group">
                   <div className="wa-memory-group-heading">
                     <span><BookOpenText size={15} /> {tr('معلومات محفوظة', 'Saved facts')}</span>
-                    <button type="button" onClick={() => setAddingFact(!addingFact)} aria-label={tr('إضافة معلومة', 'Add fact')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
+                    <button type="button" disabled={memoryBusy} aria-expanded={addingFact} onClick={() => setAddingFact(!addingFact)} aria-label={tr('إضافة معلومة', 'Add fact')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
                   {Array.from(new Set(dossier?.facts), (fact) => <p className="wa-memory-item" dir="auto" key={fact}>{fact}</p>)}
                   {!dossier?.facts?.length && <p className="wa-agent-hint">{tr('مافيش معلومات محفوظة لسه', 'No saved facts yet')}</p>}
                   {addingFact && (
-                    <form className="wa-memory-form" onSubmit={(event) => void addEntry(event, 'fact')}>
-                      <input value={newFact} onChange={(event) => setNewFact(event.target.value)} placeholder={tr('اكتب معلومة جديدة', 'Add a new fact')} aria-label={tr('معلومة جديدة', 'New fact')} />
-                      <button type="submit" className="wa-primary-button">{tr('حفظ', 'Save')}</button>
+                    <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'fact')}>
+                      <input disabled={memoryBusy} value={newFact} onChange={(event) => setNewFact(event.target.value)} placeholder={tr('اكتب معلومة جديدة', 'Add a new fact')} aria-label={tr('معلومة جديدة', 'New fact')} />
+                      <button type="submit" className="wa-primary-button" disabled={memoryBusy || !newFact.trim()}>{tr('حفظ', 'Save')}</button>
                     </form>
                   )}
                 </div>
                 <div className="wa-memory-group">
                   <div className="wa-memory-group-heading">
                     <span><CalendarCheck size={15} /> {tr('الوعود والالتزامات', 'Commitments')}</span>
-                    <button type="button" onClick={() => setAddingCommitment(!addingCommitment)} aria-label={tr('إضافة التزام', 'Add commitment')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
+                    <button type="button" disabled={memoryBusy} aria-expanded={addingCommitment} onClick={() => setAddingCommitment(!addingCommitment)} aria-label={tr('إضافة التزام', 'Add commitment')}><Plus size={16} /> {tr('إضافة', 'Add')}</button>
                   </div>
                   {Array.from(new Set(dossier?.commitments), (item) => <p className="wa-memory-item" dir="auto" key={item}><CheckCircle2 size={15} />{item}</p>)}
                   {!dossier?.commitments?.length && <p className="wa-agent-hint">{tr('مافيش التزامات محفوظة لسه', 'No saved commitments yet')}</p>}
                   {addingCommitment && (
-                    <form className="wa-memory-form" onSubmit={(event) => void addEntry(event, 'commitment')}>
-                      <input value={newCommitment} onChange={(event) => setNewCommitment(event.target.value)} placeholder={tr('اكتب التزام جديد', 'Add a commitment')} aria-label={tr('التزام جديد', 'New commitment')} />
-                      <button type="submit" className="wa-primary-button">{tr('حفظ', 'Save')}</button>
+                    <form className="wa-memory-form" onSubmit={(event) => addEntry(event, 'commitment')}>
+                      <input disabled={memoryBusy} value={newCommitment} onChange={(event) => setNewCommitment(event.target.value)} placeholder={tr('اكتب التزام جديد', 'Add a commitment')} aria-label={tr('التزام جديد', 'New commitment')} />
+                      <button type="submit" className="wa-primary-button" disabled={memoryBusy || !newCommitment.trim()}>{tr('حفظ', 'Save')}</button>
                     </form>
                   )}
                 </div>
@@ -400,14 +367,38 @@ export function ModeratorDrawer({
             )}
           </section>
         )}
-        {error && <p className="wa-inline-error" role="alert">{error}</p>}
+    </>
+  );
+
+  return (
+    <div className="wa-agent">
+      <header className="wa-agent-header">
+        <div className="wa-agent-heading">
+          <span className="wa-agent-symbol" aria-hidden="true"><Bot size={20} /></span>
+          <div>
+            <h2>{view === 'drafts' ? tr('المسودات المعلقة', 'Pending drafts') : view === 'memory' ? tr('ذاكرة المحادثة', 'Chat memory') : tr('المساعد الذكي', 'AI assistant')}</h2>
+            <p>{view === 'assistant' ? tr('المحادثة الحالية', 'Current conversation') : <><span className="wa-live-dot" /> {selectedChatMode === 'autopilot' ? tr('Auto-Pilot مفعّل', 'Auto-Pilot active') : selectedChatMode === 'copilot' ? tr('Co-Pilot مفعّل', 'Co-Pilot active') : selectedChatMode === 'human' ? tr('الوضع اليدوي', 'Human mode') : tr('جاهز للمتابعة', 'Ready')}</>}</p>
+          </div>
+        </div>
+      </header>
+
+      {error && <p className="wa-inline-error wa-agent-error" role="alert">{error}</p>}
+      <div className="wa-agent-scroll">
+        {view === 'assistant' ? (
+          <Tabs value={activeTab} onValueChange={value => { if (!memoryLock.current && !draftLock.current) { setError(''); setLocalTab(value); onAssistantTabChange?.(value); } }} dir={direction} className="wa-inspector-tabs">
+            <TabsList className="wa-inspector-tablist" aria-label={tr('أقسام المساعد', 'Assistant sections')}>
+              <TabsTrigger value="review" disabled={memoryBusy || Boolean(workingDraftId)}>{tr('المراجعة', 'Review')}{visibleDrafts.length > 0 && <span className="wa-count wa-count-subtle">{visibleDrafts.length}</span>}</TabsTrigger>
+              <TabsTrigger value="memory" disabled={memoryBusy || Boolean(workingDraftId)}>{tr('الذاكرة والأسلوب', 'Memory & style')}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="review" className="wa-inspector-tabpanel">{queueContent}</TabsContent>
+            <TabsContent value="memory" className="wa-inspector-tabpanel">{memoryContent}</TabsContent>
+          </Tabs>
+        ) : view === 'drafts' ? queueContent : memoryContent}
         {persona && (
           <footer className="wa-agent-footer">
             <span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={17} /></span>
-            <Gemini.Color size={17} />
             <span dir="ltr">{persona.model}</span>
-            <span>·</span>
-            <span dir="ltr">{persona.voiceName || 'kore'}</span>
+            {persona.voiceName && <><span>·</span><span dir="ltr">{persona.voiceName}</span></>}
           </footer>
         )}
       </div>

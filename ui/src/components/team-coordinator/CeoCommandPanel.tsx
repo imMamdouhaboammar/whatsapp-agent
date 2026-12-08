@@ -1,0 +1,610 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocale } from '../../locale-context';
+import { parseSchedule, validExecutivePhone } from './executive-validation';
+
+type ExecutionMode = 'approval' | 'direct';
+
+interface FollowUpThread {
+  chatId: string;
+  employeeName: string | null;
+  taskSummary: string;
+  status: 'active' | 'completed';
+  state: string;
+  nudgeCount: number;
+  blockerReason: string | null;
+  updatedAt: number;
+  snoozedUntil: number | null;
+}
+
+interface RosterMember {
+  id: string;
+  name: string;
+  role: string;
+  phone: string;
+  chatId: string;
+  workStartHour: number;
+  workEndHour: number;
+}
+
+interface TeamConflict {
+  id: string;
+  threadChatId: string;
+  summary: string;
+  status: string;
+  options: Array<{ key: 'A' | 'B'; label: string }>;
+}
+
+const PREFIX = '/api/team-coordinator/v1/executive';
+const CEO_SETTINGS_URL = `${PREFIX}/ceo-settings`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseThreads(value: unknown): FollowUpThread[] {
+  if (!Array.isArray(value)) return [];
+  const result: FollowUpThread[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.chatId !== 'string' || typeof item.taskSummary !== 'string') continue;
+    result.push({
+      chatId: item.chatId,
+      employeeName: typeof item.employeeName === 'string' ? item.employeeName : null,
+      taskSummary: item.taskSummary,
+      status: item.status === 'completed' ? 'completed' : 'active',
+      state: typeof item.state === 'string' ? item.state : 'pending',
+      nudgeCount: typeof item.nudgeCount === 'number' ? item.nudgeCount : 0,
+      blockerReason: typeof item.blockerReason === 'string' ? item.blockerReason : null,
+      snoozedUntil: typeof item.snoozedUntil === 'number' ? item.snoozedUntil : null,
+      updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
+    });
+  }
+  return result;
+}
+
+function parseRoster(value: unknown): RosterMember[] {
+  if (!Array.isArray(value)) return [];
+  const result: RosterMember[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.phone !== 'string') continue;
+    result.push({
+      id: item.id,
+      name: item.name,
+      role: typeof item.role === 'string' ? item.role : 'team',
+      phone: item.phone,
+      chatId: typeof item.chatId === 'string' ? item.chatId : '',
+      workStartHour: typeof item.workStartHour === 'number' ? item.workStartHour : 9,
+      workEndHour: typeof item.workEndHour === 'number' ? item.workEndHour : 21,
+    });
+  }
+  return result;
+}
+
+function parseConflicts(value: unknown): TeamConflict[] {
+  if (!Array.isArray(value)) return [];
+  const result: TeamConflict[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.summary !== 'string') continue;
+    const options = Array.isArray(item.options)
+      ? item.options.filter((o): o is { key: 'A' | 'B'; label: string } =>
+          isRecord(o) && (o.key === 'A' || o.key === 'B') && typeof o.label === 'string'
+        )
+      : [];
+    result.push({
+      id: item.id,
+      threadChatId: typeof item.threadChatId === 'string' ? item.threadChatId : '',
+      summary: item.summary,
+      status: typeof item.status === 'string' ? item.status : 'open',
+      options,
+    });
+  }
+  return result;
+}
+
+function isSettingsSnapshot(data: unknown): data is Record<string, unknown> {
+  return isRecord(data) && (data.ceoPhone === null || typeof data.ceoPhone === 'string')
+    && (data.executionMode === 'approval' || data.executionMode === 'direct')
+    && typeof data.autoFollowUpEnabled === 'boolean'
+    && typeof data.quietStartHour === 'number' && typeof data.quietEndHour === 'number'
+    && Array.isArray(data.nudgeIntervalsMinutes) && Array.isArray(data.digestTimes)
+    && Array.isArray(data.activeThreads) && Array.isArray(data.roster) && Array.isArray(data.conflicts);
+}
+
+export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview' | 'tasks' | 'team' | 'decisions' | 'reports' | 'settings' }) {
+  const { language, direction, tr } = useLocale();
+  const [ceoPhone, setCeoPhone] = useState('');
+  const [savedPhone, setSavedPhone] = useState<string | null>(null);
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>('approval');
+  const [autoFollowUp, setAutoFollowUp] = useState(false);
+  const [quietStart, setQuietStart] = useState(21);
+  const [quietEnd, setQuietEnd] = useState(9);
+  const [cadenceInput, setCadenceInput] = useState('180, 360, 60');
+  const [digestInput, setDigestInput] = useState('10:00, 18:00');
+  const [threads, setThreads] = useState<FollowUpThread[]>([]);
+  const [roster, setRoster] = useState<RosterMember[]>([]);
+  const [conflicts, setConflicts] = useState<TeamConflict[]>([]);
+  const [memberName, setMemberName] = useState('');
+  const [memberRole, setMemberRole] = useState('');
+  const [memberPhone, setMemberPhone] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const lock = useRef(false);
+  const [pageCursor, setPageCursor] = useState<{ section: string; offset: number; revision: number }>({
+    section,
+    offset: 0,
+    revision: 0,
+  });
+  const pageOffset = pageCursor.section === section ? pageCursor.offset : 0;
+  const pageRevision = pageCursor.section === section ? pageCursor.revision : 0;
+  const updatePageOffset = useCallback((next: number | ((prev: number) => number)) => {
+    setPageCursor(prev => {
+      const base = prev.section === section ? prev : { section, offset: 0, revision: 0 };
+      return { ...base, offset: typeof next === 'function' ? next(base.offset) : next };
+    });
+  }, [section]);
+  const bumpPageRevision = useCallback(() => {
+    setPageCursor(prev => {
+      const base = prev.section === section ? prev : { section, offset: 0, revision: 0 };
+      return { ...base, revision: base.revision + 1 };
+    });
+  }, [section]);
+
+  const listSection = section === 'tasks' || section === 'reports' || section === 'decisions';
+  const pageKey = `${section}:${pageOffset}:${pageRevision}`;
+  const [recordPageState, setRecordPageState] = useState<{
+    key: string;
+    page: { section: string; offset: number; items: unknown[]; total: number; nextOffset: number | null } | null;
+    failed: boolean;
+  } | null>(null);
+  const activePageState = recordPageState?.key === pageKey ? recordPageState : null;
+  const visiblePage = activePageState?.page ?? null;
+  const pageFailed = activePageState?.failed ?? false;
+
+  useEffect(() => {
+    if (!listSection || loading || loadFailed) return undefined;
+    const c = new AbortController();
+    const url = section === 'decisions'
+      ? `${PREFIX}/conflict-page?offset=${pageOffset}`
+      : `${PREFIX}/followups?status=${section === 'tasks' ? 'active' : 'completed'}&offset=${pageOffset}`;
+    const loadPage = async () => {
+      try {
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: c.signal });
+        if (!res.ok) throw Error('Page unavailable');
+        const data: unknown = await res.json();
+        if (
+          !isRecord(data)
+          || !Array.isArray(data.items)
+          || data.items.length > 20
+          || typeof data.total !== 'number'
+          || !Number.isSafeInteger(data.total)
+          || data.total < 0
+          || (data.nextOffset !== null && (typeof data.nextOffset !== 'number' || !Number.isSafeInteger(data.nextOffset) || data.nextOffset !== pageOffset + 20))
+        ) {
+          throw Error('Invalid page');
+        }
+        if (c.signal.aborted) return;
+        if (data.total > 0 && pageOffset >= data.total) {
+          updatePageOffset(Math.floor((data.total - 1) / 20) * 20);
+          return;
+        }
+        setRecordPageState({
+          key: pageKey,
+          page: { section, offset: pageOffset, items: data.items, total: data.total, nextOffset: data.nextOffset },
+          failed: false,
+        });
+      } catch {
+        if (!c.signal.aborted) setRecordPageState({ key: pageKey, page: null, failed: true });
+      }
+    };
+    void loadPage();
+    return () => c.abort();
+  }, [section, listSection, pageOffset, pageKey, loading, loadFailed, updatePageOffset]);
+
+  const schedule = parseSchedule(cadenceInput, digestInput, quietStart, quietEnd);
+  const phoneValid = !ceoPhone.trim() || validExecutivePhone(ceoPhone);
+
+  const applyServerState = useCallback((data: Record<string, unknown>, patch?: Record<string, unknown>) => {
+    const phone = typeof data.ceoPhone === 'string' ? data.ceoPhone : null;
+    const mode: ExecutionMode = data.executionMode === 'direct' ? 'direct' : 'approval';
+    setSavedPhone(phone);
+    if (!patch || 'ceoPhone' in patch) setCeoPhone(phone ?? '');
+    setExecutionMode(mode);
+    if ((!patch || 'autoFollowUpEnabled' in patch) && typeof data.autoFollowUpEnabled === 'boolean') setAutoFollowUp(data.autoFollowUpEnabled);
+    if ((!patch || 'quietStartHour' in patch) && typeof data.quietStartHour === 'number') setQuietStart(data.quietStartHour);
+    if ((!patch || 'quietEndHour' in patch) && typeof data.quietEndHour === 'number') setQuietEnd(data.quietEndHour);
+    if ((!patch || 'nudgeIntervalsMinutes' in patch) && Array.isArray(data.nudgeIntervalsMinutes)) {
+      setCadenceInput(data.nudgeIntervalsMinutes.join(', '));
+    }
+    if ((!patch || 'digestTimes' in patch) && Array.isArray(data.digestTimes)) {
+      setDigestInput(data.digestTimes.join(', '));
+    }
+    if ('activeThreads' in data) setThreads(parseThreads(data.activeThreads));
+    if ('roster' in data) setRoster(parseRoster(data.roster));
+    if ('conflicts' in data) setConflicts(parseConflicts(data.conflicts));
+    setNow(Date.now());
+  }, []);
+
+  const refreshExecutive = () => {
+    setLoading(true);
+    setLoadFailed(false);
+    setError(null);
+    setRevision(n => n + 1);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch(CEO_SETTINGS_URL, { credentials: 'include' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: unknown = await res.json();
+        if (!active) return;
+        if (!isSettingsSnapshot(data)) throw new Error('Invalid response');
+        applyServerState(data);
+      } catch {
+        if (active) setLoadFailed(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    if (revision >= 0) void load();
+    return () => { active = false; };
+  }, [applyServerState, revision]);
+
+  const persistSettings = async (patch: Record<string, unknown>) => {
+    if (lock.current || loading || loadFailed) return;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(CEO_SETTINGS_URL, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (!res.ok) {
+        const msg = isRecord(data) && typeof data.error === 'string' ? data.error : `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+      if (!isSettingsSnapshot(data)) throw new Error(tr('تعذر تأكيد الحفظ. حدّث البيانات للتحقق.', 'Save could not be confirmed. Refresh to verify.'));
+      applyServerState(data, patch);
+      setNotice(tr('تم حفظ الإعدادات بنجاح.', 'Settings saved.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('فشل الحفظ.', 'Save failed.'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleAutopilotSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!schedule) return;
+    if (autoFollowUp && !window.confirm(tr('تفعيل المتابعات التلقائية قد يؤدي إلى إرسال رسائل. هل تريد حفظ الجدولة؟','Automatic follow-ups may send messages. Save this schedule?'))) return;
+    void persistSettings({ autoFollowUpEnabled: autoFollowUp, ...schedule });
+  };
+
+  const handleAddRoster = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberName.trim() || !validExecutivePhone(memberPhone)) return;
+    if (lock.current || loading || loadFailed) return;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`${PREFIX}/roster`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: memberName.trim(), role: memberRole.trim() || 'team', phone: memberPhone.trim() }),
+      });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (!res.ok) throw new Error(isRecord(data) && typeof data.error === 'string' ? data.error : `HTTP ${res.status}`);
+      if (!isRecord(data) || !Array.isArray(data.roster) || !isRecord(data.member)) throw new Error(tr('تعذر تأكيد إضافة العضو', 'Member save could not be confirmed'));
+      setRoster(parseRoster(data.roster));
+      setMemberName('');
+      setMemberRole('');
+      setMemberPhone('');
+      setNotice(tr('تمت إضافة العضو لدليل الفريق.', 'Team member saved.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('تعذر حفظ العضو.', 'Failed to save member.'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteRoster = async (id: string) => {
+    if (lock.current || !window.confirm(tr('إزالة هذا العضو من الدليل؟','Remove this member from the roster?'))) return;
+    if (lock.current || loading || loadFailed) return;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`${PREFIX}/roster/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (!res.ok || !isRecord(data) || data.ok !== true || !Array.isArray(data.roster)) throw new Error(tr('تعذر تنفيذ الإجراء', 'Action failed'));
+      setRoster(parseRoster(data.roster));
+      setNotice(tr('تم حذف العضو.', 'Member removed.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('تعذر تنفيذ الإجراء', 'Action failed'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleThreadAction = async (chatId: string, action: 'snooze' | 'complete') => {
+    if (lock.current || (action === 'complete' && !window.confirm(tr('إغلاق هذه المتابعة؟','Complete this follow-up?')))) return;
+    if (lock.current || loading || loadFailed) return;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`${PREFIX}/followups/${encodeURIComponent(chatId)}/${action}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'snooze' ? { hours: 24 } : {}),
+      });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (!res.ok || !isRecord(data) || !Array.isArray(data.activeThreads)) throw new Error(tr('تعذر تنفيذ الإجراء', 'Action failed'));
+      setThreads(parseThreads(data.activeThreads));
+      bumpPageRevision();
+      setNotice(action === 'snooze' ? tr('تم تأجيل المتابعة 24 ساعة.', 'Follow-up snoozed for 24 hours.') : tr('تم إغلاق المتابعة.', 'Follow-up completed.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('تعذر تنفيذ الإجراء', 'Action failed'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleResolveConflict = async (id: string, resolution: string) => {
+    if (lock.current || !window.confirm(tr('اعتماد هذا القرار؟','Confirm this resolution?'))) return;
+    if (lock.current || loading || loadFailed) return;
+    lock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`${PREFIX}/conflicts/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution }),
+      });
+      const data: unknown = await res.json().catch(() => undefined);
+      if (!res.ok || !isRecord(data) || !Array.isArray(data.conflicts)) throw new Error(tr('تعذر تنفيذ الإجراء', 'Action failed'));
+      setConflicts(parseConflicts(data.conflicts));
+      bumpPageRevision();
+      setNotice(tr('تم تسجيل القرار.', 'Resolution recorded.'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr('تعذر تنفيذ الإجراء', 'Action failed'));
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const activeThreads = threads.filter(thread => thread.status === 'active');
+  const completedThreads = threads.filter(thread => thread.status === 'completed');
+  const openConflicts = conflicts.filter((c) => c.status === 'open' || c.status === 'escalated_to_ceo');
+  const pageThreads=visiblePage&&section!=='decisions'?parseThreads(visiblePage.items):[];
+  const pageConflicts=visiblePage&&section==='decisions'?parseConflicts(visiblePage.items):[];
+  const nextOffset = visiblePage?.nextOffset ?? null;
+  const pagination=visiblePage&&<div className="tc-pagination"><span>{visiblePage.total? Math.min(pageOffset+1,visiblePage.total):0}–{Math.min(pageOffset+visiblePage.items.length,visiblePage.total)} / {visiblePage.total}</span>
+    {pageOffset>0&&<button type="button" className="tc-secondary" disabled={saving} onClick={()=>updatePageOffset(n=>Math.max(0,n-20))}>{tr('السابق','Previous')}</button>}
+    {nextOffset!==null&&<button type="button" className="tc-secondary" disabled={saving} onClick={()=>updatePageOffset(nextOffset)}>{tr('التالي','Next')}</button>}
+    <button type="button" className="tc-secondary" disabled={saving} onClick={bumpPageRevision}>{tr('تحديث','Refresh records')}</button></div>;
+  const recordState=!visiblePage&&(pageFailed?<div className="tc-state" role="alert">{tr('تعذر تحميل السجلات.','Could not load records.')}<button type="button" onClick={bumpPageRevision}>{tr('إعادة المحاولة','Retry records')}</button></div>:<output className="tc-state block">{tr('جارٍ تحميل السجلات…','Loading records…')}</output>);
+
+  return (
+    <section
+      lang={language}
+      dir={direction}
+      aria-label={tr('تحكم الـ CEO وأوامر المتابعة', 'CEO Command & Follow-up Control')}
+      className="tc-executive flex flex-col gap-5 text-[var(--wa-text)]"
+    >
+      {loading ? <output className="tc-state block">{tr('جارٍ تحميل بيانات الفريق…', 'Loading executive data…')}</output>
+        : loadFailed ? <div className="tc-state" role="alert"><p>{tr('تعذر تحميل بيانات الفريق.', 'Could not load executive data.')}</p><button type="button" onClick={refreshExecutive}>{tr('إعادة المحاولة', 'Retry')}</button></div>
+        : <>
+      {section === 'overview' && <><div className="tc-executive-toolbar"><p>{tr('المتابعات والتعارضات: آخر 20 سجلًا لكل منهما.', 'Follow-ups and conflicts: latest 20 records each.')}</p><button type="button" className="tc-secondary" disabled={saving} onClick={refreshExecutive}>{tr('تحديث','Refresh')}</button></div><div className="tc-summary" aria-label={tr('ملخص المتابعة', 'Executive summary')}>
+        <div><span>{tr('المتابعات النشطة', 'Active follow-ups')}</span><strong>{activeThreads.length}</strong></div>
+        <div><span>{tr('المتابعات المكتملة', 'Completed follow-ups')}</span><strong>{completedThreads.length}</strong></div>
+        <div><span>{tr('أعضاء الفريق', 'Roster members')}</span><strong>{roster.length}</strong></div>
+        <div><span>{tr('تعارضات مفتوحة', 'Open conflicts')}</span><strong>{openConflicts.length}</strong></div>
+      </div></>}
+      {section === 'settings' && <>
+      <div className="tc-executive-settings-head flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">
+            {tr('رقم الـ CEO ووضع تنفيذ الأوامر', 'CEO WhatsApp Number & Execution Mode')}
+          </h2>
+          <p className="text-sm text-[var(--wa-text-muted)]">
+            {tr(
+              'فقط رسائل الرقم الموثق هنا تقدر تطلب من المساعد متابعة الموظفين على واتساب.',
+              'Only WhatsApp messages from this verified CEO number can instruct the assistant to follow up with team members.'
+            )}
+          </p>
+        </div>
+
+        <fieldset
+          className="flex flex-wrap gap-2 border-0 p-0"
+          aria-label={tr('وضع تنفيذ أوامر الـ CEO', 'CEO command execution mode')}
+          disabled={loading || saving}
+        >
+          <button
+            type="button"
+            aria-pressed={executionMode === 'approval'}
+            onClick={() => !saving && executionMode !== 'approval' && void persistSettings({ executionMode: 'approval' })}
+            className={`min-h-10 rounded-md border px-3 text-sm font-medium ${
+              executionMode === 'approval'
+                ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--bg-surface)]'
+                : 'border-[var(--wa-border)] bg-transparent text-[var(--wa-text)]'
+            }`}
+          >
+            {tr('وضع الموافقة (Draft)', 'Approval Mode (Draft)')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={executionMode === 'direct'}
+            onClick={() => !saving && executionMode !== 'direct' && window.confirm(tr('الإرسال المباشر يسمح بتنفيذ الأوامر دون مراجعة المسودة. هل تريد تفعيله؟','Direct execution may send messages without draft approval. Enable it?')) && void persistSettings({ executionMode: 'direct' })}
+            className={`min-h-10 rounded-md border px-3 text-sm font-medium ${
+              executionMode === 'direct'
+                ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--bg-surface)]'
+                : 'border-[var(--wa-border)] bg-transparent text-[var(--wa-text)]'
+            }`}
+          >
+            {tr('إرسال مباشر (Direct)', 'Direct Execute')}
+          </button>
+        </fieldset>
+      </div>
+
+      <form onSubmit={(e) => { e.preventDefault(); if (!phoneValid) return; if (!ceoPhone.trim() && savedPhone && !window.confirm(tr('إزالة رقم المدير؟','Clear the CEO number?'))) return; void persistSettings({ ceoPhone: ceoPhone.trim() || null }); }} className="tc-form">
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('رقم واتساب الـ CEO (بالكود الدولي)', 'CEO WhatsApp Number (with country code)')}</span>
+          <input
+            type="tel"
+            dir="ltr"
+            value={ceoPhone}
+            aria-invalid={!phoneValid || undefined}
+            onChange={(e) => setCeoPhone(e.target.value)}
+            placeholder="+20…"
+            disabled={loading || saving}
+            className="min-h-10 w-60 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm"
+          />
+        </label>
+        <button type="submit" disabled={loading || saving || !phoneValid} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
+          {saving ? tr('جاري الحفظ...', 'Saving...') : tr('حفظ الرقم', 'Save Number')}
+        </button>
+        {!phoneValid && <p className="tc-danger text-sm">{tr('أدخل رقمًا دوليًا صالحًا من 8 إلى 15 رقمًا.', 'Enter a valid international number with 8–15 digits.')}</p>}
+        {savedPhone && <span className="text-sm text-[var(--wa-text-muted)]" dir="ltr">{tr('المفعّل:', 'Active:')} +{savedPhone}</span>}
+      </form>
+
+      <form onSubmit={handleAutopilotSave} className="tc-schedule">
+        <div className="tc-schedule-heading"><h3>{tr('جدولة المتابعة', 'Follow-up schedule')}</h3><p>{tr('اضبط فواصل التذكير ومواعيد الملخص وساعات الهدوء.', 'Set reminder intervals, digest times and quiet hours.')}</p></div>
+        <label className="flex min-h-10 items-center gap-2 text-sm font-medium">
+          <input type="checkbox" checked={autoFollowUp} onChange={(e) => setAutoFollowUp(e.target.checked)} disabled={loading || saving} />
+          <span>{tr('تفعيل المتابعة التلقائية (Auto-Follow-Up)', 'Auto-Initiate Follow-Up')}</span>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('فواصل التذكير (بالدقائق)', 'Nudge Cadence (mins)')}</span>
+          <input type="text" dir="ltr" value={cadenceInput} onChange={(e) => setCadenceInput(e.target.value)} placeholder="180, 360, 60" disabled={loading || saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('مواعيد الملخص اليومي (Digest)', 'Daily Digest Times')}</span>
+          <input type="text" dir="ltr" value={digestInput} onChange={(e) => setDigestInput(e.target.value)} placeholder="10:00, 18:00" disabled={loading || saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('ساعات الهدوء (من - إلى)', 'Quiet Hours (Start - End)')}</span>
+          <div className="flex items-center gap-1" dir="ltr">
+            <input type="number" aria-label={tr('بداية ساعات الهدوء', 'Quiet hours start')} min={0} max={23} value={Number.isNaN(quietStart) ? '' : quietStart} onChange={(e) => setQuietStart(e.target.valueAsNumber)} disabled={loading || saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
+            <span>-</span>
+            <input type="number" aria-label={tr('نهاية ساعات الهدوء', 'Quiet hours end')} min={0} max={23} value={Number.isNaN(quietEnd) ? '' : quietEnd} onChange={(e) => setQuietEnd(e.target.valueAsNumber)} disabled={loading || saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
+          </div>
+        </label>
+        {!schedule && <output className="tc-danger block text-sm">{tr('أدخل 1–5 فواصل صحيحة (5–10080 دقيقة)، و1–6 مواعيد صالحة، وساعات بين 0 و23.', 'Enter 1–5 whole intervals (5–10080 minutes), 1–6 valid times, and hours from 0 to 23.')}</output>}
+        <button type="submit" disabled={loading || saving || !schedule} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
+          {tr('حفظ الجدولة', 'Save Schedule')}
+        </button>
+      </form>
+
+      </>}
+      {section === 'team' && <div className="tc-section flex flex-col gap-3">
+        <h3 className="text-base font-semibold">{tr('دليل الفريق (Team Roster)', 'Team Roster')} ({roster.length})</h3>
+        <form onSubmit={(e) => void handleAddRoster(e)} className="tc-form">
+          <label className="flex flex-col gap-1 text-sm"><span>{tr('اسم العضو', 'Member name')}</span><input type="text" value={memberName} onChange={(e) => setMemberName(e.target.value)} aria-label={tr('اسم العضو', 'Member name')} placeholder={tr('الاسم', 'Name')} disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
+          <label className="flex flex-col gap-1 text-sm"><span>{tr('الدور', 'Role')}</span><input type="text" value={memberRole} onChange={(e) => setMemberRole(e.target.value)} aria-label={tr('الدور', 'Role')} placeholder={tr('الدور', 'Role')} disabled={saving} className="min-h-10 w-36 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
+          <label className="flex flex-col gap-1 text-sm"><span>{tr('رقم العضو', 'Member phone')}</span><input type="tel" dir="ltr" value={memberPhone} aria-invalid={!!memberPhone.trim() && !validExecutivePhone(memberPhone) || undefined} onChange={(e) => setMemberPhone(e.target.value)} aria-label={tr('رقم العضو', 'Member phone')} placeholder="+20…" disabled={saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" /></label>
+          <button type="submit" disabled={saving || !memberName.trim() || !validExecutivePhone(memberPhone)} className="min-h-10 rounded-md border border-[var(--wa-border)] px-3 text-sm font-medium">
+            {tr('إضافة عضو', 'Add Member')}
+          </button>
+        </form>
+        {roster.length === 0 ? <p className="tc-state">{tr('لم تتم إضافة أعضاء بعد.', 'No roster members yet.')}</p> : (
+          <ul className="tc-roster-list">
+            {roster.map((m) => (
+              <li key={m.id} className="tc-roster-row">
+                <span className="font-medium">{m.name}</span>
+                <span className="text-[var(--wa-text-muted)]">({m.role})</span>
+                <span dir="ltr" className="text-[var(--wa-text-muted)]">{m.phone}</span>
+                <button type="button" onClick={() => void handleDeleteRoster(m.id)} disabled={saving} aria-label={tr('إزالة ', 'Remove ') + m.name} className="tc-danger tc-remove">{tr('إزالة','Remove')}</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>}
+      {error && <p role="alert" className="tc-danger text-sm">{error}</p>}
+      {notice && <output className="text-sm text-[var(--brand-primary)]">{notice}</output>}
+
+      {section === 'decisions' && (
+        <div className="tc-section flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-[var(--mode-copilot-text)]">{tr('تعارضات بانتظار قرارك', 'Open Team Conflicts')} ({visiblePage?.total??'…'})</h3>
+          {recordState}
+          {visiblePage&&pageConflicts.length === 0 && <p className="tc-state">{tr('لا توجد تعارضات مفتوحة.', 'No open conflicts.')}</p>}
+          <ul className="flex flex-col gap-2 text-sm">
+            {pageConflicts.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wa-border)] pb-2">
+                <span>{c.summary}</span>
+                <div className="flex flex-wrap gap-2">
+                  {c.options.map((opt) => (
+                    <button key={opt.key} type="button" disabled={saving} onClick={() => void handleResolveConflict(c.id, opt.label)} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2.5 text-sm">
+                      {opt.key}: {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {pagination}
+        </div>
+      )}
+
+      {(section === 'tasks' || section === 'reports') && (
+        <div className="tc-section flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-[var(--wa-text-muted)]">
+            {section === 'tasks' ? tr('متابعات الفريق النشطة', 'Active team follow-ups') : tr('المتابعات المكتملة', 'Completed follow-ups')} ({visiblePage?.total??'…'})
+          </h3>
+          {recordState}
+          {visiblePage&&pageThreads.length === 0 && <p className="tc-state">{tr('لا توجد متابعات في هذه الحالة.', 'No follow-ups in this state.')}</p>}
+          <ul className="tc-followup-list">
+            {pageThreads.map((thread) => (
+              <li key={thread.chatId} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--wa-border)] py-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{thread.employeeName || thread.chatId.replace(/@.*/, '')}</span>
+                  <span className="rounded-full border border-[var(--wa-border)] px-2 py-0.5">{thread.state}</span>
+                  {thread.nudgeCount > 0 && <span className="text-[var(--wa-text-muted)]">#{thread.nudgeCount}</span>}
+                  <span className="text-[var(--wa-text-muted)]">{thread.taskSummary}</span>
+                  {thread.blockerReason && <span className="tc-danger text-sm" dir="auto">{thread.blockerReason}</span>}
+                  {thread.snoozedUntil && thread.snoozedUntil > now && <span className="text-sm text-[var(--text-muted)]">{tr('مؤجلة حتى', 'Snoozed until')} <bdi>{new Date(thread.snoozedUntil).toLocaleString(language==='ar'?'ar-EG':'en-GB')}</bdi></span>}
+                </div>
+                {thread.status === 'active' && (
+                  <div className="flex gap-1.5">
+                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(thread.chatId, 'snooze')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+                      {tr('تأجيل 24س', 'Snooze 24h')}
+                    </button>
+                    <button type="button" disabled={saving} onClick={() => void handleThreadAction(thread.chatId, 'complete')} className="min-h-8 rounded-md border border-[var(--wa-border)] px-2 text-sm">
+                      {tr('إغلاق', 'Done')}
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {pagination}
+        </div>
+      )}
+      </>}
+    </section>
+  );
+}

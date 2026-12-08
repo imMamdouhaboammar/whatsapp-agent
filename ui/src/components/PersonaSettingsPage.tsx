@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Brush, AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Bot, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, MessageCircle, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
 import { SUPPORTED_GEMINI_MODELS } from '../api/types';
 import { api } from '../api/client';
@@ -108,29 +108,27 @@ interface SettingsNavigationProps {
   onOpenKnowledge?: () => void;
 }
 
-function SettingsNavigation({ active, navigate, onClose, onOpenKnowledge }: SettingsNavigationProps) {
+function SettingsNavigation({ active, navigate, onOpenKnowledge }: SettingsNavigationProps) {
   const { tr } = useLocale();
-  return <>
-    <nav className="wa-ps-rail" aria-label={tr('التنقل الرئيسي', 'Primary navigation')}>
-      <button type="button" className="wa-ps-rail-button" onClick={onClose} title={tr('المحادثات', 'Chats')} aria-label={tr('المحادثات', 'Chats')}><MessageCircle size={21} /><span>{tr('محادثات', 'Chats')}</span></button>
-      <button type="button" className="wa-ps-rail-button" onClick={onOpenKnowledge} disabled={!onOpenKnowledge} title={tr('المعرفة', 'Knowledge')} aria-label={tr('المعرفة', 'Knowledge')}><BookOpen size={21} /><span>{tr('معرفة', 'Knowledge')}</span></button>
-      <div className="wa-ps-rail-spacer" />
-      <span className="wa-ps-rail-button is-active" aria-current="page"><Settings2 size={21} /><span>{tr('إعدادات', 'Settings')}</span></span>
-    </nav>
-    <nav className="wa-ps-sidebar" aria-label={tr('أقسام الإعدادات', 'Settings sections')}>
-      <div className="wa-ps-side-heading">
-        <h2>{tr('الإعدادات', 'Settings')}</h2>
-        <p>{tr('إعدادات مساحة العمل والمساعد والتطبيق', 'Workspace, agent and app configuration')}</p>
-      </div>
-      <div className="wa-ps-side-scroll">
-        <button type="button" className={`wa-ps-nav-link ${active === 'general' ? 'is-selected' : ''}`} onClick={() => navigate('general')} aria-current={active === 'general' ? 'page' : undefined}><Settings2 size={18} />{tr('عام', 'General')}</button>
-        <button type="button" className={`wa-ps-nav-link ${active === 'assistant' ? 'is-selected' : ''}`} onClick={() => navigate('assistant')} aria-current={active === 'assistant' ? 'page' : undefined}><Bot size={18} />{tr('المساعد الذكي', 'AI assistant')}</button>
-        <button type="button" className={`wa-ps-nav-link ${active === 'models' ? 'is-selected' : ''}`} onClick={() => navigate('models')} aria-current={active === 'models' ? 'page' : undefined}><SlidersHorizontal size={18} />{tr('النماذج ومزودو الخدمة', 'Models & providers')}</button>
-        <button type="button" className="wa-ps-nav-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}><BookOpen size={18} />{tr('المعرفة', 'Knowledge')}<ArrowRight className="wa-ps-external-arrow" size={14} /></button>
-        <button type="button" className={`wa-ps-nav-link ${active === 'data' ? 'is-selected' : ''}`} onClick={() => navigate('data')} aria-current={active === 'data' ? 'page' : undefined}><ShieldCheck size={18} />{tr('البيانات والخصوصية', 'Data & privacy')}</button>
+  const sections = [
+    { id: 'general', label: tr('عام', 'General') },
+    { id: 'assistant', label: tr('المساعد الذكي', 'AI assistant') },
+    { id: 'models', label: tr('النماذج ومزودو الخدمة', 'Models & providers') },
+    { id: 'data', label: tr('البيانات والخصوصية', 'Data & privacy') },
+  ] as const;
+  return (
+    <nav className="wa-ps-section-nav" aria-label={tr('أقسام الإعدادات', 'Settings sections')}>
+      <div className="wa-ps-section-nav-inner">
+        {sections.map(section => <button key={section.id} type="button"
+          className="wa-ps-section-link"
+          onClick={() => navigate(section.id)}
+          aria-current={active === section.id ? 'page' : undefined}>{section.label}</button>)}
+        <button type="button" className="wa-ps-section-link wa-ps-knowledge-link" onClick={onOpenKnowledge} disabled={!onOpenKnowledge}>
+          {tr('المعرفة', 'Knowledge')}<ArrowRight className="wa-ps-external-arrow" size={14} aria-hidden="true" />
+        </button>
       </div>
     </nav>
-  </>;
+  );
 }
 
 function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation }: Omit<SettingsNavigationProps, 'active'> & Pick<PersonaSettingsPageProps, 'connectionState' | 'onOpenConnection'>) {
@@ -151,7 +149,6 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
       <header className="wa-ps-page-header">
         <div className="wa-ps-header-copy">
           <button type="button" className="wa-ps-mobile-back" onClick={navigation.onClose}>{language === 'ar' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}{tr('المحادثات', 'Back to chats')}</button>
-          <div className="wa-ps-breadcrumb"><span>{tr('الإعدادات', 'Settings')}</span><span aria-hidden="true">/</span><strong>{tr('عام', 'General')}</strong></div>
           <h1 id="wa-ps-title">{tr('عام', 'General')}</h1>
           <p>{tr('تفضيلات الواجهة واتصال حساب واتساب', 'Interface preferences and WhatsApp account connection')}</p>
         </div>
@@ -159,7 +156,10 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
       <div className="wa-ps-scroll-area">
         <div className="wa-ps-general-content">
           <section className="wa-ps-general-section" aria-labelledby="wa-general-preferences">
-            <h2 id="wa-general-preferences">{tr('تفضيلات التطبيق', 'App preferences')}</h2>
+            <div className="wa-ps-section-intro">
+              <h2 id="wa-general-preferences">{tr('تفضيلات التطبيق', 'App preferences')}</h2>
+              <p>{tr('خصص تجربة استخدام التطبيق.', 'Personalize your workspace experience.')}</p>
+            </div>
             <div className="wa-ps-general-row">
               <div className="wa-ps-general-copy">
                 <label htmlFor="wa-general-language">{tr('لغة الواجهة', 'Interface language')}</label>
@@ -172,7 +172,10 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
             </div>
           </section>
           <section className="wa-ps-general-section" aria-labelledby="wa-general-connection">
-            <h2 id="wa-general-connection">{tr('حساب واتساب', 'WhatsApp account')}</h2>
+            <div className="wa-ps-section-intro">
+              <h2 id="wa-general-connection">{tr('حساب واتساب', 'WhatsApp account')}</h2>
+              <p>{tr('تابع حالة ربط حسابك وأدر الاتصال.', 'Check and manage your linked account.')}</p>
+            </div>
             <div className="wa-ps-general-row">
               <div className="wa-ps-general-copy">
                 <strong>{tr('حالة الاتصال', 'Connection status')}</strong>
@@ -404,7 +407,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
       ? tr('المساعد الذكي', 'AI assistant')
       : active === 'models'
         ? tr('النماذج ومزودو الخدمة', 'Models & providers')
-        : tr('البيانات ومساحة العمل', 'Data & workspace');
+        : tr('البيانات والخصوصية', 'Data & privacy');
   const pageIntro =
     active === 'assistant'
       ? tr('حدد شخصية المساعد وطريقة حديثه وتعليماته في محادثات واتساب', 'Shape how your agent speaks and handles WhatsApp conversations')
@@ -421,14 +424,8 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
         <header className="wa-ps-page-header">
           <div className="wa-ps-header-copy">
             <button type="button" className="wa-ps-mobile-back" onClick={() => leave(onClose)}>{language === 'ar' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}{tr('المحادثات', 'Back to chats')}</button>
-            <div className="wa-ps-breadcrumb"><span>{tr('الإعدادات', 'Settings')}</span><span aria-hidden="true">/</span><strong>{pageTitle}</strong></div>
             <h1 id="wa-ps-title">{pageTitle}</h1>
             <p>{pageIntro}</p>
-          </div>
-          <div className="wa-ps-header-actions">
-            <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
-            <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
-            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
           </div>
         </header>
 
@@ -447,6 +444,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                 <>
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('الهوية والشخصية', 'Identity & persona')}</h2><p>{tr('الاسم واللغة والأسلوب الذي يتحدث به المساعد', 'Define the agent’s identity, language and tone')}</p></div><button type="button" className="wa-ps-text-action" onClick={() => setShowPresets((show) => !show)} aria-expanded={showPresets}><SlidersHorizontal size={16} />{tr('قوالب جاهزة', 'Quick presets')}<ChevronDown size={14} /></button></div>
+                    <div className="wa-ps-section-body">
                     <div className="wa-ps-identity-preview">
                       <AgentAvatar seed={persona.name || 'Assistant'} size={48} shape="capsule" color="geekblue" />
                       <div>
@@ -460,26 +458,32 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                       <label className="wa-ps-field"><span>{tr('اللغة الأساسية', 'Primary language')}</span><input dir="auto" maxLength={120} required value={persona.language} onChange={(event) => setField('language', event.target.value)} placeholder={tr('العربية المصرية', 'Arabic (Egypt)')} /></label>
                     </div>
                     <label className="wa-ps-field"><span>{tr('نبرة الحديث', 'Tone of voice')}</span><input dir="auto" maxLength={2000} required value={persona.tone} onChange={(event) => setField('tone', event.target.value)} /></label>
+                    </div>
                   </section>
                   <section className="wa-ps-card wa-ps-instructions">
                     <div className="wa-ps-card-head"><div><h2>{tr('التعليمات الأساسية', 'Core instructions')}</h2><p>{tr('يرجع المساعد للتعليمات دي أثناء التعامل مع المحادثات', 'The agent uses these directions when handling conversations')}</p></div></div>
+                    <div className="wa-ps-section-body">
                     <label className="wa-ps-field"><span className="wa-ps-technical-label">{tr('تعليمات المساعد', 'Assistant instructions')}</span><textarea dir="auto" rows={11} maxLength={30000} required value={persona.systemPrompt} onChange={(event) => setField('systemPrompt', event.target.value)} /></label>
                     <div className="wa-ps-field-meta"><span>{tr('تقدر تكتب بالعربية أو الإنجليزية', 'Write in Arabic or English')}</span><span>{persona.systemPrompt.length.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')} {tr('حرف', 'characters')}</span></div>
+                    </div>
                   </section>
                   <section className="wa-ps-card wa-ps-rules">
                     <div className="wa-ps-card-head"><div><h2>{tr('قواعد التعامل','Conversation rules')}</h2><p>{tr('تعليمات محددة يلتزم بها المساعد في كل محادثة','Specific instructions the assistant should follow in every conversation')}</p></div></div>
+                    <div className="wa-ps-section-body">
                     {ruleKeys.map((key,index)=><div key={key} className="wa-ps-rule-row">
                       <label className="wa-ps-field"><span>{tr('قاعدة','Rule')} {index+1}</span><textarea rows={2} maxLength={2000} dir="auto" value={persona.rules[index]??''} onChange={e=>setField('rules',persona.rules.map((value,i)=>i===index?e.target.value:value))}/></label>
                       <button type="button" className="wa-ps-button wa-ps-button-quiet" aria-label={tr('حذف قاعدة','Remove rule')+' '+(index+1)} onClick={()=>{setRuleKeys(keys=>keys.filter((_,i)=>i!==index));setField('rules',persona.rules.filter((_,i)=>i!==index));}}><Trash2 size={16}/></button>
                     </div>)}
                     {persona.rules.length===0&&<p>{tr('لم تضف قواعد مخصصة','No custom rules yet')}</p>}
                     <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={persona.rules.length>=100} onClick={()=>{setRuleKeys(keys=>[...keys,crypto.randomUUID()]);setField('rules',[...persona.rules,'']);}}>{tr('إضافة قاعدة','Add rule')}</button>
+                    </div>
                   </section>
                 </>
               ) : active === 'models' ? (
                 <>
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2 className="flex items-center gap-2"><Gemini.Color size={22} /> {tr('النموذج الأساسي', 'Primary AI model')}</h2><p>{tr('النموذج الافتراضي للمحادثات. قد يختار التوجيه الذكي نموذجًا آخر.', 'Default for conversations. Smart routing may select another model.')}</p></div></div>
+                    <div className="wa-ps-section-body">
                     <label className="wa-ps-field">
                       <span>{tr('نموذج Gemini', 'Gemini model')}</span>
                       <select dir="ltr" value={persona.model} onChange={(event) => setField('model', event.target.value)}>
@@ -490,12 +494,15 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                       </select>
                     </label>
                     <div className="wa-ps-detail-row"><span>{tr('مزود الخدمة', 'API provider')}</span><strong className="flex items-center gap-1.5"><Google.Color size={16} /><span aria-hidden="true" style={{ display: 'contents' }}><ModelIcon model={persona.model} size={16} /></span> Google Gemini</strong></div>
+                    </div>
                   </section>
                   <VoiceNotesSettings onDesignBusy={setVoiceDesignBusy} key={voiceReset} profiles={persona.voiceProfiles ?? []} legacyVoice={persona.voiceName} onChange={profiles=>setField('voiceProfiles', profiles)} onLegacyChange={voice=>setField('voiceName',voice)} />
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('التحكم في الاستجابة', 'Response controls')}</h2><p>{tr('اضبط شروط الرد والتوقيت في المحادثات', 'Fine-tune when and how the agent responds')}</p></div></div>
+                    <div className="wa-ps-section-body">
                     <label className="wa-ps-range"><span>{tr('الحد الأدنى للثقة', 'Minimum confidence')}</span><strong dir="ltr">{Math.round(persona.minConfidence * 100)}%</strong><input type="range" min="0" max="1" step="0.01" value={persona.minConfidence} onChange={(event) => setField('minConfidence', Number(event.target.value))} /><small>{tr('يُطبق الحد الأعلى بين هذه القيمة وسياسة الصلاحيات', 'The stricter of this value and the permission policy is applied')}</small></label>
                     <label className="wa-ps-switch-row" htmlFor="wa-ps-typing-delay" aria-labelledby="wa-ps-typing-delay-label"><span><strong id="wa-ps-typing-delay-label">{tr('محاكاة الكتابة الطبيعية', 'Natural typing delay')}</strong><small>{tr('انتظار قصير قبل إرسال الردود التلقائية', 'Pause briefly before sending automatic replies')}</small></span><input id="wa-ps-typing-delay" type="checkbox" role="switch" aria-checked={persona.simulateTypingDelay} checked={persona.simulateTypingDelay} onChange={(event) => setField('simulateTypingDelay', event.target.checked)} /></label>
+                    </div>
                   </section>
                 </>
               ) : (
@@ -520,6 +527,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         {tr('تحديث', 'Refresh')}
                       </button>
                     </div>
+                    <div className="wa-ps-section-body">
 
                     <div className="wa-ps-stats-grid">
                       <div className="wa-ps-stat-box">
@@ -547,6 +555,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         <span className="wa-ps-stat-box-label">{tr('سجلات التلخيص والطي', 'Summarized folds')}</span>
                       </div>
                     </div>
+                    </div>
                   </section>
 
                   <section className="wa-ps-card">
@@ -559,6 +568,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         <p>{tr('حذف المجلدات المؤقتة، إفراغ سجلات WAL، واستعادة المساحة التالفة عبر VACUUM', 'Remove temporary test folders, truncate SQLite WAL logs, and reclaim unused disk space with VACUUM')}</p>
                       </div>
                     </div>
+                    <div className="wa-ps-section-body">
                     <button
                       type="button"
                       className="wa-ps-button wa-ps-button-primary"
@@ -568,6 +578,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                       <Brush size={16} />
                       {actionInProgress === 'clean' ? tr('جارٍ التنظيف...', 'Cleaning...') : tr('تنظيف مساحة العمل والكاش الآن', 'Clean workspace & cache now')}
                     </button>
+                    </div>
                   </section>
 
                   <section className="wa-ps-card">
@@ -577,6 +588,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         <p>{tr('حذف فئات معينة من البيانات دون التأثير على بقية إعدادات النظام', 'Delete specific categories of records without affecting other settings')}</p>
                       </div>
                     </div>
+                    <div className="wa-ps-section-body">
 
                     <div className="wa-ps-action-list">
                       <div className="wa-ps-action-item">
@@ -659,6 +671,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         </button>
                       </div>
                     </div>
+                    </div>
                   </section>
 
                   <section className="wa-ps-card wa-ps-card-danger">
@@ -671,6 +684,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         <p>{tr('حذف شامل وغير قابل للاسترجاع لكل المحادثات، الذكريات، المسودات، القواعد، والجلسة', 'Irrevocably erase all conversations, memories, drafts, learning rules, session keys, and cache')}</p>
                       </div>
                     </div>
+                    <div className="wa-ps-section-body">
                     <button
                       type="button"
                       className="wa-ps-button wa-ps-button-danger"
@@ -680,11 +694,14 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                       <AlertTriangle size={16} />
                       {tr('إعادة ضبط المصنع وحذف كل شيء', 'Factory reset everything')}
                     </button>
+                    </div>
                   </section>
                 </>
               )}
             </fieldset>
-            <aside className="wa-ps-context-column" aria-label={tr('معلومات مساعدة', 'Contextual information')}>
+            <details className="wa-ps-context-disclosure">
+              <summary>{active === 'data' ? tr('تفاصيل التخزين والجلسة', 'Storage & session details') : tr('الإعدادات المستخدمة حاليًا', 'Current saved configuration')}</summary>
+              <aside className="wa-ps-context-column" aria-label={tr('معلومات مساعدة', 'Contextual information')}>
               {active === 'assistant' ? (
                 <>
                   <section className="wa-ps-card"><div className="wa-ps-card-head"><div><h2>{tr('حالة المساعد', 'Agent status')}</h2><p>{tr('الإعدادات المحفوظة التي يستخدمها المساعد', 'Saved settings used by the assistant')}</p></div></div><div className="wa-ps-status-line"><span className={`wa-ps-status-dot ${connected ? 'is-online' : ''}`} />{connected ? tr('واتساب متصل', 'WhatsApp connected') : tr('واتساب غير متصل', 'WhatsApp not connected')}</div><div className="wa-ps-detail-row"><span>{tr('النموذج', 'AI model')}</span><strong dir="ltr">{savedPersona.model}</strong></div><div className="wa-ps-detail-row"><span>{tr('اللغة', 'Language')}</span><strong dir="auto">{savedPersona.language}</strong></div></section>
@@ -740,10 +757,16 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                 </>
               )}
               <p className="wa-ps-context-note"><LockKeyhole size={15} />{tr('إعدادات المساعد محفوظة على استضافتك', 'Assistant settings are saved on your host')}</p>
-            </aside>
+              </aside>
+            </details>
           </div>
           <div className="wa-ps-bottom-space" />
         </div>
+        {(active !== 'data' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
+            <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
+            <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
+          </div></footer>}
         {confirmationDialog}
         {showFactoryConfirm && (
           <dialog

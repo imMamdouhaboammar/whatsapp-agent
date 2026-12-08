@@ -152,6 +152,17 @@ const contextBudget = fields({
   nudgeDecision: oneOf('idle', 'soft', 'strong'),
 });
 
+const foldJobShape = fields({
+  chatId: string, jobId: string,
+  status: oneOf('processing','completed','no_eligible','failed','partial','busy'),
+  fold: nullable(fields({ id: string, tier: oneOf(1,2,3), messageCount: number })),
+  context: nullable(contextBudget)
+});
+const foldJob: ResponseContract<ContractOutput<typeof foldJobShape>> = (value): value is ContractOutput<typeof foldJobShape> =>
+  foldJobShape(value) && (value.status === 'processing'
+    ? value.fold === null && value.context === null
+    : value.context !== null && (value.status === 'completed' || value.status === 'partial' ? value.fold !== null : value.fold === null));
+
 const broadcastContent = fields({
   kind: oneOf('text', 'image', 'video', 'document', 'voice_note', 'template'), messageGoal: string,
   compositionMode: optional(oneOf('conversation','template')),
@@ -245,7 +256,8 @@ export const responseContracts = {
   workspaceReset: fields({ success: boolean, target: string }),
   contextStatus: fields({ chatId: string, status: nullable(contextBudget) }),
   folds: fields({ chatId: string, folds: array(conversationFold) }),
-  foldCompression: fields({ chatId: string, status: string }),
+  foldCompression: fields({ chatId: string, status: oneOf('scheduled'), jobId: string }),
+  foldJob,
   memorySearch: fields({
     chatId: string, query: string, results: fields({ messages: array(chatMessage), folds: array(conversationFold) }),
   }),

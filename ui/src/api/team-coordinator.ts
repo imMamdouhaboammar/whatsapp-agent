@@ -289,7 +289,6 @@ export function createTeamCoordinatorHostClient(send: ReadFetch = (url, init) =>
   };
 }
 export const teamCoordinatorHostApi = createTeamCoordinatorHostClient();
-
 export function createTeamApprovalClient(send: ReadFetch=(url,init)=>fetch(url,init)){
   return {async decide(projectId:string,input:{approvalId:string;digest:string;expectedRevision:number;mutationId:string;decision:'approve'|'reject'},options?:ReadOptions){
     if(!uuid(projectId)||!uuid(input.approvalId)||!uuid(input.mutationId)||!approvalDigest(input.digest)||input.expectedRevision!==0||!['approve','reject'].includes(input.decision))invalidRequest();

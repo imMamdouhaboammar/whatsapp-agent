@@ -26,29 +26,18 @@ Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub
 - 2026 Standards Gate: Reference STANDARDS.search-notes.md conforming to WCAG 2.2 Level AA, W3C accessibility specs, MDN Baseline, Core Web Vitals, container queries, and native dialog semantics.
 - Rules Engine Gate: Automated regression verification executed via run-gates.mjs.
 
-## Colors
+## Product visual identity: Warm Paper & Forest Slate
 
-### Canonical Color Palette
-- Primary Brand Green: #008b70 (WCAG AAA on white for text, primary actions)
-- Dark Accent Green: #006b57 (Active interactive states, header highlights)
-- Strong Brand Green: #00a884 (Badges, brand mark accents, online presence)
-- Soft Brand Green Tint: #e2f5eb (Agent chip backgrounds, active row fills)
-- Shell Background: #f8faf9 (Workspace frame and navigation rails)
-- Canvas Background: #efeae2 (WhatsApp chat thread message canvas)
-- Surface Pure: #ffffff (Card containers, list panes, dropdown surfaces)
-- Ink Text Primary: #111b21 (High-contrast typography, headings, sender titles)
-- Muted Slate: #667781 (Secondary labels, timestamps, read receipt ticks)
-- Border / Line: #e6e9e9 (Dividers, card strokes, structural boundaries)
-- Outgoing Chat Bubble: #d9fdd3 (Outbound agent and operator messages)
-- Warning Yellow: #fff1d6 (Review alert background)
-- Warning Text: #9b6000 (Review required indicators)
-- Destructive Red: #e02424 (Error feedback, draft rejection, sign-out actions)
+Canonical palette: ui/src/components/layout/product-tokens.css. Tailwind v4 utilities and existing component aliases resolve to these semantic roles. External component references may contribute composition and interactions, not override global colors or fonts.
 
-### Contrast Rules
-- Normal body copy must strictly achieve a minimum contrast ratio of 4.5:1 against its background.
-- Large titles (at least 18px bold or at least 24px regular) and UI boundary strokes must achieve at least 3:1 contrast ratio.
-- In dark surfaces (#0f172a), text must use lightness 50 to 200 (#f8fafc).
-- On light surfaces (#ffffff / #f8faf9), text must use lightness 800 to 950 (#111b21).
+- Canvas: #F7F7F5; elevated surfaces: #FFFFFF; subtle surfaces and inbound messages: #EFECE6; borders: #E4E4E0.
+- Primary text: #18181B; muted text: #52525B.
+- Brand primary: #047857; hover: #065F46. Outgoing bubbles: #ECFDF5 with #D1FAE5 borders and #064E3B text.
+- Auto-Pilot: #047857 / #ECFDF5 / #A7F3D0. Co-Pilot: #B45309 / #FFFBEB / #FDE68A. Human: #6D28D9 / #F5F3FF / #DDD6FE (text / background / border).
+- Light mode is primary. White is reserved for content surfaces, not the main page canvas. Use charcoal rather than black text.
+- Inter 400/500/600; Noto Sans Arabic 400/500/600; JetBrains Mono 400/500 for technical output. Self-host fonts. English is the fresh-session default; preserve saved Arabic preference and bidirectional behavior.
+- Preserve existing layout, component structure, SSE streaming, keyboard focus and responsive behavior. No template-wide geometry changes as part of palette updates.
+- Legacy fy and wa aliases are compatibility mappings, not independent themes.
 
 ### Security & Masking
 - Secrets, passwords, session tokens, and API keys must be masked in UI displays using bullet masking and never displayed in plain text.
@@ -58,15 +47,15 @@ Design System Baseline: custom-hybrid combining @lobehub/ui components, @lobehub
 
 ### Type Scale & Hierarchy
 
-- Inter Variable for body, labels, and controls; Geist Variable for headings. IBM Plex Sans Arabic supports Arabic in both stacks.
+- Inter for Latin; Noto Sans Arabic for Arabic. Product titles use lighter weights when legible; operational labels retain readable weights.
 - H1: 24–30px, weight 600, line-height 1.25. H2: 18–20px, weight 600. H3: 15–18px, weight 600.
 - Body: 14–15px, weight 400, line-height 1.5; Arabic 1.6. Bound long prose to 45–75ch and campaign brief inputs to 600px.
 - Labels and buttons: 14px, weight 500. Dense metadata: 12–13px, with readable contrast. No negative letter spacing in product typography.
-- Use tabular numerals for timestamps, counts, and numeric values. Secondary text #525b55; field surface #f5f7f5 and visible field border #849188.
+- Use tabular numerals for timestamps, counts, and numeric values. Secondary text #52525B; field surface #F7F7F5 and border #E4E4E0.
 
 ### Arabic Typography & Directionality
 
-- Keep Arabic glyphs in IBM Plex Sans Arabic; load weights 400, 500 and 600.
+- Keep Arabic glyphs in Noto Sans Arabic; load weights 400, 500 and 600. RTL message bubbles use line-height 1.7 and zero letter spacing.
 - Use native directionality, logical CSS properties and isolated mixed-direction text.
 
 ## Elevation
@@ -82,7 +71,8 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 - Layer 60 (Toasts & Floating Alerts): z-index: 60 (Global alerts, notification banners, tooltips)
 
 ### Layer Conflict Matrix
-- Header vs Drawer: On desktop, the drawer slides into a dedicated grid column. On mobile/compact screens (< 1160px), the drawer renders above the header with Layer 20 over a Layer 30 scrim.
+
+- Header vs Drawer: On desktop, the drawer slides into a dedicated grid column. On mobile/compact screens (≤ 1360px), the drawer renders above the header with Layer 20 over a Layer 30 scrim.
 - Drawer vs Modal: Modals (Layer 40) always cover the drawer (Layer 20) and trap focus inside their own dialog shell.
 - Toast vs Modal: Toasts (Layer 60) render at top-center/top-end above all active modal shells.
 
@@ -102,16 +92,16 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 
 ### Component Inventory & States
 - Button / ActionIcon:
-  - States: Default, Hover (filter: brightness(0.95)), Focus (outline: 3px solid #52b9a1; outline-offset: 2px), Active (transform: scale(0.98)), Disabled (opacity: 0.48; cursor: not-allowed).
+  - States: Default, Hover (filter: brightness(0.95)), Focus (outline: 3px solid var(--brand-primary); outline-offset: 2px), Active (transform: scale(0.98)), Disabled (opacity: 0.48; cursor: not-allowed).
 - Tag / Badge:
   - Variants: Filled, Outlined, Borderless.
   - States: Default, Active filter, Closable.
 - Input & SearchBar:
-  - States: Default, Focus-within (border-color: #84cbb7; box-shadow: 0 0 0 1px #84cbb7), Disabled, Error (border-color: #e02424).
+  - States: Default, Focus-within (border-color: var(--brand-primary); box-shadow: 0 0 0 1px var(--brand-primary)), Disabled, Error (border-color: #e02424).
 - Segmented Control:
   - States: Idle option, Selected option with sliding pill indicator, Hover, Focus-visible.
 - Chat Bubble:
-  - Variants: Inbound (#ffffff), Outbound (#d9fdd3), Highlighted swipe animation.
+  - Variants: Inbound (#EFECE6), Outbound (#ECFDF5), Highlighted swipe animation.
 - Modal Dialog:
   - Accessibility: role="dialog", aria-modal="true", focus trap active, dismiss on Escape key and scrim click.
 
@@ -154,3 +144,20 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 - Mathematical contrast rules (4.5:1 body, 3:1 headings) enforced.
 - Directionality and logical properties verified for Arabic RTL and English LTR.
 - Anti-slop icon system rules confirmed.
+
+<!-- unslop:start missing-form-validation -->
+
+## Form Behavior
+
+- Validation: Validate on blur/submit.
+- Error copy: Place directly under the input (`text-sm text-red-500`).
+
+<!-- unslop:end missing-form-validation -->
+
+<!-- unslop:start no-brain-icons -->
+
+## Anti-AI-Slop Guidelines
+
+- Never use "brain" icons; they are known AI slop patterns. Replace them with standard UI icons.
+
+<!-- unslop:end no-brain-icons -->
