@@ -4,15 +4,18 @@ import { useLocale } from '../../locale-context';
 import { ApiError } from '../../api/client';
 import { teamCoordinatorReadApi, type TeamCoordinatorBrowserContext, type TeamCoordinatorDigest, type TeamCoordinatorTaskList, type TeamCoordinatorTaskCursor, type TeamCoordinatorTaskDetail, type TeamCoordinatorTimeline } from '../../api/team-coordinator';
 import { CoordinatorDraftComposer } from './CoordinatorDraftComposer';
+import { CeoCommandPanel } from './CeoCommandPanel';
 import { CoordinatorOverview } from './CoordinatorOverview';
 import { CoordinatorHostPanel } from './CoordinatorHostPanel';
 import { CoordinatorProjectPicker } from './CoordinatorProjectPicker';
 import { EnrollmentRequests } from './EnrollmentRequests';
 import { ProjectGrantAvailability } from './ProjectGrantAvailability';
+import { ProjectLibraries } from './ProjectLibraries';
 import { ProjectAuthorityPanel } from './ProjectAuthorityPanel';
 import { DigestView } from './DigestView';
 import { TaskDetail } from './TaskDetail';
 import { TaskTable, type TaskFilter } from './TaskTable';
+import tcStyles from './team-coordinator.module.css';
 
 export type CoordinatorSection = 'overview' | 'tasks' | 'team' | 'decisions' | 'reports' | 'settings';
 export interface TeamCoordinatorPageProps { projectId?: string; workspaceId?: string; onClose?: () => void }
@@ -64,7 +67,7 @@ export function TeamCoordinatorPage({ projectId, workspaceId, onClose }: TeamCoo
   }, [scopeKey]);
   const current = SECTIONS.find(item => item.id === section) ?? SECTIONS[0];
   return (
-    <main lang={language} dir={direction} className="tc-page">
+    <main lang={language} dir={direction} className="tc-page" data-styled={Boolean(tcStyles) || undefined}>
       <header className="tc-header">
         <div><h1>{tr('مساعد الفريق', 'Team Coordinator')}</h1><p>{tr('متابعة المهام والأدلة والموافقات بصلاحيات محددة', 'Permission-bound task coordination, evidence, and approvals')}</p></div>
         {onClose && <button type="button" onClick={onClose} className="tc-secondary">{tr('العودة للدردشات', 'Back to chats')}</button>}
@@ -74,6 +77,8 @@ export function TeamCoordinatorPage({ projectId, workspaceId, onClose }: TeamCoo
       </nav>
       <div className="tc-content">
         <div className="tc-section-heading"><h2>{tr(current.ar,current.en)}</h2><p>{tr(current.descAr,current.descEn)}</p></div>
+        <CeoCommandPanel section={section} />
+        {section === 'team' && <p className="tc-state">{tr('دليل الفريق خاص بمتابعات واتساب. تسجيل أعضاء المشروعات وصلاحياتهم يتطلب خدمة المشروعات المصرح بها.', 'This roster is for WhatsApp follow-ups. Project enrollment and authorization require the verified project service.')}</p>}
         <section className="tc-project-section" hidden={false}>
           <h3>{tr('تنسيق المشروعات', 'Project coordination')}</h3>
           <CoordinatorHostPanel contextReady={phase === 'ready'} refreshKey={revision} onProjectCreated={() => { setProject(null); setCatalogRevision(n => n + 1); }}/>
@@ -133,6 +138,7 @@ function ProjectContent({section,projectId,workspaceId}:{section:CoordinatorSect
     void run();
   };
   useEffect(()=>{
+    if(section!=='tasks'&&section!=='reports')return undefined;
     const c=new AbortController();
     const run=async()=>{
       try{
@@ -173,7 +179,7 @@ function ProjectContent({section,projectId,workspaceId}:{section:CoordinatorSect
   if(section==='overview')return <><CoordinatorOverview projectId={projectId} expectedWorkspaceId={workspaceId}/><CoordinatorDraftComposer projectId={projectId} workspaceId={workspaceId}/></>;
   if(section==='decisions')return <ProjectAuthorityPanel projectId={projectId} kind='approvals'/>;
   if(section==='team')return <><ProjectAuthorityPanel projectId={projectId} kind='members'/><EnrollmentRequests projectId={projectId}/><ProjectGrantAvailability key={projectId} projectId={projectId}/></>;
-  if(section==='settings')return <p className="tc-state">{tr('إدارة صلاحيات المشروع متاحة في تبويب الفريق. إعدادات التنفيذ الفعلي غير متاحة.','Manage project grants in the Team tab. Live execution settings are unavailable.')}</p>;
+  if(section==='settings')return <><ProjectLibraries projectId={projectId}/><p className="tc-state">{tr('إدارة صلاحيات المشروع متاحة في تبويب الفريق.','Manage project grants in the Team tab.')}</p></>;
   if(error)return <div className="tc-state" role="alert">{tr('تعذر تحميل بيانات المشروع.','Could not load project data.')} <button type="button" onClick={()=>setRevision(n=>n+1)}>{tr('إعادة المحاولة','Retry')}</button></div>;
   const selectTask=(id:string)=>{timelineRequest.current?.abort();setSelected(id);setTimelinePage(1);setTimelineLoading(false);setTimelineFailed(false);setDetailRevision(n=>n+1)};
   const closeTask=()=>{timelineRequest.current?.abort();setSelected(null);setTimelinePage(1);setTimelineLoading(false);setTimelineFailed(false)};

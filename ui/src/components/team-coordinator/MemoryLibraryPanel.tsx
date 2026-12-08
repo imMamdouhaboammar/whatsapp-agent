@@ -11,10 +11,11 @@ export interface MemoryLibraryRow {
 
 export interface MemoryLibraryPanelProps {
   memories: readonly MemoryLibraryRow[];
+  busy?: boolean;
   onRevoke: (memoryId: string, revision: number) => Promise<void>;
 }
 
-export function MemoryLibraryPanel({ memories, onRevoke }: MemoryLibraryPanelProps) {
+export function MemoryLibraryPanel({ memories, onRevoke,busy }: MemoryLibraryPanelProps) {
   const { language, direction, tr } = useLocale();
   return (
     <section lang={language} dir={direction} className="flex flex-col gap-3 text-[var(--wa-text)]">
@@ -31,8 +32,8 @@ export function MemoryLibraryPanel({ memories, onRevoke }: MemoryLibraryPanelPro
               </div>
               <button
                 type="button"
-                onClick={() => void onRevoke(item.memoryId, item.revision)}
-                className="min-h-9 rounded-md border border-[var(--wa-border)] px-3 text-sm"
+                disabled={busy} onClick={() => void onRevoke(item.memoryId, item.revision)}
+                className="min-h-11 rounded-md border border-[var(--wa-border)] px-3 text-sm"
               >
                 {tr('إلغاء', 'Revoke')}
               </button>

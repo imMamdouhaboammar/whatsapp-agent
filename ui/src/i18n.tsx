@@ -6,11 +6,11 @@ import { motion } from 'motion/react';
 const STORAGE_KEY = 'whatsapp-agent-language';
 
 function initialLanguage(): Language {
-  if (typeof window === 'undefined') return 'ar';
+  if (typeof window === 'undefined') return 'en';
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'ar';
+    return window.localStorage.getItem(STORAGE_KEY) === 'ar' ? 'ar' : 'en';
   } catch {
-    return 'ar';
+    return 'en';
   }
 }
 

@@ -9,3 +9,8 @@
 @import './brand-brain.css';
 @import './components/broadcast-studio.css';
 @import './components/team-coordinator/team-coordinator.css';
+@import './components/layout/app-shell.css';
+@import './components/layout/pages-saas.css';
+@import './components/layout/crm-hub.css';
+@import './components/layout/context-memory.css';
+@import './components/layout/inbox-saas.css';

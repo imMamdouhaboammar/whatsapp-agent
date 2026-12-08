@@ -78,7 +78,7 @@ await test('Arabic inbox stays RTL-ready and filters pending drafts by actual ch
   assert.doesNotMatch(html, /Search chats/);
 });
 
-await test('English inbox translates all controls while retaining contact message', () => {
+await test('English inbox translates controls and retains the contact name without message previews', () => {
   const html = render('en', React.createElement(ChatList, {
     chats: [chat],
     selectedChatId: chat.id,
@@ -89,8 +89,8 @@ await test('English inbox translates all controls while retaining contact messag
   assert.match(html, /Search chats/);
   assert.match(html, /Needs review/);
   assert.match(html, /Awaiting approval/);
-  assert.match(html, /صباح الخير/);
-  assert.doesNotMatch(html, /ابحث عن محادثة/);
+  assert.match(html, /نور أحمد/);
+  assert.doesNotMatch(html, /صباح الخير|ابحث عن محادثة/);
 });
 
 await test('Conversation controls render correctly in both interface languages', () => {
@@ -189,7 +189,14 @@ await test('Assistant approval is available in English without translating user 
     onRejectDraft: noop,
   }));
   assert.match(html, /AI assistant/);
-  assert.match(html, /Review required/);
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*[\s\S]*?Review/);
+  assert.match(html, /role="tabpanel"/);
+  assert.match(html, /Suggested reply/);
+  assert.match(html, /Incoming message/);
+  assert.match(html, /Send as voice/);
+  assert.match(html, /Reject/);
+  assert.doesNotMatch(html, /Review required/);
   assert.match(html, /Approve &amp; send/);
   assert.match(html, /94%/);
   assert.match(html, /أهلًا يا نور/);
@@ -208,6 +215,8 @@ await test('Assistant settings provides a bilingual, accessible multi-section la
   assert.match(en, /AI assistant/);
   assert.match(en, /Models &amp; providers/);
   assert.match(en, /Core instructions/);
+  assert.equal((en.match(/class="wa-ps-section-body"/g)||[]).length,3);
+  assert.match(en, /<footer class="wa-ps-edit-footer"/);
   assert.match(en, /Save changes/);
   assert.doesNotMatch(en, /Try your assistant|Test a real response/);
   assert.doesNotMatch(ar, /جرّب مساعدك|اختبار رد حقيقي/);
@@ -234,6 +243,8 @@ await test('Models & providers is directly accessible with existing controls', (
     }));
     assert.match(html, /Primary AI model/);
     assert.match(html, /Voice notes/);
+    assert.equal((html.match(/class="wa-ps-section-body"/g)||[]).length,3);
+    assert.match(html, /<details class="wa-ai-voice-disclosure">/);
     assert.match(html, /Let AI design the voiceprint/);
     assert.match(html, /Design voice prompt/);
     assert.match(html, /Minimum confidence/);
@@ -250,7 +261,7 @@ await test('Models & providers is directly accessible with existing controls', (
 await test('Only one settings entry and collapsible inspector exist in the workspace', () => {
   const html = render('en', React.createElement(App));
   assert.equal((html.match(/aria-label="Settings"/g) || []).length, 1);
-  assert.match(html, /aria-label="Hide assistant"/);
+  assert.match(html, /aria-label="Show assistant"/);
   assert.match(html, /aria-controls="wa-agent-panel"/);
 });
 
@@ -367,7 +378,7 @@ await test('phone-only contacts use a user icon and omit duplicate identity and 
   assert.ok(header);
   assert.equal((header.match(/\+12025550123/g)||[]).length,1);
   assert.match(header,/lucide-user-round/);
-  assert.match(header,/wa-segmented/);
+  assert.match(header,/aria-haspopup="menu"/);
   assert.match(header,/Manage chat data/);
   assert.doesNotMatch(header,/lucide-trash-2/);
 });
@@ -382,4 +393,65 @@ await test('media placeholders and mixed-direction phone numbers are rendered wi
   assert.match(html,/Preview unavailable/);
   assert.doesNotMatch(html,/📷 \[صورة\]/);
   assert.match(html,/<bdi dir="ltr">\+12025550123<\/bdi>/);
+});
+
+await test('conversation dates are shown once per local day and multiline composer keeps a labelled send action', () => {
+  const messages = [
+    {id:'first',chatId:chat.id,sender:chat.id,text:'First',timestamp:new Date(2026,11,5,10).getTime(),isFromMe:false,type:'text'},
+    {id:'second',chatId:chat.id,sender:chat.id,text:'Second',timestamp:new Date(2026,11,5,11).getTime(),isFromMe:false,type:'text'},
+    {id:'third',chatId:chat.id,sender:chat.id,text:'Third',timestamp:new Date(2026,11,6,10).getTime(),isFromMe:true,type:'text'}
+  ];
+  for (const language of ['en','ar']) {
+    const html = render(language,React.createElement(ChatThread,{chat,messages,onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop}));
+    assert.equal((html.match(/class="wa-message-date"/g)||[]).length,2);
+    assert.match(html, /<time[^>]+datetime="2026-12-05"/i);
+    assert.match(html, /<textarea[^>]*aria-label="(?:Message text|نص الرسالة)"/);
+    assert.match(html, /aria-label="(?:Send message|إرسال الرسالة)"/);
+  }
+});
+
+await test('only conversations with pending replies expose a contextual review entry', () => {
+  const props = {chat,messages:[],onSendMessage:noop,onRetrySendIntent:noop,onSendReaction:noop,onChangeMode:noop,onBack:noop,onOpenInspector:noop};
+  const pending = render('en',React.createElement(ChatThread,{...props,pendingDraftCount:2}));
+  const clear = render('en',React.createElement(ChatThread,{...props,pendingDraftCount:0}));
+  assert.match(pending,/aria-label="Review 2 pending replies"/);
+  assert.doesNotMatch(clear,/wa-review-trigger/);
+});
+
+await test('settings navigation is a single section menu and general settings does not repeat the app breadcrumb', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { pathname: '/settings/general' } };
+  try {
+    for (const language of ['en','ar']) {
+      const html = render(language, React.createElement(PersonaSettingsPage, {onClose:noop,onSave:noop,onOpenKnowledge:noop,onOpenConnection:noop,connectionState:'connected'}));
+      assert.match(html, /class="wa-ps-section-nav"/);
+      assert.doesNotMatch(html, /wa-ps-rail|wa-ps-sidebar|wa-ps-breadcrumb/);
+      assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
+      assert.match(html, /wa-ps-general-status/);
+      assert.equal((html.match(/class="wa-ps-section-intro"/g)||[]).length,2);
+    }
+  } finally { globalThis.window = previousWindow; }
+});
+
+await test('fresh locale defaults to English while an explicit Arabic locale remains RTL', () => {
+  const html=renderToStaticMarkup(React.createElement(LocaleProvider,null,React.createElement(App)));
+  assert.match(html,/class="wa-app" dir="ltr"/);
+  assert.match(render('ar',React.createElement(App)),/class="wa-app" dir="rtl"/);
+});
+
+await test('compact chat list never renders message snippets or timestamps but preserves unread and review state', () => {
+  const html=render('en',React.createElement(ChatList,{chats:[{...chat,lastMessage:'PRIVATE_SNIPPET',lastTimestamp:123456789}],selectedChatId:chat.id,pendingDraftChatIds:[chat.id],onSelectChat:noop}));
+  assert.doesNotMatch(html,/PRIVATE_SNIPPET|wa-chat-preview|<time/);
+  assert.match(html,/1 unread/);
+  assert.match(html,/Awaiting approval/);
+});
+await test('assistant only exposes pending drafts for approval', () => {
+  const html=render('en',React.createElement(ModeratorDrawer,{view:'assistant',drafts:[{...draft,status:'sent',proposedReply:'ALREADY_SENT'}],selectedChatId:chat.id,onSelectChat:noop,onApproveDraft:noop,onRejectDraft:noop}));
+  assert.doesNotMatch(html,/ALREADY_SENT|Approve &amp; send/);
+  assert.match(html,/No replies need review/);
+});
+await test('memory view shows loading rather than invented empty facts and selected style', () => {
+  const html=render('en',React.createElement(ModeratorDrawer,{view:'memory',drafts:[],selectedChatId:chat.id,onSelectChat:noop,onApproveDraft:noop,onRejectDraft:noop}));
+  assert.match(html,/Loading/);
+  assert.doesNotMatch(html,/No saved facts yet|No custom preferences recorded|aria-pressed="true"/);
 });

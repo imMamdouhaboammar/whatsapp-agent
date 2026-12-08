@@ -16,14 +16,14 @@ function render(Component, props, language = 'en') {
   return renderToStaticMarkup(createElement(LocaleProvider, { initial: language }, createElement(Component, props)));
 }
 
-await test('PlaybookLibraryPanel renders published playbooks, active version, trigger count, and RTL support (TC32)', () => {
+await test('PlaybookLibraryPanel renders published playbooks, active version, step count, and RTL support (TC32)', () => {
   const en = render(PlaybookLibraryPanel, {
     playbooks: [{
       playbookId: 'pb-1',
       slug: 'weekly-media-report',
       activeRevision: 1,
       lifecycle: 'published',
-      triggerCount: 1,
+      stepCount: 1,
     }],
     onRevoke: async () => {},
   }, 'en');
@@ -33,7 +33,7 @@ await test('PlaybookLibraryPanel renders published playbooks, active version, tr
       slug: 'weekly-media-report',
       activeRevision: 1,
       lifecycle: 'published',
-      triggerCount: 1,
+      stepCount: 1,
     }],
     onRevoke: async () => {},
   }, 'ar');
@@ -42,5 +42,6 @@ await test('PlaybookLibraryPanel renders published playbooks, active version, tr
   assert.match(ar, /dir="rtl"/);
   assert.match(en, /weekly-media-report/);
   assert.match(en, /published/i);
+  assert.match(en,/1 steps/);
   assert.match(ar, /مكتبة الإجراءات/);
 });

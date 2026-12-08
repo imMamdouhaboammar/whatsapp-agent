@@ -34,16 +34,19 @@ async function handleResponse<T>(res: Response, fallbackError: string, matches: 
   return value;
 }
 
-export interface BrandScope { brandId: string; token: string }
+export interface BrandScope { brandId: string; token?: string }
 export interface BrandSourceInput { type: 'faq' | 'text' | 'csv'; authority: 'official' | 'working' | 'external'; locator: string; content: string }
 
 async function brandRequest<T>(scope: BrandScope, path: string, matches: ResponseContract<T>, method = 'GET', body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (scope.token) headers['X-Agent-Owner-Token'] = scope.token;
   const response = await fetch(path, {
     method, cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Agent-Owner-Token': scope.token },
+    credentials: 'include',
+    headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  return handleResponse(response, 'Brand Brain request failed', matches);
+  return handleResponse(response, 'Customization request failed', matches);
 }
 
 const brandPath = (scope: BrandScope, suffix: string) => `${BASE_URL}/brands/${encodeURIComponent(scope.brandId)}${suffix}`;
@@ -562,9 +565,14 @@ export const api = {
     return handleResponse(res, 'Failed to fetch folds', responseContracts.folds);
   },
 
-  async foldNow(chatId: string): Promise<{ chatId: string; status: string }> {
+  async foldNow(chatId: string) {
     const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/fold-now`, { method: 'POST' });
     return handleResponse(res, 'Failed to trigger context compression', responseContracts.foldCompression);
+  },
+
+  async getFoldJob(chatId: string, jobId: string, signal?: AbortSignal) {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/fold-jobs/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' });
+    return handleResponse(res, 'Failed to check compression progress', responseContracts.foldJob);
   },
 
   async searchMemory(chatId: string, query: string, limit = 25): Promise<{ chatId: string; query: string; results: { messages: ChatMessage[]; folds: ConversationFold[] } }> {

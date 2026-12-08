@@ -5,6 +5,8 @@ export interface ExecutiveRoomPanelProps {
   status: 'verified' | 'suspended' | 'revoked';
   bindingRevision: number;
   membershipEpoch: number;
+  busy?:boolean;
+  canReverify?:boolean;
   onReverify: () => Promise<void>;
   onRevoke: () => Promise<void>;
 }
@@ -15,6 +17,7 @@ export function ExecutiveRoomPanel({
   bindingRevision,
   membershipEpoch,
   onReverify,
+  busy,canReverify,
   onRevoke,
 }: ExecutiveRoomPanelProps) {
   const { language, direction, tr } = useLocale();
@@ -28,14 +31,15 @@ export function ExecutiveRoomPanel({
           </p>
         </div>
         <div className="flex gap-2">
-          <button type="button" onClick={() => void onReverify()} className="min-h-9 rounded-md border border-[var(--wa-border)] px-3 text-sm">
+          <button type="button" disabled={busy||!canReverify||status==='revoked'} onClick={() => void onReverify()} className="min-h-11 rounded-md border border-[var(--wa-border)] px-3 text-sm">
             {tr('إعادة التحقق', 'Reverify')}
           </button>
-          <button type="button" onClick={() => void onRevoke()} className="min-h-9 rounded-md border border-[var(--wa-border)] px-3 text-sm">
+          <button type="button" disabled={busy||status==='revoked'} onClick={() => void onRevoke()} className="min-h-11 rounded-md border border-[var(--wa-border)] px-3 text-sm">
             {tr('إلغاء الربط', 'Revoke')}
           </button>
         </div>
       </div>
+      {!canReverify&&status!=='revoked'&&<p className="text-sm text-[var(--text-muted)]">{tr('التحقق من العضوية يتطلب اتصالًا موثوقًا بمزود الرسائل.','Membership verification requires a trusted transport connection.')}</p>}
     </section>
   );
 }

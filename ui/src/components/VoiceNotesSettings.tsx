@@ -79,8 +79,10 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
   const valid = Boolean(selected?.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(selected.voice));
   return <section className="wa-ps-card wa-voice-studio">
     <div className="wa-ps-card-head"><div><h2>{tr('الرسائل الصوتية','Voice notes')}</h2><p>{tr('أنشئ أصواتًا باسمها وأسلوبها، واستمع إليها قبل الحفظ.','Create named voice profiles and listen before saving.')}</p></div><Headphones size={20}/></div>
-    <div className="wa-ai-voice-design">
-      <h3>{tr('صمّم بصمة صوتية بالذكاء الاصطناعي','Let AI design the voiceprint')}</h3>
+    <div className="wa-ps-section-body">
+    <details className="wa-ai-voice-disclosure">
+      <summary>{tr('صمّم بصمة صوتية بالذكاء الاصطناعي','Let AI design the voiceprint')}</summary>
+      <div className="wa-ai-voice-design">
       <label className="wa-ps-field"><span>{tr('صف الصوت الذي تريده','Describe your ideal voice')}</span>
         <textarea rows={3} dir="auto" maxLength={1000} value={aiBrief} disabled={aiPending||designPending||profiles.length>=20} onChange={event=>setAiBrief(event.target.value)} placeholder={tr('مثلاً: شاب مصري، لهجة قاهرية، نبرة هادئة وواثقة، صوت دافئ وطبيعي','e.g. A young Egyptian Arabic speaker, natural Cairene accent, warm and calm, confident without sounding scripted')}/>
       </label>
@@ -88,7 +90,8 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
       <button type="button" className="wa-ps-button wa-ps-button-primary" disabled={!aiBrief.trim()||aiPending||designPending||pending||profiles.length>=20} onClick={()=>void designWithAI()}>{aiPending?tr('جارٍ تصميم البصمة…','Designing voiceprint…'):tr('صمّم البصمة الصوتية','Design voice prompt')}</button>
       {aiNotice&&<output className="wa-ps-context-note">{aiNotice}</output>}
       {aiError&&<p className="wa-ps-error" role="alert">{aiError}</p>}
-    </div>
+      </div>
+    </details>
     <div className="wa-voice-toolbar"><strong>{tr('الأصوات','Voice profiles')} ({profiles.length})</strong><button type="button" className="wa-ps-button wa-ps-button-outline" disabled={profiles.length>=20||designPending||aiPending} onClick={add}><Plus size={16}/>{tr('إضافة صوت','Add voice')}</button></div>
     {profiles.length===0 ? <div className="wa-voice-empty">
       <p>{tr('يستخدم المساعد الصوت الافتراضي حتى تضيف ملفًا صوتيًا.','The assistant uses the default voice until you add a profile.')}</p>
@@ -137,5 +140,6 @@ export function VoiceNotesSettings({profiles,legacyVoice,onChange,onLegacyChange
         </div>
       </fieldset>}
     </>}
+    </div>
   </section>;
 }

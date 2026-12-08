@@ -1,0 +1,128 @@
+/* Bite 3: Unified SaaS Surfaces, Cards, Tabs & Inputs for Subpages */
+
+.saas-shell {
+  --wa-border: var(--border);
+  --wa-text: var(--foreground);
+  --wa-text-muted: var(--muted-foreground);
+}
+
+.saas-content > .bb-page,
+.saas-content > .wa-broadcast-page,
+.saas-content > .wa-funnel-page,
+.saas-content > main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--background);
+}
+
+.saas-shell nav[aria-label] button[aria-current="page"] {
+  background: var(--fy-soft);
+  color: var(--fy-text);
+  font-weight: 600;
+}
+
+.saas-shell .wa-broadcast-header {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 20px;
+}
+
+.saas-shell .wa-broadcast-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(19 26 21 / 0.03);
+}
+
+.saas-shell .wa-ps-button {
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.saas-shell .wa-ps-button-primary {
+  background: var(--fy-700);
+  color: var(--fy-on-primary);
+  border-color: transparent;
+}
+
+.saas-shell .wa-ps-button-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.saas-shell .wa-ps-button-primary:hover:not(:disabled) {
+  background: var(--fy-800);
+}
+
+.saas-shell :is(.wa-broadcast-card, .wa-ps-section) :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.saas-shell :is(.wa-broadcast-card, .wa-ps-section) :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus {
+  outline: none;
+  border-color: var(--fy-700);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fy-700) 14%, transparent);
+}
+
+.wa-tool-status.is-failed {
+  color: var(--fy-danger-text);
+  background: var(--fy-rose-bg);
+}
+
+.wa-tool-dot.is-failed {
+  background: var(--fy-rose);
+}
+
+.wa-tool-dialog {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--fy-pop);
+  max-height: min(90dvh, 720px);
+  overflow: hidden;
+  padding: 0;
+}
+
+.wa-tool-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90dvh, 720px);
+  background: var(--card);
+}
+
+.wa-tool-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wa-tool-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px;
+}
+
+.wa-tool-footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--muted);
+}
+
+/* Bite 5: Funnel & Owner Access Gate SaaS Alignment */
+.saas-shell .wa-funnel-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(19 26 21 / 0.03);
+}
+
+.wa-owner-access-card {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--fy-pop);
+}

@@ -1,9 +1,8 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
-import { BookOpen, CheckCheck, ContactRound, MessageCircle, Network, Radio, Settings2, ShoppingBag, Smartphone, Smile, Users, Wifi, WifiOff, X } from 'lucide-react';
-import { Gemini } from '@lobehub/icons';
-import { WhatsApp } from '@lobehub/ui/icons';
-import { Badge as AstryxBadge } from '@astryxdesign/core/Badge';
+import { BookOpen, Kanban, MessageCircle, PanelRight, Radio, Settings2, Smartphone, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { AppShell } from './layout/AppShell';
+import type { SidebarGroup, SidebarItem } from './layout/AppSidebar';
 import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
@@ -13,18 +12,19 @@ import { ChatList } from './ChatList';
 import { BrandBrainPage } from './BrandBrainPage';
 import { BroadcastPage } from './BroadcastPage';
 import { ChatThread } from './ChatThread';
-import { FunnelPage } from './FunnelPage';
 import { ModeratorDrawer, type ModeratorThought } from './ModeratorDrawer';
 import { PairingModal } from './PairingModal';
 import { PersonaSettingsPage } from './PersonaSettingsPage';
-import { SalesAgentPage } from './SalesAgentPage';
-import { StickerStudioModal } from './StickerStudioModal';
 import { OwnerSignOutButton } from './OwnerAccessGate';
 import { useOwnerAccess } from './owner-access-context';
 import { useLocale } from '../locale-context';
 
 const LazyTeamCoordinatorPage = lazy(() =>
   import('./team-coordinator/TeamCoordinatorPage').then(mod => ({ default: mod.TeamCoordinatorPage })),
+);
+
+const LazyCrmHubPage = lazy(() =>
+  import('./CrmHubPage').then(mod => ({ default: mod.CrmHubPage })),
 );
 
 
@@ -169,29 +169,27 @@ export function DashboardCockpit() {
 
   // Modals state
   const [isPairingOpen, setIsPairingOpen] = useState(false);
-  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'funnel' | 'broadcast' | 'team' | 'sales'>(() =>
+  const [page, setPage] = useState<'chats' | 'settings' | 'brain' | 'broadcast' | 'team' | 'crm'>(() =>
     typeof window !== 'undefined' && (window.location.pathname === '/settings' || window.location.pathname.startsWith('/settings/')) ? 'settings' :
-    typeof window !== 'undefined' && window.location.pathname === '/brand-brain' ? 'brain' :
-    typeof window !== 'undefined' && window.location.pathname === '/funnel' ? 'funnel' :
-    typeof window !== 'undefined' && window.location.pathname === '/sales' ? 'sales' :
+    typeof window !== 'undefined' && (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
+    typeof window !== 'undefined' && window.location.pathname === '/crm' ? 'crm' :
     typeof window !== 'undefined' && window.location.pathname === '/broadcast' ? 'broadcast' :
     typeof window !== 'undefined' && (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats'
   );
-  const [isStickerStudioOpen, setIsStickerStudioOpen] = useState(false);
   const [inspectorView, setInspectorView] = useState<'assistant' | 'drafts' | 'memory'>('assistant');
+  const [assistantTab, setAssistantTab] = useState('review');
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspectorExpanded, setInspectorExpanded] = useState(true);
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [compactScreen, setCompactScreen] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 1160px)').matches
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 1360px)').matches
   );
 
   useEffect(() => {
     const onPopState = () => {
       const targetPath = window.location.pathname;
       const nextPage = (targetPath === '/settings' || targetPath.startsWith('/settings/')) ? 'settings' :
-      window.location.pathname === '/brand-brain' ? 'brain' :
-      window.location.pathname === '/funnel' ? 'funnel' :
-      window.location.pathname === '/sales' ? 'sales' :
+      (window.location.pathname === '/brand-brain' || window.location.pathname === '/customization') ? 'brain' :
+      window.location.pathname === '/crm' ? 'crm' :
       window.location.pathname === '/broadcast' ? 'broadcast' :
       (window.location.pathname === '/team-coordinator' || window.location.pathname === '/team') ? 'team' : 'chats';
       if (nextPage === 'settings') settingsPathRef.current = targetPath;
@@ -203,7 +201,7 @@ export function DashboardCockpit() {
       } else setPage(nextPage);
     };
     window.addEventListener('popstate', onPopState);
-    const query = window.matchMedia('(max-width: 1160px)');
+    const query = window.matchMedia('(max-width: 1360px)');
     const onViewportChange = (event: MediaQueryListEvent) => {
       setCompactScreen(event.matches);
       setInspectorOpen(false);
@@ -600,7 +598,7 @@ export function DashboardCockpit() {
   };
 
   const handleApproveDraft = async (draftId: string, editedText?: string, asVoice?: boolean) => {
-    await api.approveDraft(draftId, editedText, asVoice);
+    if (!(await api.approveDraft(draftId, editedText, asVoice)).success) throw new Error("Draft approval failed");
     setDrafts((prev) => prev.filter((d) => d.id !== draftId));
   };
 
@@ -622,7 +620,7 @@ export function DashboardCockpit() {
   };
 
   const handleRejectDraft = async (draftId: string) => {
-    await api.rejectDraft(draftId);
+    if (!(await api.rejectDraft(draftId)).success) throw new Error("Draft rejection failed");
     setDrafts((prev) => prev.filter((d) => d.id !== draftId));
   };
 
@@ -641,24 +639,41 @@ export function DashboardCockpit() {
     setSelectedChatId(chatId);
     setMobileView('chat');
     setInspectorView('assistant');
+    setAssistantTab('review');
     setInspectorOpen(false);
   };
 
   const openInspector = (view: 'assistant' | 'drafts' | 'memory') => {
     setInspectorView(view);
-    setInspectorExpanded(true);
+    if (view === 'assistant') setAssistantTab('review');
+    setInspectorExpanded(!compactScreen);
     setInspectorOpen(compactScreen);
   };
 
   const inspectorVisible = compactScreen ? inspectorOpen : inspectorExpanded;
-  const toggleInspector = () => {
-    if (compactScreen) setInspectorOpen((open) => !open);
-    else setInspectorExpanded((open) => !open);
-  };
   const closeInspector = () => {
-    if (compactScreen) setInspectorOpen(false);
-    else setInspectorExpanded(false);
+    setInspectorOpen(false);
+    setInspectorExpanded(false);
   };
+  const toggleInspector = () => {
+    if (inspectorVisible) closeInspector();
+    else {
+      setInspectorView('assistant');
+      setInspectorExpanded(!compactScreen);
+      setInspectorOpen(compactScreen);
+    }
+  };
+  useEffect(() => {
+    if (!inspectorVisible || page !== 'chats') return undefined;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [role="dialog"], [role="menu"][data-state="open"]')) return;
+      setInspectorOpen(false);
+      setInspectorExpanded(false);
+      document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus();
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [inspectorVisible, page]);
 
   const openSettings = () => {
     if (page === 'settings') return;
@@ -675,16 +690,6 @@ export function DashboardCockpit() {
   };
   const closeBrain = () => {
     if (window.history.state?.waBrain) window.history.back();
-    else { window.history.replaceState(null, '', '/'); setPage('chats'); }
-  };
-  const openFunnel = () => {
-    if (page === 'funnel') return;
-    window.history.pushState({ waFunnel: true }, '', '/funnel');
-    setPage('funnel');
-    setInspectorOpen(false);
-  };
-  const closeFunnel = () => {
-    if (window.history.state?.waFunnel) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
   const openBroadcast = () => {
@@ -705,14 +710,14 @@ export function DashboardCockpit() {
     if (window.history.state?.waTeam) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
-  const openSales = () => {
-    if (page === 'sales') return;
-    window.history.pushState({ waSales: true }, '', '/sales');
-    setPage('sales');
+  const openCrm = () => {
+    if (page === 'crm') return;
+    window.history.pushState({ waCrm: true }, '', '/crm');
+    setPage('crm');
     setInspectorOpen(false);
   };
-  const closeSales = () => {
-    if (window.history.state?.waSales) window.history.back();
+  const closeCrm = () => {
+    if (window.history.state?.waCrm) window.history.back();
     else { window.history.replaceState(null, '', '/'); setPage('chats'); }
   };
   const closeSettings = () => {
@@ -720,53 +725,162 @@ export function DashboardCockpit() {
     setPage('chats');
   };
 
-  return (
-    <div className="wa-app" dir={direction}>
-      <header className="wa-header">
-        <div className="wa-brand" aria-label="WhatsApp Agent">
-          <span className="wa-brand-mark"><WhatsApp.Color size={22} /></span>
-          <strong dir="ltr">WhatsApp <span>Agent</span></strong>
-        </div>
-        <div className="wa-header-actions">
-          <fieldset className="wa-language-switch" style={{ minInlineSize: 0, margin: 0 }} aria-label={tr('لغة الواجهة', 'Interface language')}>
-            <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
-            <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
-          </fieldset>
-          <button type="button" className={'wa-connection ' + (status?.state === 'connected' ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
-            {status?.state === 'connected' ? <Wifi size={16} /> : <WifiOff size={16} />}
-            <span>{status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
-          </button>
+  const navigateToInbox = (view: 'assistant' | 'drafts' | 'memory') => {
+    guardNavigation(() => {
+      if (page !== 'chats') {
+        window.history.replaceState(null, '', '/');
+        setPage('chats');
+      }
+      if (view === 'assistant') {
+        setInspectorView('assistant');
+        setInspectorOpen(false);
+        setMobileView('list');
+      } else {
+        openInspector(view);
+      }
+    });
+  };
+
+  const pageTitles: Record<typeof page, string> = {
+    chats: tr('الدردشات', 'Inbox'),
+    settings: tr('الإعدادات', 'Settings'),
+    brain: tr('التخصيص', 'Customization'),
+    broadcast: tr('البث الذكي', 'Broadcast'),
+    team: tr('الفريق', 'Team'),
+    crm: tr('CRM', 'CRM'),
+  };
+
+  const sidebarGroups: SidebarGroup[] = [
+    {
+      id: 'workspace',
+      heading: tr('مساحة العمل', 'Workspace'),
+      items: [
+        {
+          id: 'chats',
+          label: tr('الدردشات', 'Inbox'),
+          ariaLabel: tr('الدردشات', 'Inbox'),
+          icon: <MessageCircle size={17} />,
+          active: page === 'chats',
+          badge: pendingDraftChatIds.length > 0 ? pendingDraftChatIds.length : undefined,
+          onClick: () => navigateToInbox('assistant'),
+        },
+        {
+          id: 'broadcast',
+          label: tr('البث الذكي', 'Broadcast'),
+          ariaLabel: tr('البث الذكي', 'Broadcast'),
+          icon: <Radio size={17} />,
+          active: page === 'broadcast',
+          onClick: () => guardNavigation(openBroadcast),
+        },
+        {
+          id: 'brain',
+          label: tr('التخصيص', 'Customization'),
+          ariaLabel: tr('التخصيص', 'Customization'),
+          icon: <BookOpen size={17} />,
+          active: page === 'brain',
+          onClick: () => guardNavigation(openBrain),
+        },
+        {
+          id: 'team',
+          label: tr('الفريق', 'Team'),
+          ariaLabel: tr('الفريق', 'Team'),
+          icon: <Users size={17} />,
+          active: page === 'team',
+          onClick: () => guardNavigation(openTeam),
+        },
+        {
+          id: 'crm',
+          label: 'CRM',
+          ariaLabel: 'CRM',
+          icon: <Kanban size={17} />,
+          active: page === 'crm',
+          onClick: () => guardNavigation(openCrm),
+        },
+      ],
+    },
+  ];
+
+  const deviceStatusLabel =
+    status?.state === 'connected'
+      ? tr('متصل', 'Connected')
+      : status?.state === 'connecting'
+      ? tr('جارٍ الاتصال...', 'Connecting...')
+      : status?.state === 'qr_ready' || status?.state === 'pairing_code_ready'
+      ? tr('بانتظار مسح الرمز أو الربط', 'Awaiting pairing')
+      : status?.state === 'failed'
+      ? tr('فشل الاتصال', 'Connection failed')
+      : tr('غير متصل', 'Disconnected');
+
+  const sidebarFooterItems: SidebarItem[] = [
+    {
+      id: 'device',
+      label: tr('الجهاز المرتبط', 'Linked Device'),
+      ariaLabel: tr('إدارة الجهاز المرتبط', 'Linked device'),
+      icon: <Smartphone size={17} />,
+      trailing: (
+        <StatusDot
+          variant={status?.state === 'connected' ? 'success' : 'neutral'}
+          label={deviceStatusLabel}
+          isPulsing={status?.state === 'connecting'}
+        />
+      ),
+      onClick: () => setIsPairingOpen(true),
+    },
+    {
+      id: 'settings',
+      label: tr('الإعدادات', 'Settings'),
+      ariaLabel: tr('الإعدادات', 'Settings'),
+      icon: <Settings2 size={17} />,
+      active: page === 'settings',
+      onClick: openSettings,
+    },
+  ];
+
+  const topbarActions = (
+    <>
+      <fieldset className="wa-language-switch" style={{ minInlineSize: 0, margin: 0 }} aria-label={tr('لغة الواجهة', 'Interface language')}>
+        <button type="button" aria-pressed={language === 'ar'} className={language === 'ar' ? 'is-active' : ''} onClick={() => setLanguage('ar')}>عربي</button>
+        <button type="button" aria-pressed={language === 'en'} className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
+      </fieldset>
+      <button type="button" className={'wa-connection ' + (status?.state === 'connected' ? 'is-connected' : 'is-disconnected')} onClick={() => setIsPairingOpen(true)} aria-label={tr('حالة ربط واتساب', 'WhatsApp connection status')}>
+        {status?.state === 'connected' ? <Wifi size={16} /> : <WifiOff size={16} />}
+        <span>{status?.state === 'connected' ? tr('متصل', 'Connected') : status?.state === 'connecting' ? tr('جارٍ الاتصال', 'Connecting') : tr('ربط واتساب', 'Link WhatsApp')}</span>
+      </button>
+      {ownerAccess.required && (
+        <>
           <span className="wa-header-separator" aria-hidden="true" />
-          <button type="button" className="wa-icon-button" onClick={() => setIsStickerStudioOpen(true)} aria-label={tr('استوديو الملصقات', 'Sticker Studio')} title={tr('استوديو الملصقات', 'Sticker Studio')}><Smile size={19} /><span className="wa-header-tool-label">{tr('ملصقات', 'Stickers')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'broadcast' ? 'is-active' : '')} onClick={() => guardNavigation(openBroadcast)} aria-label={tr('البث الذكي', 'Smart Broadcast')} title={tr('البث الذكي', 'Smart Broadcast')}><Radio size={19} /><span className="wa-header-tool-label">{tr('بث', 'Broadcast')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'team' ? 'is-active' : '')} onClick={() => guardNavigation(openTeam)} aria-label={tr('مساعد الفريق', 'Team Coordinator')} title={tr('مساعد الفريق', 'Team Coordinator')}><Users size={19} /><span className="wa-header-tool-label">{tr('الفريق', 'Team')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'funnel' ? 'is-active' : '')} onClick={() => guardNavigation(openFunnel)} aria-label={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')} title={tr('محرك التوزيع المتوازي', 'Scatter-Gather Funnel')}><Network size={19} /><span className="wa-header-tool-label">{tr('توزيع', 'Funnel')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'brain' ? 'is-active' : '')} onClick={() => guardNavigation(openBrain)} aria-label={tr('معرفة البراند', 'Knowledge (Brand Brain)')} title={tr('معرفة البراند', 'Knowledge (Brand Brain)')}><BookOpen size={19} /><span className="wa-header-tool-label">{tr('معرفة', 'Knowledge')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'sales' ? 'is-active' : '')} onClick={() => guardNavigation(openSales)} aria-label={tr('وكيل المبيعات', 'Sales Agent')} title={tr('وكيل المبيعات', 'Sales Agent')}><ShoppingBag size={19} /><span className="wa-header-tool-label">{tr('مبيعات', 'Sales')}</span></button>
-          <button type="button" className={'wa-icon-button ' + (page === 'settings' ? 'is-active' : '')} onClick={openSettings} aria-label={tr('الإعدادات', 'Settings')} title={tr('الإعدادات', 'Settings')}><Settings2 size={19} /><span className="wa-header-tool-label">{tr('إعدادات', 'Settings')}</span></button>
-          {ownerAccess.required && <>
-            <span className="wa-header-separator" aria-hidden="true" />
-            {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
-            <OwnerSignOutButton onSignOut={handleSignOut} pending={signingOut} />
-          </>}
-          {page === 'chats' && <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(inspectorVisible ? tr('طي المساعد','Hide assistant') : tr('عرض المساعد','Show assistant')) + (drafts.length>0?' '+drafts.length:'')}>
-            <span aria-hidden="true" style={{display:"contents"}}><Gemini.Color size={18} /></span><span>{inspectorVisible?tr('طي المساعد', 'Hide assistant'):tr('عرض المساعد', 'Show assistant')}</span>
-            {drafts.length > 0 && <span className="wa-count wa-count-light"><AstryxBadge variant="teal" label={drafts.length} /></span>}
-          </button>}
-        </div>
-      </header>
+          {signOutError && <span role="alert" className="wa-signout-error">{tr('تعذّر تسجيل الخروج', 'Could not sign out')}</span>}
+          <OwnerSignOutButton onSignOut={handleSignOut} pending={signingOut} />
+        </>
+      )}
+      {page === 'chats' && (
+        <button type="button" className="wa-header-agent-trigger" onClick={toggleInspector} aria-controls="wa-agent-panel" aria-expanded={inspectorVisible} aria-label={(inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')) + (pendingDraftChatIds.length > 0 ? ' ' + pendingDraftChatIds.length : '')}>
+          <span aria-hidden="true" style={{ display: 'contents' }}><PanelRight size={17} /></span>
+          <span>{inspectorVisible ? tr('طي المساعد', 'Hide assistant') : tr('عرض المساعد', 'Show assistant')}</span>
+          {pendingDraftChatIds.length > 0 && <span className="saas-nav-badge wa-count">{pendingDraftChatIds.length}</span>}
+        </button>
+      )}
+    </>
+  );
+
+  return (
+    <AppShell
+      direction={direction}
+      pageTitle={pageTitles[page]}
+      sidebarGroups={sidebarGroups}
+      sidebarFooterItems={sidebarFooterItems}
+      topbarActions={topbarActions}
+    >
       {page === 'settings' ? (
         <PersonaSettingsPage initialPersona={persona} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onSave={handleSavePersona} />
       ) : page === 'brain' ? (
         <BrandBrainPage onClose={closeBrain} />
-      ) : page === 'funnel' ? (
-        <FunnelPage onClose={closeFunnel} />
       ) : page === 'broadcast' ? (
         <BroadcastPage onClose={closeBroadcast} />
       ) : page === 'team' ? (
         <Suspense fallback={null}><LazyTeamCoordinatorPage onClose={closeTeam} /></Suspense>
-      ) : page === 'sales' ? (
-        <SalesAgentPage onClose={closeSales} />
+      ) : page === 'crm' ? (
+        <Suspense fallback={null}><LazyCrmHubPage onClose={closeCrm} /></Suspense>
       ) : (
       <>
         {securityAlert && (
@@ -800,50 +914,18 @@ export function DashboardCockpit() {
           </div>
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
-        <nav className="wa-nav" aria-label={tr('القائمة الرئيسية', 'Main navigation')}>
-          <div className="wa-nav-main">
-            <button type="button" className={'wa-nav-button ' + (inspectorView === 'assistant' ? 'is-active' : '')} aria-label={tr('الدردشات', 'Chats')} title={tr('الدردشات', 'Chats')} onClick={() => { setInspectorView('assistant'); setInspectorOpen(false); setMobileView('list'); }}>
-              <MessageCircle size={23} /><span>{tr('الدردشات', 'Chats')}</span>
-            </button>
-            <button type="button" className={'wa-nav-button ' + (inspectorView === 'drafts' ? 'is-active' : '')} aria-label={tr('المسودات المعلقة', 'Pending drafts')} title={tr('المسودات المعلقة', 'Pending drafts')} onClick={() => openInspector('drafts')}>
-              <CheckCheck size={23} />{drafts.length > 0 && <span className="wa-nav-dot" aria-hidden="true" />}<span>{tr('المسودات', 'Drafts')}</span>
-            </button>
-            <button type="button" className={'wa-nav-button ' + (inspectorView === 'memory' ? 'is-active' : '')} aria-label={tr('ذاكرة جهة الاتصال', 'Contact memory')} title={tr('ذاكرة جهة الاتصال', 'Contact memory')} onClick={() => openInspector('memory')}>
-              <ContactRound size={23} /><span>{tr('الذاكرة', 'Memory')}</span>
-            </button>
-          </div>
-          <button type="button" className="wa-nav-button wa-nav-device" onClick={() => setIsPairingOpen(true)} aria-label={tr('إدارة الجهاز المرتبط', 'Linked device')} title={tr('إدارة الجهاز المرتبط', 'Linked device')}>
-            <Smartphone size={23} /><span>{tr('الجهاز', 'Device')}</span>
-            <StatusDot
-              variant={status?.state === 'connected' ? 'success' : 'neutral'}
-              label={
-                status?.state === 'connected'
-                  ? tr('متصل', 'Connected')
-                  : status?.state === 'connecting'
-                  ? tr('جارٍ الاتصال...', 'Connecting...')
-                  : status?.state === 'qr_ready' || status?.state === 'pairing_code_ready'
-                  ? tr('بانتظار مسح الرمز أو الربط', 'Awaiting pairing')
-                  : status?.state === 'failed'
-                  ? tr('فشل الاتصال', 'Connection failed')
-                  : tr('غير متصل', 'Disconnected')
-              }
-              isPulsing={status?.state === 'connecting'}
-            />
-          </button>
-        </nav>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
-          <button type="button" className="wa-inspector-close wa-icon-button" onClick={closeInspector} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
-          <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} />
+          <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
+          <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} />
         </aside>
-        {inspectorOpen && <button type="button" className="wa-scrim" onClick={() => setInspectorOpen(false)} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')} />}
+        {inspectorOpen && <button type="button" className="wa-scrim" onClick={closeInspector} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')} />}
       </div>
       </>
       )}
       <PairingModal isOpen={isPairingOpen} status={status} onClose={() => setIsPairingOpen(false)} onConnect={handleConnect} onDisconnect={handleDisconnect} />
-      <StickerStudioModal isOpen={isStickerStudioOpen} onClose={() => setIsStickerStudioOpen(false)} selectedChatId={selectedChatId} selectedChatName={selectedChat?.name} canSend={status?.state === 'connected' && status.transportMode !== 'meta-cloud'} />
-    </div>
+    </AppShell>
   );
 }
 

@@ -10,10 +10,11 @@ interface ToolDialogProps {
   footer: ReactNode;
   wide?: boolean;
   busy?: boolean;
+  className?: string;
 }
 
 /** The top-layer dialog provides browser-managed inertness and keyboard containment. */
-export function ToolDialog({ title, description, onClose, children, footer, wide, busy }: ToolDialogProps) {
+export function ToolDialog({ title, description, onClose, children, footer, wide, busy, className }: ToolDialogProps) {
   const { tr, direction } = useLocale();
   const titleId = useId();
   const descriptionId = useId();
@@ -29,7 +30,7 @@ export function ToolDialog({ title, description, onClose, children, footer, wide
     };
   }, []);
   return (
-    <dialog ref={ref} className={wide ? 'wa-tool-dialog wa-tool-wide' : 'wa-tool-dialog'} dir={direction}
+    <dialog ref={ref} className={['wa-tool-dialog', wide && 'wa-tool-wide', className].filter(Boolean).join(' ')} dir={direction}
       aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
       <div className="wa-tool-shell">

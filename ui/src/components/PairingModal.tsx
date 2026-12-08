@@ -25,6 +25,7 @@ function PairingContent({ status, onClose, onConnect, onDisconnect }: PairingMod
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const connecting = status?.state === 'connecting';
   const connected = status?.state === 'connected';
+  const failed = status?.state === 'failed';
   const unavailable = status?.state === 'disabled';
   const digits = phone.replace(/[\s()+-]/g, '');
   const validPhone = /^[1-9]\d{6,14}$/.test(digits);
@@ -45,7 +46,7 @@ function PairingContent({ status, onClose, onConnect, onDisconnect }: PairingMod
         <RefreshCw size={16}/>{busy ? tr('جارٍ الطلب...', 'Requesting…') : tab === 'phone' ? tr('طلب كود الربط', 'Request pairing code') : tr('إنشاء رمز جديد', 'Generate QR code')}
       </button>
     </>}>
-      <output className="wa-tool-status"><span className={connected ? 'wa-tool-dot is-connected' : 'wa-tool-dot'}/>{connected ? tr('متصل', 'Connected') : connecting ? tr('جارٍ الاتصال', 'Connecting') : unavailable ? tr('الربط غير متاح', 'Pairing unavailable') : status?.state === 'qr_ready' || status?.state === 'pairing_code_ready' ? tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation') : tr('غير متصل', 'Not connected')}</output>
+      <output className={failed ? 'wa-tool-status is-failed' : 'wa-tool-status'}><span className={connected ? 'wa-tool-dot is-connected' : failed ? 'wa-tool-dot is-failed' : 'wa-tool-dot'}/>{connected ? tr('متصل', 'Connected') : connecting ? tr('جارٍ الاتصال', 'Connecting') : failed ? tr('فشل الاتصال', 'Connection failed') : unavailable ? tr('الربط غير متاح', 'Pairing unavailable') : status?.state === 'qr_ready' || status?.state === 'pairing_code_ready' ? tr('بانتظار تأكيد الهاتف', 'Waiting for phone confirmation') : tr('غير متصل', 'Not connected')}</output>
       {connected ? <div className="wa-link-account"><CheckCircle2 size={40}/><h3>{tr('واتساب متصل', 'WhatsApp is connected')}</h3><p dir="auto">{status.connectedUser?.name || status.connectedUser?.phone || 'WhatsApp'}</p></div> : <>
         <fieldset className="wa-tool-tabs" aria-label={tr('طريقة الربط', 'Pairing method')}>
           <button type="button" aria-pressed={tab === 'qr'} disabled={busy} onClick={() => setTab('qr')}><QrCode size={17}/>{tr('رمز QR', 'QR code')}</button>

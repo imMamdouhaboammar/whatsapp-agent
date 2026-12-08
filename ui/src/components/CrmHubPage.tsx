@@ -1,0 +1,282 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowLeft, Clipboard, Download, KeyRound, Plus, RefreshCw, Search, Tag, Trash2, Upload, Webhook, Workflow, Zap } from 'lucide-react';
+import { crmApi, type ContactStage } from '../api/crm';
+import { useLocale } from '../locale-context';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { buildAutomationAction, STAGES, type ActionType } from './crm-helpers';
+
+type CrmTab = 'contacts' | 'quickReplies' | 'automations' | 'developer';
+const isCrmTab = (value: string): value is CrmTab =>
+  value === 'contacts' || value === 'quickReplies' || value === 'automations' || value === 'developer';
+
+const STAGE_LABELS: Record<ContactStage, { ar: string; en: string }> = {
+  lead: { ar: 'عميل محتمل', en: 'Lead' },
+  qualified: { ar: 'مؤهل', en: 'Qualified' },
+  negotiation: { ar: 'تفاوض', en: 'Negotiation' },
+  customer: { ar: 'عميل', en: 'Customer' },
+  vip: { ar: 'VIP', en: 'VIP' },
+  archived: { ar: 'مؤرشف', en: 'Archived' },
+};
+const AVAILABLE_SCOPES = ['contacts:read', 'contacts:write', 'conversations:read', 'messages:read', 'messages:send', 'quick_replies:manage', 'automations:manage', 'webhooks:manage'];
+const AVAILABLE_EVENTS = ['message.received', 'message.sent', 'contact.created', 'contact.stage_changed', 'contact.tagged', 'automation.triggered'];
+
+function useCrmResource<T>(enabled: boolean, load: () => Promise<T>, revision: number) {
+  const [result, setResult] = useState<{ load: () => Promise<T>; revision: number; data: T | null; error: boolean } | null>(null);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let ignore = false;
+    void load().then(
+      data => {
+        if (!ignore) setResult({ load, revision, data, error: false });
+        return null;
+      },
+      () => {
+        if (!ignore) setResult({ load, revision, data: null, error: true });
+        return null;
+      },
+    );
+    return () => { ignore = true; };
+  }, [enabled, load, revision]);
+  const current = result?.load === load && result.revision === revision ? result : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? false };
+}
+
+function Field({ label, children, hint, wide = false }: { label: string; children: ReactNode; hint?: string; wide?: boolean }) {
+  return <label className={wide ? 'crm-field crm-field-wide' : 'crm-field'}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+function ResourceState({ loading, error, loadingText, onRetry }: { loading: boolean; error: boolean; loadingText: string; onRetry: () => void }) {
+  const { tr } = useLocale();
+  if (loading) return <output className="crm-state">{loadingText}</output>;
+  if (error) return <div className="crm-state crm-error" role="alert"><p>{tr('تعذر تحميل البيانات. حاول مرة أخرى.', 'Could not load data. Try again.')}</p><button className="crm-button" type="button" onClick={onRetry}>{tr('إعادة المحاولة', 'Retry')}</button></div>;
+  return null;
+}
+function StageOptions() {
+  const { tr } = useLocale();
+  return <>{STAGES.map(stage => <option key={stage} value={stage}>{tr(STAGE_LABELS[stage].ar, STAGE_LABELS[stage].en)}</option>)}</>;
+}
+
+export function CrmHubPage({ onClose }: { onClose: () => void }) {
+  const { tr, direction } = useLocale();
+  const [tab, setTab] = useState<CrmTab>('contacts');
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const mutationLock = useRef(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [stageFilter, setStageFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [tagInputs, setTagInputs] = useState<Record<string, string>>({});
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [qrTitle, setQrTitle] = useState('');
+  const [qrShortcut, setQrShortcut] = useState('');
+  const [qrContent, setQrContent] = useState('');
+  const [autoName, setAutoName] = useState('');
+  const [autoKeywords, setAutoKeywords] = useState('');
+  const [autoActionType, setAutoActionType] = useState<ActionType>('add_tag');
+  const [autoActionValue, setAutoActionValue] = useState('');
+  const [dryRunText, setDryRunText] = useState('');
+  const [dryRunResult, setDryRunResult] = useState<{ id: string; matched: boolean; actions: string[] } | null>(null);
+  const [keyName, setKeyName] = useState('');
+  const [keyScopes, setKeyScopes] = useState<string[]>(['contacts:read', 'messages:read']);
+  const [revealedKey, setRevealedKey] = useState('');
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookEvents, setWebhookEvents] = useState<string[]>(['message.received', 'contact.stage_changed']);
+  const [revealedSecret, setRevealedSecret] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const loadContacts = useCallback(() => crmApi.listContacts({
+    stage: stageFilter !== 'all' ? stageFilter : undefined,
+    tag: tagFilter || undefined,
+    search: debouncedSearch || undefined,
+  }), [stageFilter, tagFilter, debouncedSearch]);
+  const contacts = useCrmResource(tab === 'contacts', loadContacts, revision);
+  const tags = useCrmResource(tab === 'contacts', crmApi.listTags, revision);
+  const overview = useCrmResource(tab === 'contacts', crmApi.getOverview, revision);
+  const quickReplies = useCrmResource(tab === 'quickReplies', crmApi.listQuickReplies, revision);
+  const automations = useCrmResource(tab === 'automations', crmApi.listAutomations, revision);
+  const apiKeys = useCrmResource(tab === 'developer', crmApi.listApiKeys, revision);
+  const webhooks = useCrmResource(tab === 'developer', crmApi.listWebhooks, revision);
+  const refresh = () => setRevision(value => value + 1);
+
+  async function runAction(action: () => Promise<void>, failure: string, reload = true) {
+    if (mutationLock.current) return;
+    mutationLock.current = true;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await action();
+      if (reload) refresh();
+    } catch {
+      setError(failure);
+    } finally {
+      mutationLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function confirmAction(message: string, action: () => Promise<void>, failure: string) {
+    if (!mutationLock.current && window.confirm(message)) void runAction(action, failure);
+  }
+  function addTag(chatId: string) {
+    const value = (tagInputs[chatId] ?? '').trim();
+    if (!value) return;
+    void runAction(async () => {
+      await crmApi.addContactTag(chatId, value);
+      setTagInputs(prev => ({ ...prev, [chatId]: '' }));
+    }, tr('فشل إضافة الوسم.', 'Failed to add tag.'));
+  }
+  function importCsv(event: FormEvent) {
+    event.preventDefault();
+    if (!csvText.trim()) return;
+    void runAction(async () => {
+      const result = await crmApi.importContactsCsv(csvText);
+      setNotice(tr(`تم استيراد ${result.imported} جهة اتصال (تخطي ${result.skipped}).`, `Imported ${result.imported} contacts (${result.skipped} skipped).`));
+      setCsvImportOpen(false);
+      setCsvText('');
+    }, tr('فشل استيراد CSV. تحقق من الملف.', 'CSV import failed. Check the file.'));
+  }
+  function createQuickReply(event: FormEvent) {
+    event.preventDefault();
+    if (!qrTitle.trim() || !qrContent.trim()) return;
+    void runAction(async () => {
+      await crmApi.createQuickReply({ title: qrTitle.trim(), contentText: qrContent.trim(), shortcut: qrShortcut.trim() || undefined });
+      setQrTitle(''); setQrShortcut(''); setQrContent('');
+      setNotice(tr('تم حفظ الرد السريع.', 'Quick reply saved.'));
+    }, tr('فشل حفظ الرد السريع.', 'Failed to save quick reply.'));
+  }
+  const keywords = autoKeywords.split(/[,،]/).map(value => value.trim()).filter(Boolean);
+  const automationAction = buildAutomationAction(autoActionType, autoActionValue);
+  function createAutomation(event: FormEvent) {
+    event.preventDefault();
+    if (!autoName.trim() || !keywords.length || !automationAction) return;
+    if (automationAction.type === 'send_text' && !window.confirm(tr('سترسل القاعدة ردودًا تلقائية عند التطابق. متابعة؟', 'This rule will send automatic replies when matched. Continue?'))) return;
+    void runAction(async () => {
+      await crmApi.createAutomation({ name: autoName.trim(), trigger: { type: 'keyword_contains', keywords }, actions: [automationAction] });
+      setAutoName(''); setAutoKeywords(''); setAutoActionValue('');
+      setNotice(tr('تم إنشاء القاعدة.', 'Automation created.'));
+    }, tr('فشل إنشاء القاعدة.', 'Failed to create automation.'));
+  }
+  function dryRun(id: string) {
+    if (!dryRunText.trim()) return;
+    setDryRunResult(null);
+    void runAction(async () => {
+      const result = await crmApi.testAutomation(id, dryRunText.trim());
+      setDryRunResult({ id, matched: result.matched, actions: result.actions.map(action => action.type) });
+    }, tr('تعذر اختبار القاعدة.', 'Could not test rule.'), false);
+  }
+  function createKey(event: FormEvent) {
+    event.preventDefault();
+    if (!keyName.trim() || !keyScopes.length || revealedKey) return;
+    void runAction(async () => {
+      const result = await crmApi.createApiKey(keyName.trim(), keyScopes);
+      setRevealedKey(result.plaintextKey); setKeyName('');
+    }, tr('فشل إنشاء المفتاح.', 'Failed to create API key.'));
+  }
+  function createWebhook(event: FormEvent) {
+    event.preventDefault();
+    if (!webhookUrl.trim() || !webhookEvents.length || revealedSecret) return;
+    void runAction(async () => {
+      const result = await crmApi.createWebhook(webhookUrl.trim(), webhookEvents);
+      setRevealedSecret(result.secret); setWebhookUrl('');
+    }, tr('فشل تسجيل الويب هوك. تحقق من الرابط.', 'Failed to register webhook. Check the URL.'));
+  }
+  function copySecret(value: string) {
+    void runAction(async () => {
+      await navigator.clipboard.writeText(value);
+      setNotice(tr('تم النسخ.', 'Copied to clipboard.'));
+    }, tr('تعذر النسخ. تحقق من إذن الحافظة ثم أعد المحاولة.', 'Copy failed. Check clipboard permission and try again.'), false);
+  }
+
+  const loading = tab === 'contacts' ? contacts.loading : tab === 'quickReplies' ? quickReplies.loading : tab === 'automations' ? automations.loading : apiKeys.loading || webhooks.loading;
+  const searching = search.trim() !== debouncedSearch;
+  const filtered = stageFilter !== 'all' || !!tagFilter || !!search.trim();
+  const tabItems = [
+    { value: 'contacts', label: tr('جهات الاتصال', 'Contacts & Pipeline'), icon: Tag },
+    { value: 'quickReplies', label: tr('الردود السريعة', 'Quick Replies'), icon: Zap },
+    { value: 'automations', label: tr('الأتمتة', 'Automations'), icon: Workflow },
+    { value: 'developer', label: tr('مفاتيح API والويب هوك', 'API & Webhooks'), icon: KeyRound },
+  ] as const;
+  const credential = (value: string, dismiss: () => void) => value && (
+    <div className="crm-credential">
+      <div><strong>{tr('انسخ بيانات الاعتماد الآن', 'Copy your credential now')}</strong><p>{tr('لن تتمكن من استرجاعها بعد الإغلاق.', 'It cannot be retrieved after dismissal.')}</p></div>
+      <code aria-hidden="true">••••••••••••••••</code>
+      <div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => copySecret(value)}><Clipboard size={15}/>{tr('نسخ', 'Copy')}</button><button type="button" className="crm-button" disabled={busy} onClick={() => { if (window.confirm(tr('هل حفظت بيانات الاعتماد؟', 'Have you saved this credential?'))) dismiss(); }}>{tr('إغلاق', 'Dismiss')}</button></div>
+    </div>
+  );
+
+  return (
+    <section className="crm-page" aria-label={tr('مركز إدارة علاقات العملاء', 'CRM Hub')} dir={direction}>
+      <header className="crm-header">
+        <div className="crm-title"><button type="button" className="crm-icon-button crm-back" onClick={onClose} aria-label={tr('العودة للدردشات', 'Back to chats')}><ArrowLeft size={20}/></button><div><h1>{tr('إدارة علاقات العملاء', 'CRM')}</h1><p>{tr('إدارة جهات الاتصال والردود وقواعد الأتمتة والتكاملات.', 'Manage contacts, replies, automation and integrations.')}</p></div></div>
+        <button type="button" className="crm-button" onClick={refresh} disabled={loading || busy}><RefreshCw size={16}/>{tr('تحديث', 'Refresh')}</button>
+      </header>
+      <Tabs value={tab} dir={direction} onValueChange={value => { if (isCrmTab(value)) { setTab(value); setError(''); setNotice(''); } }}>
+        <TabsList className="crm-tabs" aria-label={tr('أقسام إدارة العملاء', 'CRM sections')}>
+          {tabItems.map(({ value, label, icon: Icon }) => <TabsTrigger key={value} value={value} className="crm-tab"><Icon size={16}/>{label}</TabsTrigger>)}
+        </TabsList>
+        {error && <div className="crm-feedback crm-error" role="alert">{error}</div>}
+        {notice && <output className="crm-feedback">{notice}</output>}
+
+        <TabsContent value="contacts" className="crm-panel">
+          <div className="crm-section-heading"><div><h2>{tr('جهات الاتصال', 'Contacts')}</h2><p>{overview.data ? tr(`${overview.data.overview.totalContacts} جهة اتصال إجمالًا`, `${overview.data.overview.totalContacts} total contacts`) : tr('متابعة مراحل العملاء والوسوم.', 'Track customer stages and tags.')}</p></div><div className="crm-actions"><a className="crm-button" href={crmApi.exportContactsCsvUrl()}><Download size={16}/>{tr('تصدير الكل', 'Export all')}</a><button type="button" className="crm-button crm-primary" onClick={() => setCsvImportOpen(value => !value)} aria-expanded={csvImportOpen} aria-controls="crm-csv-import"><Upload size={16}/>{tr('استيراد CSV', 'Import CSV')}</button></div></div>
+          {csvImportOpen && <form id="crm-csv-import" className="crm-form" onSubmit={importCsv}><h3>{tr('استيراد جهات الاتصال', 'Import contacts')}</h3><fieldset disabled={busy}><Field wide label={tr('محتوى CSV', 'CSV content')} hint={tr('الأعمدة: رقم الهاتف، الاسم، المرحلة، الوسوم.', 'Columns: phone, name, stage, tags.')}><textarea rows={5} dir="ltr" value={csvText} onChange={e => setCsvText(e.target.value)} placeholder="phone,name,stage,tags" className="crm-mono" required/></Field><div className="crm-actions"><button type="submit" className="crm-button crm-primary" disabled={!csvText.trim()}>{tr('تنفيذ الاستيراد', 'Import contacts')}</button><button type="button" className="crm-button" onClick={() => { setCsvImportOpen(false); setCsvText(''); }}>{tr('إلغاء', 'Cancel')}</button></div></fieldset></form>}
+          <div className="crm-filters">
+            <Field label={tr('بحث في جهات الاتصال', 'Search contacts')}><div className="crm-search"><Search size={16}/><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('الاسم أو الرقم', 'Name or phone')}/></div></Field>
+            <Field label={tr('المرحلة', 'Stage')}><select value={stageFilter} onChange={e => setStageFilter(e.target.value)}><option value="all">{tr('كل المراحل', 'All stages')}</option><StageOptions/></select></Field>
+            <Field label={tr('الوسم', 'Tag')}><select value={tagFilter} disabled={tags.loading || tags.error} onChange={e => setTagFilter(e.target.value)}><option value="">{tr('كل الوسوم', 'All tags')}</option>{tags.data?.tags.map(tag => <option key={tag.id} value={tag.name}>{tag.name}</option>)}</select></Field>
+            {filtered && <button type="button" className="crm-button" onClick={() => { setSearch(''); setDebouncedSearch(''); setStageFilter('all'); setTagFilter(''); }}>{tr('مسح الفلاتر', 'Clear filters')}</button>}
+          </div>
+          {tags.error && <ResourceState loading={false} error loadingText="" onRetry={refresh}/>}
+          <ResourceState loading={searching || contacts.loading} error={contacts.error} loadingText={tr('جارٍ تحميل جهات الاتصال…', 'Loading contacts…')} onRetry={refresh}/>
+          {!searching && contacts.data && <div className="crm-list">
+            <div className="crm-list-header"><span>{tr('جهة الاتصال', 'Contact')}</span><span>{tr('الوسوم', 'Tags')}</span><span>{tr('المرحلة', 'Stage')}</span></div>
+            {contacts.data.contacts.length === 0 ? <p className="crm-state">{filtered ? tr('لا توجد نتائج مطابقة. جرّب تغيير الفلاتر.', 'No matching contacts. Try changing your filters.') : tr('لا توجد جهات اتصال بعد.', 'No contacts yet.')}</p> : contacts.data.contacts.map(contact => <div className="crm-contact-row" key={contact.chatId}>
+              <div className="crm-contact-name"><strong dir="auto">{contact.name || contact.phone || contact.chatId}</strong><small><bdi>{contact.phone ?? contact.chatId}</bdi></small></div>
+              <div className="crm-contact-tags"><div className="crm-tags">{contact.tags.map(tag => <span key={tag} className="crm-tag" dir="auto">{tag}</span>)}</div><form className="crm-tag-form" onSubmit={e => { e.preventDefault(); addTag(contact.chatId); }}><input aria-label={tr(`وسم لـ ${contact.name}`, `Tag for ${contact.name}`)} type="text" value={tagInputs[contact.chatId] ?? ''} onChange={e => setTagInputs(prev => ({ ...prev, [contact.chatId]: e.target.value }))} placeholder={tr('إضافة وسم', 'Add tag')} disabled={busy}/><button type="submit" className="crm-icon-button" aria-label={tr(`إضافة وسم لـ ${contact.name}`, `Add tag for ${contact.name}`)} disabled={busy || !(tagInputs[contact.chatId] ?? '').trim()}><Plus size={17}/></button></form></div>
+              <Field label={tr('المرحلة', 'Stage')}><select aria-label={tr(`مرحلة ${contact.name}`, `Stage for ${contact.name}`)} value={contact.stage ?? ''} disabled={busy} onChange={e => { const stage = STAGES.find(value => value === e.target.value); if (stage) void runAction(async () => { await crmApi.updateContactStage(contact.chatId, stage); }, tr('فشل تحديث المرحلة.', 'Failed to update stage.')); }}><option value="" disabled>{tr('غير مصنف', 'Unclassified')}</option><StageOptions/></select></Field>
+            </div>)}
+            <div className="crm-list-footer">{tr(`${contacts.data.contacts.length} نتيجة`, `${contacts.data.contacts.length} results`)}</div>
+          </div>}
+        </TabsContent>
+
+        <TabsContent value="quickReplies" className="crm-panel">
+          <div className="crm-section-heading"><div><h2>{tr('الردود السريعة', 'Quick replies')}</h2><p>{tr('احفظ النصوص المتكررة لإعادة استخدامها أثناء المحادثات.', 'Save reusable messages for customer conversations.')}</p></div>{quickReplies.data && <span className="crm-count">{quickReplies.data.quickReplies.length}</span>}</div>
+          <form className="crm-form" onSubmit={createQuickReply}><h3>{tr('رد سريع جديد', 'New quick reply')}</h3><fieldset disabled={busy || quickReplies.loading || quickReplies.error}><div className="crm-form-grid"><Field label={tr('العنوان', 'Title')}><input value={qrTitle} onChange={e => setQrTitle(e.target.value)} required placeholder={tr('مثال: الأسعار', 'e.g. Pricing')}/></Field><Field label={tr('اختصار (اختياري)', 'Shortcut (optional)')}><input dir="ltr" value={qrShortcut} onChange={e => setQrShortcut(e.target.value)} placeholder="/price"/></Field><Field wide label={tr('نص الرسالة', 'Message text')} hint={tr('يدعم {{name}} و {{phone}} و {{stage}}.', 'Supports {{name}}, {{phone}} and {{stage}}.')}><textarea value={qrContent} onChange={e => setQrContent(e.target.value)} rows={4} dir="auto" required/></Field></div><button type="submit" className="crm-button crm-primary" disabled={!qrTitle.trim() || !qrContent.trim()}><Plus size={16}/>{tr('حفظ الرد السريع', 'Save quick reply')}</button></fieldset></form>
+          <ResourceState {...quickReplies} loadingText={tr('جارٍ تحميل الردود…', 'Loading quick replies…')} onRetry={refresh}/>
+          {quickReplies.data && <div className="crm-list">{quickReplies.data.quickReplies.length === 0 ? <p className="crm-state">{tr('لا توجد ردود سريعة بعد. أضف ردك الأول.', 'No quick replies yet. Create your first reply above.')}</p> : quickReplies.data.quickReplies.map(reply => <div className="crm-record" key={reply.id}><div className="crm-record-text"><strong dir="auto">{reply.title}</strong>{reply.shortcut && <code dir="ltr">{reply.shortcut}</code>}<p dir="auto">{reply.contentText}</p><small>{tr(`تم الاستخدام ${reply.usageCount} مرة`, `Used ${reply.usageCount} times`)}</small></div><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr(`حذف ${reply.title}`, `Delete ${reply.title}`)} onClick={() => confirmAction(tr('حذف هذا الرد السريع؟', 'Delete this quick reply?'), async () => { if (!(await crmApi.deleteQuickReply(reply.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الرد.', 'Could not delete quick reply.'))}><Trash2 size={17}/></button></div>)}</div>}
+        </TabsContent>
+
+        <TabsContent value="automations" className="crm-panel">
+          <div className="crm-section-heading"><div><h2>{tr('قواعد الأتمتة', 'Automation rules')}</h2><p>{tr('حدد الكلمات المفتاحية والإجراء المناسب، واختبر القواعد قبل استخدامها.', 'Define keyword triggers and actions, and test your rules.')}</p></div>{automations.data && <span className="crm-count">{automations.data.automations.filter(rule => rule.enabled).length} {tr('نشطة', 'active')}</span>}</div>
+          <form className="crm-form" onSubmit={createAutomation}><h3>{tr('قاعدة جديدة', 'New rule')}</h3><fieldset disabled={busy || automations.loading || automations.error}><div className="crm-form-grid"><Field label={tr('اسم القاعدة', 'Rule name')}><input value={autoName} onChange={e => setAutoName(e.target.value)} required/></Field><Field label={tr('الكلمات المفتاحية', 'Keywords')} hint={tr('افصل الكلمات بفاصلة.', 'Separate keywords with commas.')}><input value={autoKeywords} onChange={e => setAutoKeywords(e.target.value)} placeholder={tr('سعر، حجز', 'price, quote')} required/></Field><Field label={tr('الإجراء', 'Action')}><select value={autoActionType} onChange={e => { const value = e.target.value; if (value === 'send_text' || value === 'add_tag' || value === 'set_stage') { setAutoActionType(value); setAutoActionValue(''); } }}><option value="add_tag">{tr('إضافة وسم', 'Add tag')}</option><option value="set_stage">{tr('تغيير المرحلة', 'Set stage')}</option><option value="send_text">{tr('إرسال رد نصي', 'Send text reply')}</option></select></Field><Field label={autoActionType === 'set_stage' ? tr('المرحلة الجديدة', 'New stage') : autoActionType === 'add_tag' ? tr('اسم الوسم', 'Tag name') : tr('نص الرد', 'Reply text')} wide={autoActionType === 'send_text'}>{autoActionType === 'set_stage' ? <select value={autoActionValue} onChange={e => setAutoActionValue(e.target.value)} required><option value="">{tr('اختر مرحلة', 'Choose a stage')}</option><StageOptions/></select> : autoActionType === 'send_text' ? <textarea rows={3} value={autoActionValue} onChange={e => setAutoActionValue(e.target.value)} required dir="auto"/> : <input value={autoActionValue} onChange={e => setAutoActionValue(e.target.value)} required/>}</Field></div><button type="submit" className="crm-button crm-primary" disabled={!autoName.trim() || !keywords.length || !automationAction}><Plus size={16}/>{tr('إنشاء قاعدة نشطة', 'Create active rule')}</button></fieldset></form>
+          <ResourceState {...automations} loadingText={tr('جارٍ تحميل القواعد…', 'Loading automation rules…')} onRetry={refresh}/>
+          {automations.data && <div className="crm-list">{automations.data.automations.length === 0 ? <p className="crm-state">{tr('لا توجد قواعد أتمتة بعد.', 'No automation rules yet.')}</p> : <><div className="crm-test-area"><Field label={tr('رسالة اختبار', 'Test message')} hint={tr('الاختبار لا يرسل رسائل أو ينفذ الإجراءات.', 'Dry runs do not send messages or execute actions.')}><input value={dryRunText} onChange={e => { setDryRunText(e.target.value); setDryRunResult(null); }} disabled={busy}/></Field></div>{automations.data.automations.map(rule => <div className="crm-record" key={rule.id}><div className="crm-record-text"><strong dir="auto">{rule.name}</strong><span className="crm-tag" data-enabled={rule.enabled}>{rule.enabled ? tr('نشطة', 'Enabled') : tr('متوقفة', 'Disabled')}</span><p><bdi>{rule.trigger.type}</bdi> · <bdi>{rule.actions.map(action => action.type).join(', ')}</bdi></p><small>{tr(`${rule.runCount} تشغيل`, `${rule.runCount} runs`)}</small>{dryRunResult?.id === rule.id && <output className="crm-dry-result">{dryRunResult.matched ? tr(`تطابق: ${dryRunResult.actions.join(', ')}`, `Matched: ${dryRunResult.actions.join(', ')}`) : tr('لا يوجد تطابق.', 'No match.')}</output>}</div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy || !dryRunText.trim()} onClick={() => dryRun(rule.id)}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-button" disabled={busy} onClick={() => void runAction(async () => { await crmApi.toggleAutomation(rule.id, !rule.enabled); }, tr('تعذر تحديث القاعدة.', 'Could not update rule.'))}>{rule.enabled ? tr('إيقاف', 'Disable') : tr('تفعيل', 'Enable')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr(`حذف ${rule.name}`, `Delete ${rule.name}`)} onClick={() => confirmAction(tr('حذف قاعدة الأتمتة؟', 'Delete this automation?'), async () => { if (!(await crmApi.deleteAutomation(rule.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف القاعدة.', 'Could not delete rule.'))}><Trash2 size={17}/></button></div></div>)}</>}</div>}
+        </TabsContent>
+
+        <TabsContent value="developer" className="crm-panel">
+          <div className="crm-section-heading"><div><h2>{tr('التكاملات', 'Integrations')}</h2><p>{tr('إدارة صلاحيات API وإشعارات الويب هوك.', 'Manage API access and outbound webhook events.')}</p></div></div>
+          <section className="crm-integration"><div className="crm-section-heading"><div><h3>{tr('مفاتيح API المحدودة', 'Scoped API keys')}</h3><p><code dir="ltr">/api/v1</code> · {apiKeys.data ? tr(`${apiKeys.data.apiKeys.filter(key => !key.revokedAt).length} نشطة`, `${apiKeys.data.apiKeys.filter(key => !key.revokedAt).length} active`) : tr('حدد صلاحيات كل تكامل.', 'Choose permissions for each integration.')}</p></div></div>
+            {credential(revealedKey, () => setRevealedKey(''))}
+            <form className="crm-form" onSubmit={createKey}><fieldset disabled={busy || apiKeys.loading || apiKeys.error || !!revealedKey}><Field label={tr('اسم التكامل', 'Integration name')}><input value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="n8n-crm" required/></Field><fieldset className="crm-check-group"><legend>{tr('الصلاحيات', 'Permissions')}</legend><div className="crm-check-grid">{AVAILABLE_SCOPES.map(scope => <label key={scope}><input type="checkbox" checked={keyScopes.includes(scope)} onChange={e => setKeyScopes(prev => e.target.checked ? [...prev, scope] : prev.filter(value => value !== scope))}/><code dir="ltr">{scope}</code></label>)}</div></fieldset><button className="crm-button crm-primary" type="submit" disabled={!keyName.trim() || !keyScopes.length}><Plus size={16}/>{tr('إنشاء مفتاح', 'Create API key')}</button></fieldset></form>
+            <ResourceState {...apiKeys} loadingText={tr('جارٍ تحميل المفاتيح…', 'Loading API keys…')} onRetry={refresh}/>
+            {apiKeys.data && <div className="crm-list">{apiKeys.data.apiKeys.length === 0 ? <p className="crm-state">{tr('لا توجد مفاتيح API بعد.', 'No API keys yet.')}</p> : apiKeys.data.apiKeys.map(key => <div className="crm-record" key={key.id}><div className="crm-record-text"><strong dir="auto">{key.name}</strong> <code dir="ltr">{key.keyPrefix}…</code><p><bdi>{key.scopes.join(', ')}</bdi></p><small>{key.revokedAt ? tr('ملغى', 'Revoked') : tr('نشط', 'Active')}</small></div>{!key.revokedAt && <button type="button" className="crm-button crm-danger" disabled={busy} onClick={() => confirmAction(tr('إلغاء هذا المفتاح؟ سيفقد التكامل إمكانية الوصول.', 'Revoke this key? The integration will lose access.'), async () => { if (!(await crmApi.revokeApiKey(key.id)).revoked) throw new Error('not revoked'); }, tr('تعذر إلغاء المفتاح.', 'Could not revoke API key.'))}>{tr('إلغاء المفتاح', 'Revoke key')}</button>}</div>)}</div>}
+          </section>
+          <section className="crm-integration"><div className="crm-section-heading"><div><h3><Webhook size={18}/>{tr('ويب هوك صادرة', 'Outbound webhooks')}</h3><p>HMAC-SHA256 · {webhooks.data ? tr(`${webhooks.data.webhooks.filter(webhook => webhook.enabled).length} نشطة`, `${webhooks.data.webhooks.filter(webhook => webhook.enabled).length} active`) : tr('إشعارات موقّعة للأحداث المحددة.', 'Signed notifications for selected events.')}</p></div></div>
+            {credential(revealedSecret, () => setRevealedSecret(''))}
+            <form className="crm-form" onSubmit={createWebhook}><fieldset disabled={busy || webhooks.loading || webhooks.error || !!revealedSecret}><Field label={tr('رابط الوجهة', 'Endpoint URL')}><input type="url" dir="ltr" value={webhookUrl} onChange={e => setWebhookUrl(e.target.value)} placeholder="https://example.com/webhook" required/></Field><fieldset className="crm-check-group"><legend>{tr('الأحداث', 'Events')}</legend><div className="crm-check-grid">{AVAILABLE_EVENTS.map(event => <label key={event}><input type="checkbox" checked={webhookEvents.includes(event)} onChange={e => setWebhookEvents(prev => e.target.checked ? [...prev, event] : prev.filter(value => value !== event))}/><code dir="ltr">{event}</code></label>)}</div></fieldset><button type="submit" className="crm-button crm-primary" disabled={!webhookUrl.trim() || !webhookEvents.length}><Plus size={16}/>{tr('تسجيل ويب هوك', 'Register webhook')}</button></fieldset></form>
+            <ResourceState {...webhooks} loadingText={tr('جارٍ تحميل الويب هوك…', 'Loading webhooks…')} onRetry={refresh}/>
+            {webhooks.data && <div className="crm-list">{webhooks.data.webhooks.length === 0 ? <p className="crm-state">{tr('لا توجد وجهات ويب هوك بعد.', 'No webhook endpoints yet.')}</p> : webhooks.data.webhooks.map(webhook => <div className="crm-record" key={webhook.id}><div className="crm-record-text"><code dir="ltr">{webhook.url}</code><p><bdi>{webhook.events.join(', ')}</bdi></p><small>{webhook.enabled ? tr('نشط', 'Enabled') : tr('متوقف', 'Disabled')} · {tr(`${webhook.failureCount} إخفاقات`, `${webhook.failureCount} failures`)}</small></div><div className="crm-actions"><button type="button" className="crm-button" disabled={busy} onClick={() => { if (window.confirm(tr('إرسال حدث اختبار إلى الوجهة؟', 'Send a test event to this endpoint?'))) void runAction(async () => { const result = await crmApi.testWebhook(webhook.id); if (!result.delivery?.ok) throw new Error('delivery failed'); setNotice(tr('نجح الاختبار.', 'Test succeeded.')); }, tr('فشل توصيل حدث الاختبار.', 'Test delivery failed.'), false); }}>{tr('اختبار', 'Test')}</button><button type="button" className="crm-icon-button crm-danger" disabled={busy} aria-label={tr('حذف وجهة ويب هوك', 'Delete webhook endpoint')} onClick={() => confirmAction(tr('حذف وجهة الويب هوك؟', 'Delete this webhook endpoint?'), async () => { if (!(await crmApi.deleteWebhook(webhook.id)).deleted) throw new Error('not deleted'); }, tr('تعذر حذف الويب هوك.', 'Could not delete webhook.'))}><Trash2 size={17}/></button></div></div>)}</div>}
+          </section>
+        </TabsContent>
+      </Tabs>
+    </section>
+  );
+}

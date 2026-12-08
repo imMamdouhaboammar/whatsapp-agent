@@ -1,0 +1,52 @@
+.wa-tool-dialog.wa-context-dialog { width:min(calc(100% - 24px),640px); border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-surface); color:var(--text-primary); }
+.wa-context-dialog .wa-tool-header { padding:20px; }
+.wa-context-dialog .wa-tool-header h2 { font-size:20px; line-height:1.35; }
+.wa-context-dialog .wa-tool-header p { font-size:14px; color:var(--text-muted); }
+.wa-context-dialog .wa-tool-close { width:44px; height:44px; border-radius:6px; background:var(--bg-canvas); }
+.wa-context-dialog .wa-tool-body { padding:0 20px 20px; gap:0; }
+.wa-context-dialog .wa-tool-footer { display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:12px 20px; background:var(--bg-canvas); }
+.wa-context-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+.wa-context-dialog .wa-tool-button { min-height:44px; padding:8px 12px; border-radius:6px; white-space:nowrap; font-size:13px; }
+.wa-context-dialog .wa-tool-button.wa-tool-primary { background:var(--brand-primary); border-color:var(--brand-primary); color:var(--bg-surface); }
+.wa-context-dialog .wa-tool-button.wa-tool-primary:hover:not(:disabled) { background:var(--brand-primary-hover); }
+.wa-context-dialog .wa-tool-button svg { flex:none; }
+.wa-context-tabs-root { min-width:0; }
+.wa-context-dialog .wa-context-tabs { display:flex; width:100%; justify-content:flex-start; gap:16px; padding:0; background:transparent; border-radius:0; border-block-end:1px solid var(--border-subtle); }
+.wa-context-dialog .wa-context-tabs [role=tab] { flex:0 0 auto; min-height:44px; padding:8px 6px; border-radius:0; border-block-end:2px solid transparent; background:transparent; box-shadow:none; white-space:nowrap; font-size:14px; }
+.wa-context-dialog .wa-context-tabs [data-state=active] { color:var(--brand-primary); border-block-end-color:var(--brand-primary); box-shadow:none; }
+.wa-context-dialog .wa-context-panel { display:flex; flex-direction:column; gap:18px; padding-block-start:18px; min-width:0; }
+.wa-context-dialog .wa-context-panel[hidden] { display:none; }
+.wa-context-dialog .wa-context-budget h3,.wa-context-dialog .wa-tool-section h3 { font-size:15px; font-weight:600; }
+.wa-context-percent { font-size:14px; font-variant-numeric:tabular-nums; color:var(--text-muted); white-space:nowrap; }
+.wa-context-dialog .wa-context-budget-head { gap:8px; align-items:baseline; }
+.wa-context-dialog .wa-context-count strong { font-size:28px; }
+.wa-context-dialog .wa-context-metrics { background:var(--bg-canvas); border-color:var(--border-subtle); border-radius:6px; }
+.wa-context-dialog .wa-context-metrics dt { font-size:13px; overflow-wrap:normal; }
+.wa-context-dialog .wa-context-metrics dd { font-size:20px; }
+.wa-context-dialog .wa-context-tiers { border-color:var(--border-subtle); border-radius:6px; }
+.wa-context-dialog .wa-context-tiers li { padding:10px 12px; }
+.wa-context-dialog .wa-context-tiers li > div { font-size:14px; }
+.wa-context-dialog .wa-context-preserved { font-size:13px; line-height:1.6; color:var(--text-muted); margin:0; }
+.wa-context-dialog .wa-tool-search input { min-height:44px; border-radius:6px; }
+.wa-context-dialog .wa-context-results article { background:var(--bg-canvas); border-radius:6px; font-size:14px; }
+.wa-context-feedback:empty { display:none; }
+.wa-context-feedback-row { display:flex; gap:9px; align-items:flex-start; padding:10px 12px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px; font-size:13px; line-height:1.5; }
+.wa-context-feedback-row svg { flex:none; }
+.wa-context-feedback-row strong { font-weight:500; }
+.wa-context-feedback-row p { margin:4px 0 0; }
+.wa-context-feedback-row[data-kind=success] { color:var(--agent-bubble-text); background:var(--agent-bubble-bg); border-color:var(--agent-bubble-border); }
+.wa-context-feedback-row[data-kind=warning] { color:var(--mode-copilot-text); background:var(--mode-copilot-bg); border-color:var(--mode-copilot-border); }
+.wa-context-feedback-row[data-kind=error] { color:var(--fy-danger-text); background:var(--fy-rose-bg); border-color:var(--fy-danger-border); }
+.wa-context-spinner { animation:wa-context-spin 1s linear infinite; }
+@keyframes wa-context-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .wa-context-spinner { animation:none; } }
+@media(max-width:480px) {
+ .wa-context-dialog .wa-tool-header,.wa-context-dialog .wa-tool-footer { padding:12px; }
+ .wa-context-dialog .wa-tool-body { padding:0 12px 16px; }
+ .wa-context-dialog .wa-context-tabs { gap:12px; }
+ .wa-context-dialog .wa-context-metrics > div { padding:10px 8px; }
+ .wa-context-dialog .wa-context-metrics dt { font-size:12px; }
+ .wa-context-dialog .wa-context-metrics dd { font-size:18px; }
+ .wa-context-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+ .wa-context-dialog .wa-tool-search { gap:6px; }
+}

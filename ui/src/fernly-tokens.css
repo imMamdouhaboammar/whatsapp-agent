@@ -1,61 +1,50 @@
-/* Source: codeandchill/fernly-project-dashboard, 21st.dev demo 47685.
- * Reference accent and surface values are retained; typography and secondary contrast are adapted for extended reading. The wa/ps aliases
- * adapt the reference to existing WhatsApp Agent components without demo data.
- */
+/* Legacy fy aliases retained for existing components; palette is product-tokens.css. */
 :root {
-  --fy-a: #1d7347;
-  --fy-950: color-mix(in srgb, var(--fy-a) 46%, #000);
-  --fy-800: color-mix(in srgb, var(--fy-a) 76%, #000);
-  --fy-700: var(--fy-a);
-  --fy-600: color-mix(in oklab, var(--fy-a) 86%, #fff);
-  --fy-400: color-mix(in oklab, var(--fy-a) 60%, #fff);
-  --fy-100: color-mix(in oklab, var(--fy-a) 13%, #fff);
-  --background: #e9ebe9;
-  --muted: #f5f6f5;
-  --card: #fdfdfc;
-  --card-foreground: #131a15;
-  --foreground: #131a15;
-  --muted-foreground: #525b55;
+  --fy-a: var(--brand-primary);
+  --fy-950: var(--agent-bubble-text);
+  --fy-800: var(--brand-primary-hover);
+  --fy-700: var(--brand-primary);
+  --fy-600: var(--brand-primary);
+  --fy-400: var(--text-muted);
+  --fy-100: var(--agent-bubble-bg);
   /* Accessible secondary text on tinted and canvas surfaces. */
-  --fy-readable-muted: #525b55;
-  --border: #e3e7e4;
-  --ring: var(--fy-600);
-  --fy-faint: #6c756f;
-  --fy-hatch: #8d9a92;
-  --fy-text: var(--fy-800);
-  --fy-mark: var(--fy-700);
-  --fy-strong: var(--fy-950);
-  --fy-line: var(--fy-950);
-  --fy-soft: var(--fy-100);
-  --fy-mark-bg: #cdeedb;
-  --fy-amber: #b06d0a;
-  --fy-amber-bg: #fdf3e2;
+  --fy-readable-muted: var(--text-muted);
+  --fy-faint: var(--text-muted);
+  --fy-hatch: var(--text-muted);
+  --fy-text: var(--brand-primary-hover);
+  --fy-mark: var(--brand-primary);
+  --fy-strong: var(--text-primary);
+  --fy-line: var(--border-subtle);
+  --fy-soft: var(--agent-bubble-bg);
+  --fy-mark-bg: var(--agent-bubble-border);
+  --fy-amber: var(--mode-copilot-text);
+  --fy-amber-bg: var(--mode-copilot-bg);
   --fy-rose: #c23b3b;
   --fy-rose-bg: #fdeceb;
-  --fy-shadow: 0 1px 2px rgb(19 26 21 / .04), 0 8px 24px -12px rgb(19 26 21 / .10);
-  --fy-pop: 0 0 0 1px var(--border), 0 24px 60px -20px rgb(19 26 21 / .35);
-  --fy-on-primary: #f2f8f4;
-  --fy-font: "Inter Variable", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
-  --fy-font-heading: "Geist Variable", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --fy-shadow: none;
+  --fy-pop: 0 0 0 1px var(--border);
+  --fy-on-primary: var(--bg-surface);
+  --fy-font: var(--font-product-sans);
+  --fy-font-heading: var(--font-product-sans);
   --fy-font-size: 15px;
   --fy-line-height: 1.5;
   --fy-line-height-ar: 1.6;
-  --fy-field-surface: #f5f7f5;
-  --fy-field-border: #849188;
-  --fy-card-radius: 20px;
-  --fy-dialog-radius: 22px;
-  --fy-control-radius: 14px;
-  --fy-pill-radius: 999px;
+  --fy-field-surface: var(--bg-canvas);
+  --fy-field-border: var(--border-subtle);
+  --fy-card-radius: var(--product-radius);
+  --fy-dialog-radius: var(--product-radius);
+  --fy-control-radius: var(--product-radius);
+  --fy-pill-radius: var(--product-radius);
   --fy-card-gap: 16px;
   --fy-card-padding: 20px;
-  --fy-warning-text: color-mix(in srgb, var(--fy-amber) 76%, #000);
+  --fy-warning-text: var(--mode-copilot-text);
   --fy-danger-text: color-mix(in srgb, var(--fy-rose) 78%, #000);
-  --fy-input-border: var(--fy-hatch);
+  --fy-input-border: var(--border-subtle);
   --fy-danger-border: color-mix(in srgb, var(--fy-rose) 35%, var(--card));
-  --fy-warning-border: color-mix(in srgb, var(--fy-amber) 35%, var(--card));
-  --fy-primary-fill: linear-gradient(180deg, var(--fy-700), var(--fy-950));
-  --fy-primary-hover: linear-gradient(180deg, var(--fy-600), var(--fy-800));
-  --fy-brand-fill: linear-gradient(135deg, var(--fy-800), var(--fy-950));
+  --fy-warning-border: var(--mode-copilot-border);
+  --fy-primary-fill: var(--brand-primary);
+  --fy-primary-hover: var(--brand-primary-hover);
+  --fy-brand-fill: var(--brand-primary);
 }
 
 /* Existing Astryx controls share the same palette and fonts. The library's
