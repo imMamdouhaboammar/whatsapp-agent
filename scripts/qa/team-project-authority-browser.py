@@ -13,6 +13,30 @@ def ensure(condition: object, detail: object = "assertion failed") -> None:
         raise AssertionError(detail)
 
 
+def confirm(page, button, accept: bool = True) -> None:
+    page.once("dialog", lambda d: d.accept() if accept else d.dismiss())
+    button.click()
+
+
+def verify_responsive_overflow(page, out_dir: str) -> None:
+    for width in [1440, 390, 320]:
+        page.set_viewport_size({"width": width, "height": 900 if width == 1440 else 740})
+        for lang in ["en", "ar"]:
+            page.locator(".wa-language-switch button").nth(0 if lang == "ar" else 1).click()
+            for i in range(6):
+                page.locator(".tc-nav button").nth(i).click()
+                page.wait_for_timeout(150)
+                result = page.locator(".tc-page").evaluate(
+                    'e=>({overflow:document.documentElement.scrollWidth>innerWidth||e.scrollWidth>e.clientWidth+1,active:e.querySelector("[aria-current=page]")?.textContent})'
+                )
+                print("MATRIX", width, lang, i, result, flush=True)
+                ensure(not result["overflow"], result)
+            page.screenshot(
+                path=os.path.join(out_dir, f"wa-team-authority-{width}-{lang}.jpg"),
+                quality=50,
+            )
+
+
 def main() -> None:
     url = sys.argv[1].rstrip("/")
     parsed = urlsplit(url)
@@ -64,10 +88,6 @@ def main() -> None:
         def tab(name: str) -> None:
             page.locator(".tc-nav").get_by_role("button", name=name, exact=True).click()
 
-        def confirm(button, accept: bool = True) -> None:
-            page.once("dialog", lambda d: d.accept() if accept else d.dismiss())
-            button.click()
-
         def receipts() -> dict[str, object]:
             return page.request.get(url + "/__team_qa_receipts").json()
 
@@ -84,7 +104,7 @@ def main() -> None:
         project.get_by_label("Enrollment role").fill("QA reviewer")
         project.get_by_role("button", name="Create enrollment request").click()
         expect(project.get_by_text("Pending consent", exact=True)).to_be_visible()
-        confirm(project.get_by_role("button", name="Cancel request", exact=True))
+        confirm(page, project.get_by_role("button", name="Cancel request", exact=True))
         expect(project.get_by_text("Canceled", exact=True)).to_be_visible()
         expect(project.get_by_text("Active enrollment", exact=True)).to_be_visible()
 
@@ -92,48 +112,33 @@ def main() -> None:
         expect(project.get_by_text("QA approval 0", exact=True)).to_be_visible()
         expect(project.get_by_text("QA approval 1", exact=True)).to_be_visible()
         rows = project.locator("li").filter(has_text="QA approval")
-        confirm(rows.first.get_by_role("button", name="Approve", exact=True), False)
+        confirm(page, rows.first.get_by_role("button", name="Approve", exact=True), False)
         ensure(all(x["resolution"] is None for x in receipts()["approvals"]))
-        confirm(rows.first.get_by_role("button", name="Approve", exact=True))
+        confirm(page, rows.first.get_by_role("button", name="Approve", exact=True))
         expect(rows).to_have_count(1)
-        confirm(rows.first.get_by_role("button", name="Reject", exact=True))
+        confirm(page, rows.first.get_by_role("button", name="Reject", exact=True))
         expect(project.get_by_text("No pending approvals.", exact=True)).to_be_visible()
         ensure(sorted(x["resolution"] for x in receipts()["approvals"]) == ["approved", "rejected"])
         ensure(receipts()["outbox"] == baseline)
 
         tab("Settings")
         expect(project.get_by_text("QA memory rule", exact=True)).to_be_visible()
-        confirm(project.get_by_role("button", name="Revoke", exact=True))
+        confirm(page, project.get_by_role("button", name="Revoke", exact=True))
         expect(project.get_by_text("No active memory records.", exact=True)).to_be_visible()
         project.get_by_role("button", name="Playbooks", exact=True).click()
         expect(project.get_by_text("qa-playbook", exact=True)).to_be_visible()
-        confirm(project.get_by_role("button", name="Revoke", exact=True))
+        confirm(page, project.get_by_role("button", name="Revoke", exact=True))
         expect(project.get_by_text("No published playbooks yet.", exact=True)).to_be_visible()
         project.get_by_role("button", name="Rooms", exact=True).click()
         expect(project.get_by_text("120363000000001@g.us", exact=False)).to_be_visible()
-        confirm(project.get_by_role("button", name="Reverify", exact=True))
+        confirm(page, project.get_by_role("button", name="Reverify", exact=True))
         expect(project.get_by_text("Change recorded.", exact=True)).to_be_visible()
-        confirm(project.get_by_role("button", name="Revoke", exact=True))
+        confirm(page, project.get_by_role("button", name="Revoke", exact=True))
         expect(project.get_by_text("revoked", exact=False)).to_be_visible()
         expect(project.get_by_role("button", name="Revoke", exact=True)).to_be_disabled()
         print("PROJECT DRAFT, ENROLLMENT METADATA, APPROVAL/REJECTION, MEMORY, PLAYBOOK AND ROOM FIXTURE PASS")
 
-        for width in [1440, 390, 320]:
-            page.set_viewport_size({"width": width, "height": 900 if width == 1440 else 740})
-            for lang in ["en", "ar"]:
-                page.locator(".wa-language-switch button").nth(0 if lang == "ar" else 1).click()
-                for i in range(6):
-                    page.locator(".tc-nav button").nth(i).click()
-                    page.wait_for_timeout(150)
-                    result = page.locator(".tc-page").evaluate(
-                        'e=>({overflow:document.documentElement.scrollWidth>innerWidth||e.scrollWidth>e.clientWidth+1,active:e.querySelector("[aria-current=page]")?.textContent})'
-                    )
-                    print("MATRIX", width, lang, i, result, flush=True)
-                    ensure(not result["overflow"], result)
-                page.screenshot(
-                    path=os.path.join(out_dir, f"wa-team-authority-{width}-{lang}.jpg"),
-                    quality=50,
-                )
+        verify_responsive_overflow(page, out_dir)
         b.close()
 
 

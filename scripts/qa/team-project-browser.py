@@ -5,6 +5,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+PROJECT_SECTION = ".tc-project-section"
+TASK_CREATED_EVENT = "task.created"
+
 
 def ensure(condition: object, detail: object = "assertion failed") -> None:
     if not condition:
@@ -46,7 +49,7 @@ def main() -> None:
         picker = page.get_by_label("Choose a project")
         expect(picker).to_be_visible()
         picker.select_option(index=1)
-        rows = page.locator(".tc-project-section tbody tr")
+        rows = page.locator(f"{PROJECT_SECTION} tbody tr")
         expect(rows).to_have_count(20)
         page.get_by_role("button", name="Overdue", exact=True).click()
         expect(page.get_by_text("No matching tasks.")).to_be_visible()
@@ -54,7 +57,7 @@ def main() -> None:
         expect(rows).to_have_count(20)
         page.get_by_role("button", name="Blocked", exact=True).click()
         expect(page.get_by_text("No matching tasks.")).to_be_visible()
-        page.locator(".tc-project-section").get_by_role("button", name="All", exact=True).click()
+        page.locator(PROJECT_SECTION).get_by_role("button", name="All", exact=True).click()
         page.route(
             "**/api/team-coordinator/v1/tasks/*?*",
             lambda r: r.fulfill(status=503, json={"error": "QA unavailable"}),
@@ -64,12 +67,12 @@ def main() -> None:
         page.unroute("**/api/team-coordinator/v1/tasks/*?*")
         page.get_by_role("button", name="Retry details").click()
         expect(page.get_by_text("Recorded Evidence", exact=True)).to_be_visible()
-        expect(page.get_by_text("task.created", exact=False)).to_be_visible()
-        page.locator(".tc-project-section").get_by_role("button", name="Close", exact=True).click()
+        expect(page.get_by_text(TASK_CREATED_EVENT, exact=False)).to_be_visible()
+        page.locator(PROJECT_SECTION).get_by_role("button", name="Close", exact=True).click()
         expect(page.get_by_text("Recorded Evidence", exact=True)).to_have_count(0)
-        page.locator(".tc-project-section").get_by_role("button", name="Next task page", exact=True).click()
+        page.locator(PROJECT_SECTION).get_by_role("button", name="Next task page", exact=True).click()
         expect(rows).to_have_count(1)
-        page.locator(".tc-project-section").get_by_role("button", name="First task page", exact=True).click()
+        page.locator(PROJECT_SECTION).get_by_role("button", name="First task page", exact=True).click()
         expect(rows).to_have_count(20)
 
         # Exercise real cursor navigation with a one-event page size to force pagination.
@@ -84,15 +87,15 @@ def main() -> None:
         page.route("**/api/team-coordinator/v1/tasks/*/timeline?*", limit_timeline)
         assigned = rows.filter(has_text="assigned")
         if assigned.count() == 0:
-            page.locator(".tc-project-section").get_by_role("button", name="Next task page", exact=True).click()
+            page.locator(PROJECT_SECTION).get_by_role("button", name="Next task page", exact=True).click()
             expect(rows).to_have_count(1)
         assigned.first.get_by_role("button").click()
-        expect(page.get_by_text("task.created", exact=False)).to_be_visible()
+        expect(page.get_by_text(TASK_CREATED_EVENT, exact=False)).to_be_visible()
         page.get_by_role("button", name="Next timeline page").click()
         expect(page.get_by_text("task.assigned", exact=False)).to_be_visible()
         expect(page.get_by_text("Timeline page 2", exact=True)).to_be_visible()
         page.get_by_role("button", name="First timeline page").click()
-        expect(page.get_by_text("task.created", exact=False)).to_be_visible()
+        expect(page.get_by_text(TASK_CREATED_EVENT, exact=False)).to_be_visible()
         page.unroute("**/api/team-coordinator/v1/tasks/*/timeline?*")
         print("TIMELINE CURSOR PASS")
 
