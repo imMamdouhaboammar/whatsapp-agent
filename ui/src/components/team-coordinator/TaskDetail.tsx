@@ -48,7 +48,7 @@ export function TaskDetail({ detail, timeline, onPause, onClose,onTimelinePage,t
 
       <div>
         <h4 className="text-sm font-medium">{tr('السجل الزمني', 'Timeline')}</h4>
-        {timelineLoading?<p role="status">{tr('جارٍ تحميل السجل…','Loading timeline…')}</p>:timelineFailed?<p role="alert">{tr('تعذر تحميل السجل.','Timeline unavailable.')}</p>:null}
+        {timelineLoading?<output className="block">{tr('جارٍ تحميل السجل…','Loading timeline…')}</output>:timelineFailed?<p role="alert">{tr('تعذر تحميل السجل.','Timeline unavailable.')}</p>:null}
         {!timelineLoading&&!timelineFailed&&(!timeline || timeline.events.length === 0) ? (
           <p className="text-sm text-[var(--wa-text-muted)]">{tr('لا توجد أحداث.', 'No timeline events.')}</p>
         ) : (

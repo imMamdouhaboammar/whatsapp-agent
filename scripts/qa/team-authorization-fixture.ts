@@ -23,9 +23,11 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
  if(path.startsWith('/__team_auth_fixture/')){
   if(req.headers.get('x-qa-token')!==token)return new Response(null,{status:403});
   if(path.endsWith('/restart')&&req.method==='POST'){await stop();ev=new FakeSocketEvents();agent=await createFableWhatsAppAgent(options);return Response.json({ok:true})}
-  if(path.endsWith('/connect')&&req.method==='POST'){await agent.whatsappClient!.start();await ev.emit('connection.update',{connection:'open'});return Response.json({ok:true})}
+  if(path.endsWith('/connect')&&req.method==='POST'){if(!agent.whatsappClient)return new Response(null,{status:500});await agent.whatsappClient.start();await ev.emit('connection.update',{connection:'open'});return Response.json({ok:true})}
   if(path.endsWith('/event')&&req.method==='POST'){
-   const data=await req.json() as {text:string};
+   const raw:unknown=await req.json();
+   if(typeof raw!=='object'||raw===null||!('text' in raw)||typeof raw.text!=='string')return new Response(null,{status:400});
+   const data={text:raw.text};
    if(!/^(TC-ID|TC-CONSENT [a-f0-9]{64} (GRANT|DECLINE)|TC-REVOKE [a-f0-9-]{36})$/.test(data.text))return new Response(null,{status:400});
    await ev.emit('messages.upsert',{type:'notify',messages:[{key:{id:crypto.randomUUID(),remoteJid:lid,fromMe:false,remoteJidAlt:phone},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:data.text}}]});
    return Response.json({ok:true});
@@ -39,7 +41,7 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
     return Response.json({objectiveId});
    }
    if(path.endsWith('/verify')&&req.method==='GET'){
-    return Response.json({requests:db.query('SELECT enrollment_id,status FROM tc_contact_enrollments').all(),enrollments:db.query('SELECT active,revision FROM tc_enrollments ORDER BY revision').all(),grants:db.query('SELECT revision,record_json FROM tc_grants ORDER BY revision').all().map((x:any)=>({revision:x.revision,revoked:JSON.parse(x.record_json).revokedAt!==null})),evidence:db.query('SELECT count(*) AS n FROM tc_contact_consent_evidence').get(),outbox:db.query('SELECT count(*) AS n FROM tc_outbox').get(),sends});
+    return Response.json({requests:db.query('SELECT enrollment_id,status FROM tc_contact_enrollments').all(),enrollments:db.query('SELECT active,revision FROM tc_enrollments ORDER BY revision').all(),grants:db.query<{revision:number;record_json:string},[]>('SELECT revision,record_json FROM tc_grants ORDER BY revision').all().map(x=>{const parsed:unknown=JSON.parse(x.record_json);const revokedAt=typeof parsed==='object'&&parsed!==null&&'revokedAt' in parsed?parsed.revokedAt:null;return {revision:x.revision,revoked:revokedAt!==null}}),evidence:db.query('SELECT count(*) AS n FROM tc_contact_consent_evidence').get(),outbox:db.query('SELECT count(*) AS n FROM tc_outbox').get(),sends});
    }
   }finally{db.close()}
   return new Response(null,{status:404});
@@ -47,4 +49,4 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
  return agent.app.fetch(req);
 }});
 console.log('FIXTURE_PORT='+server.port);
-process.once('SIGTERM',async()=>{server.stop(true);await stop();rmSync(dataDir,{recursive:true,force:true});process.exit(0)});
+process.once('SIGTERM',()=>{void (async()=>{await server.stop(true);await stop();rmSync(dataDir,{recursive:true,force:true});process.exit(0)})()});

@@ -10,7 +10,9 @@ interface Props {
 
 export function CoordinatorHostPanel({ contextReady, refreshKey, onProjectCreated }: Props) {
   const { tr } = useLocale();
-  const [status, setStatus] = useState<CoordinatorHostStatus | null>(null);
+  const requestKey = String(refreshKey);
+  const [statusState, setStatusState] = useState<{ key: string; status: CoordinatorHostStatus | null }>({ key: '', status: null });
+  const status = statusState.key === requestKey ? statusState.status : null;
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<'created' | 'failed' | null>(null);
@@ -20,14 +22,17 @@ export function CoordinatorHostPanel({ contextReady, refreshKey, onProjectCreate
 
   useEffect(() => {
     const controller = new AbortController();
-    setStatus(null);
-    void teamCoordinatorHostApi.status({ signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted) setStatus(value.state);
-    }).catch(() => {
-      if (!controller.signal.aborted) setStatus(null);
-    });
+    const run = async () => {
+      try {
+        const value = await teamCoordinatorHostApi.status({ signal: controller.signal });
+        if (!controller.signal.aborted) setStatusState({ key: requestKey, status: value.state });
+      } catch {
+        if (!controller.signal.aborted) setStatusState({ key: requestKey, status: null });
+      }
+    };
+    void run();
     return () => controller.abort();
-  }, [refreshKey]);
+  }, [requestKey]);
   useEffect(() => () => pending.current?.abort(), []);
 
   async function setup() {
@@ -36,7 +41,7 @@ export function CoordinatorHostPanel({ contextReady, refreshKey, onProjectCreate
     pending.current = controller; setBusy(true); setNotice(null);
     try {
       const result = await teamCoordinatorHostApi.setup({ signal: controller.signal });
-      if (!controller.signal.aborted) setStatus(result.state);
+      if (!controller.signal.aborted) setStatusState({ key: requestKey, status: result.state });
     } catch {
       if (!controller.signal.aborted) setNotice('failed');
     } finally {
@@ -86,12 +91,12 @@ export function CoordinatorHostPanel({ contextReady, refreshKey, onProjectCreate
           <button type="submit" disabled={busy || !isCoordinatorProjectName(name.trim())}>{labels.ready}</button>
         </form>
       ) : <>
-        <p role="status">{labels[status]}</p>
+        <output className="block">{labels[status]}</output>
         {status === 'setup_required' && <button type="button" disabled={busy} onClick={() => void setup()}>
           {tr('إعداد مساحة العمل', 'Set up workspace')}
         </button>}
       </>}
-      {notice === 'created' && <p role="status">{tr('تم إنشاء المشروع.', 'Project created.')}</p>}
+      {notice === 'created' && <output className="block">{tr('تم إنشاء المشروع.', 'Project created.')}</output>}
       {notice === 'failed' && <p role="alert">{tr('تعذر تأكيد العملية. حاول مرة أخرى.', 'Could not confirm the operation. Please retry.')}</p>}
     </section>
   );

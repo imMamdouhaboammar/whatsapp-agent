@@ -20,11 +20,14 @@ export interface DecisionQueueProps {
 export function DecisionQueue({ approvals, onDecide }: DecisionQueueProps) {
   const { language, direction, tr } = useLocale();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const lock=useRef(false);
   const [failed,setFailed]=useState(false);
   async function handle(item: PendingApprovalItem, decision: 'approve' | 'reject') {
-    if (lock.current || item.expiresAt<=Date.now()) return;
+    const currentNow = Date.now();
+    setNow(currentNow);
+    if (lock.current || item.expiresAt<=currentNow) return;
     if(!window.confirm(decision==='approve'?tr('اعتماد هذا النص بالضبط؟ لا يؤكد الاعتماد الإرسال.','Approve this exact text? Approval does not confirm delivery.'):tr('رفض هذا الطلب؟','Reject this request?')))return;
     lock.current=true;
     setFailed(false);
@@ -60,7 +63,7 @@ export function DecisionQueue({ approvals, onDecide }: DecisionQueueProps) {
                 <span>{tr('ينتهي:', 'Expires:')} {new Date(item.expiresAt).toISOString()}</span>
                 <button
                   type="button"
-                  disabled={busyId !== null || item.expiresAt<=Date.now()}
+                  disabled={busyId !== null || item.expiresAt<=now}
                   onClick={() => void handle(item, 'approve')}
                   className="min-h-11 rounded-md bg-[var(--wa-green-dark)] px-3 text-sm text-white"
                 >
@@ -68,7 +71,7 @@ export function DecisionQueue({ approvals, onDecide }: DecisionQueueProps) {
                 </button>
                 <button
                   type="button"
-                  disabled={busyId !== null || item.expiresAt<=Date.now()}
+                  disabled={busyId !== null || item.expiresAt<=now}
                   onClick={() => void handle(item, 'reject')}
                   className="min-h-11 rounded-md border border-[var(--wa-border)] px-3 text-sm"
                 >

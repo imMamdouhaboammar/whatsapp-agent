@@ -4,39 +4,88 @@ import {teamCoordinatorReadApi} from '../../api/team-coordinator';
 import {teamAuthorizationApi as api,grantActions,type GrantAction,type Grant,type Participant,type Readiness,type Inspection} from '../../api/team-authorization';
 
 const localDate=(time:number)=>{const d=new Date(time);return new Date(time-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
-const fresh=()=>({id:String(crypto.randomUUID()),revision:0,members:[] as string[],actions:[] as GrantAction[],purpose:'',max:5,start:localDate(Date.now()),end:localDate(Date.now()+86400000)});
+interface GrantForm{id:string;revision:number;members:string[];actions:GrantAction[];purpose:string;max:number;start:string;end:string}
+const fresh=():GrantForm=>({id:crypto.randomUUID(),revision:0,members:[],actions:[],purpose:'',max:5,start:localDate(Date.now()),end:localDate(Date.now()+86400000)});
+const toggle=<T,>(values:T[],value:T)=>values.includes(value)?values.filter(x=>x!==value):[...values,value];
 export function ProjectGrantAvailability({projectId}:{projectId:string}){
  const {tr}=useLocale();
  const [ready,setReady]=useState<Readiness|null>(null),[objectives,setObjectives]=useState<string[]>([]),[objective,setObjective]=useState('');
- const [participants,setParticipants]=useState<Participant[]>([]),[grants,setGrants]=useState<Grant[]>([]),[policy,setPolicy]=useState<number|null>(null);
- const [objectiveCursor,setObjectiveCursor]=useState<string|null>(null),[participantCursor,setParticipantCursor]=useState<string|null>(null),[grantCursor,setGrantCursor]=useState<string|null>(null);
+ const [participants,setParticipants]=useState<Participant[]>([]),[now,setNow]=useState(()=>Date.now());
+ const [objectiveCursor,setObjectiveCursor]=useState<string|null>(null),[participantCursor,setParticipantCursor]=useState<string|null>(null);
  const [form,setForm]=useState(fresh),[revision,setRevision]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [history,setHistory]=useState<{grant:Grant;items:Grant[];nextCursor:number|null}|null>(null),[inspection,setInspection]=useState<{grantId:string;value:Inspection}|null>(null);
+ const loadKey=`${projectId}:${revision}`;
+ const grantKey=`${projectId}:${objective}:${revision}`;
+ const [grantsState,setGrantsState]=useState<{
+  key:string;grants:Grant[];grantCursor:string|null;policy:number|null;
+  history:{grant:Grant;items:Grant[];nextCursor:number|null}|null;
+  inspection:{grantId:string;value:Inspection}|null;
+ }>({key:'',grants:[],grantCursor:null,policy:null,history:null,inspection:null});
+ const currentGrants=grantsState.key===grantKey?grantsState:null;
+ const grants=currentGrants?.grants??[];
+ const grantCursor=currentGrants?.grantCursor??null;
+ const policy=currentGrants?.policy??null;
+ const history=currentGrants?.history??null;
+ const inspection=currentGrants?.inspection??null;
  const operation=useRef<AbortController|null>(null);
  useEffect(()=>()=>operation.current?.abort(),[]);
  useEffect(()=>{
-  const c=new AbortController();setError('');
-  void api.readiness(projectId,c.signal).then(v=>{if(!c.signal.aborted)setReady(v)}).catch(()=>{if(!c.signal.aborted)setReady(null)});
-  void teamCoordinatorReadApi.listObjectives(projectId,{signal:c.signal}).then(v=>{if(!c.signal.aborted){setObjectives(v.objectives.map(x=>x.id));setObjectiveCursor(v.nextCursor)}}).catch(()=>{if(!c.signal.aborted)setError('objectives')});
-  void api.participants(projectId,undefined,c.signal).then(v=>{if(!c.signal.aborted){setParticipants(v.items);setParticipantCursor(v.nextCursor)}}).catch(()=>{if(!c.signal.aborted){setParticipants([]);setParticipantCursor(null)}});
+  if(!loadKey)return undefined;
+  const c=new AbortController();
+  const loadReadiness=async()=>{
+   try{
+    const v=await api.readiness(projectId,c.signal);
+    if(!c.signal.aborted)setReady(v);
+   }catch{
+    if(!c.signal.aborted)setReady(null);
+   }
+  };
+  const loadObjectives=async()=>{
+   try{
+    const v=await teamCoordinatorReadApi.listObjectives(projectId,{signal:c.signal});
+    if(!c.signal.aborted){setObjectives(v.objectives.map(x=>x.id));setObjectiveCursor(v.nextCursor);}
+   }catch{
+    if(!c.signal.aborted)setError('objectives');
+   }
+  };
+  const loadParticipants=async()=>{
+   try{
+    const v=await api.participants(projectId,undefined,c.signal);
+    if(!c.signal.aborted){setParticipants(v.items);setParticipantCursor(v.nextCursor);}
+   }catch{
+    if(!c.signal.aborted){setParticipants([]);setParticipantCursor(null);}
+   }
+  };
+  void loadReadiness();
+  void loadObjectives();
+  void loadParticipants();
   return ()=>c.abort();
- },[projectId,revision]);
+ },[projectId,loadKey]);
  useEffect(()=>{
-  const c=new AbortController();setGrants([]);setPolicy(null);setHistory(null);setInspection(null);
-  if(objective)void api.grants(projectId,objective,undefined,c.signal).then(v=>{if(!c.signal.aborted){setGrants(v.items);setGrantCursor(v.nextCursor);setPolicy(v.currentPolicyRevision)}}).catch(()=>{if(!c.signal.aborted)setError('grants')});
+  if(!objective)return undefined;
+  const c=new AbortController();
+  const run=async()=>{
+   try{
+    const v=await api.grants(projectId,objective,undefined,c.signal);
+    if(!c.signal.aborted){
+     setGrantsState({key:grantKey,grants:v.items,grantCursor:v.nextCursor,policy:v.currentPolicyRevision,history:null,inspection:null});
+    }
+   }catch{
+    if(!c.signal.aborted)setError('grants');
+   }
+  };
+  void run();
   return ()=>c.abort();
- },[projectId,objective,revision]);
+ },[projectId,objective,grantKey]);
  const act=async(fn:(s:AbortSignal)=>Promise<void>)=>{
   if(operation.current)return;
   const c=new AbortController();operation.current=c;setBusy(true);setError('');setNotice('');
   try{await fn(c.signal)}catch(e){if(!c.signal.aborted)setError(e instanceof Error&&'status' in e&&e.status===409?'conflict':'request')}
   finally{if(operation.current===c){operation.current=null;if(!c.signal.aborted)setBusy(false)}}
  };
- const refresh=()=>setRevision(n=>n+1);
- const update=<K extends keyof typeof form>(key:K,value:typeof form[K])=>setForm(f=>({...f,[key]:value}));
- const toggle=<T,>(values:T[],value:T)=>values.includes(value)?values.filter(x=>x!==value):[...values,value];
+ const refresh=()=>{setError('');setNow(Date.now());setRevision(n=>n+1)};
+ const update=<K extends keyof typeof form>(key:K,value:typeof form[K])=>{setNow(Date.now());setForm(f=>({...f,[key]:value}))};
  const start=new Date(form.start).getTime(),end=new Date(form.end).getTime();
- const valid=ready?.grants==='ready'&&policy!==null&&!!objective&&form.members.length>0&&form.members.every(id=>participants.some(p=>p.memberId===id&&p.eligible))&&form.actions.length>0&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(form.purpose)&&Number.isInteger(form.max)&&form.max>=1&&form.max<=100&&Number.isFinite(start)&&Number.isFinite(end)&&start<end&&end>Date.now();
+ const valid=ready?.grants==='ready'&&policy!==null&&!!objective&&form.members.length>0&&form.members.every(id=>participants.some(p=>p.memberId===id&&p.eligible))&&form.actions.length>0&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(form.purpose)&&Number.isInteger(form.max)&&form.max>=1&&form.max<=100&&Number.isFinite(start)&&Number.isFinite(end)&&start<end&&end>now;
  const submit=(e:FormEvent)=>{e.preventDefault();if(!valid||policy===null)return;void act(async signal=>{
   const g=await api.save({projectId,objectiveId:objective,grantId:form.id,expectedRevision:form.revision,memberIds:form.members,actions:form.actions,purpose:form.purpose,mode:'shadow',maxActions:form.max,startsAt:start,endsAt:end,policyRevision:policy,approvedInstructionIds:[]},signal);
   if(signal.aborted)return;setForm(fresh());setNotice(g.revision===1?'created':'updated');refresh();
@@ -55,11 +104,11 @@ export function ProjectGrantAvailability({projectId}:{projectId:string}){
  }[value]??value);
  return <section className="tc-section tc-auth-editor flex flex-col gap-3">
   <div className="tc-executive-toolbar"><h3>{tr('صلاحيات التنفيذ','Permission grants')}</h3><button type="button" className="tc-secondary" disabled={busy} onClick={refresh}>{tr('تحديث الصلاحيات','Refresh grants')}</button></div>
-  <p className="tc-state" role="status">{ready?.grants==='ready'?tr('إدارة صلاحيات المراجعة متاحة. الإرسال معطل.','Shadow grant management ready. Live delivery disabled.'):tr('إدارة الصلاحيات غير متاحة للإنشاء حاليًا.','Grant management unavailable for creation.')} {ready&&<span> ({ready.provider}, {ready.policy})</span>}</p>
+  <output className="tc-state block">{ready?.grants==='ready'?tr('إدارة صلاحيات المراجعة متاحة. الإرسال معطل.','Shadow grant management ready. Live delivery disabled.'):tr('إدارة الصلاحيات غير متاحة للإنشاء حاليًا.','Grant management unavailable for creation.')} {ready&&<span> ({ready.provider}, {ready.policy})</span>}</output>
   {ready?.provider==='binding_required'&&<button className="tc-secondary self-start" disabled={busy} onClick={()=>{if(window.confirm(tr('ربط حساب واتساب المتصل بهذه المساحة؟','Bind the currently connected WhatsApp account to this workspace?')))void act(async s=>{await api.bind(s);refresh()})}}>{tr('ربط حساب واتساب','Bind WhatsApp account')}</button>}
   {ready?.policy==='policy_unavailable'&&<button className="tc-secondary self-start" disabled={busy} onClick={()=>{if(window.confirm(tr('إنشاء سياسة المراجعة فقط؟','Initialize shadow-only policy?')))void act(async s=>{await api.policy(projectId,0,s);refresh()})}}>{tr('تهيئة سياسة المراجعة','Initialize shadow policy')}</button>}
   {error&&<p role="alert" className="tc-danger">{error==='conflict'?tr('تغيرت البيانات أو الصلاحية. حدّث القائمة قبل إعادة المحاولة.','State changed or authorization denied. Refresh before retrying.'):tr('تعذر إكمال الطلب. لم يتم تأكيد التغيير.','Request could not be completed. No change confirmed.')}</p>}
-  {notice&&<p role="status">{notice==='created'?tr('تم إنشاء الصلاحية.','Grant created.'):notice==='updated'?tr('تم تعديل الصلاحية.','Grant revised.'):tr('تم إلغاء الصلاحية.','Grant revoked.')}</p>}
+  {notice&&<output className="block">{notice==='created'?tr('تم إنشاء الصلاحية.','Grant created.'):notice==='updated'?tr('تم تعديل الصلاحية.','Grant revised.'):tr('تم إلغاء الصلاحية.','Grant revoked.')}</output>}
   <label className="tc-auth-field">{tr('الهدف','Objective scope')}<select value={objective} disabled={busy} onChange={e=>{setObjective(e.target.value);setForm(fresh())}}><option value="">{tr('اختر هدفًا','Select objective')}</option>{objectives.map(id=><option key={id} value={id}>{id}</option>)}</select></label>
   {objectiveCursor&&<button className="tc-secondary self-start" disabled={busy} onClick={()=>void act(async s=>{const v=await teamCoordinatorReadApi.listObjectives(projectId,{after:objectiveCursor,signal:s});setObjectives(a=>[...new Set([...a,...v.objectives.map(x=>x.id)])]);setObjectiveCursor(v.nextCursor)})}>{tr('أهداف أخرى','More objectives')}</button>}
   {objectives.length===0&&<p className="text-sm">{tr('لا توجد أهداف مسجلة. لا يمكن إنشاء صلاحية دون هدف.','No objective records. A grant requires an existing objective.')}</p>}
@@ -91,14 +140,14 @@ export function ProjectGrantAvailability({projectId}:{projectId:string}){
     <p>{g.actions.join(', ')} · {g.maxActions} · {new Date(g.endsAt).toLocaleString()}</p>
     <div className="tc-executive-toolbar">
      <button type="button" className="tc-secondary" disabled={busy||g.revokedAt!==null||g.mode!=='shadow'||g.approvedInstructionIds.length!==0||ready?.grants!=='ready'} onClick={()=>setForm({id:g.grantId,revision:g.revision,members:g.memberIds,actions:g.actions,purpose:g.purpose,max:g.maxActions,start:localDate(g.startsAt),end:localDate(g.endsAt)})}>{tr('تعديل','Edit')}</button>
-     <button type="button" className="tc-secondary" disabled={busy} onClick={()=>void act(async s=>{const v=await api.history(g,undefined,s);setHistory({grant:g,...v})})}>{tr('الإصدارات','History')}</button>
-     <button type="button" className="tc-secondary" disabled={busy} onClick={()=>void act(async s=>{const value=await api.inspect(g,s);setInspection({grantId:g.grantId,value})})}>{tr('فحص الصلاحية','Inspect eligibility')}</button>
+     <button type="button" className="tc-secondary" disabled={busy} onClick={()=>void act(async s=>{const v=await api.history(g,undefined,s);setGrantsState(prev=>({...prev,key:grantKey,history:{grant:g,...v}}))})}>{tr('الإصدارات','History')}</button>
+     <button type="button" className="tc-secondary" disabled={busy} onClick={()=>void act(async s=>{const value=await api.inspect(g,s);setGrantsState(prev=>({...prev,key:grantKey,inspection:{grantId:g.grantId,value}}))})}>{tr('فحص الصلاحية','Inspect eligibility')}</button>
      <button type="button" className="tc-secondary" disabled={busy||g.revokedAt!==null} onClick={()=>{if(window.confirm(tr('إلغاء هذه الصلاحية؟','Revoke this grant?')))void act(async s=>{await api.revoke(g,s);setNotice('revoked');refresh()})}}>{tr('إلغاء الصلاحية','Revoke grant')}</button>
     </div>
-    {inspection?.grantId===g.grantId&&<p role="status">{tr('التنفيذ غير مسموح','Execution denied')}: {reason(inspection.value.reason)}</p>}
-    {history?.grant.grantId===g.grantId&&<div><h5>{tr('سجل الإصدارات','Revision history')}</h5><ul>{history.items.map(h=><li key={h.revision}>{tr('الإصدار','Revision')} {h.revision} · {h.purpose} · {h.maxActions} {h.revokedAt!==null?tr('ملغاة','Revoked'):''}</li>)}</ul>{history.nextCursor!==null&&<button type="button" className="tc-secondary" disabled={busy} onClick={()=>void act(async s=>{const v=await api.history(g,history.nextCursor!,s);setHistory({...history,items:[...history.items,...v.items],nextCursor:v.nextCursor})})}>{tr('إصدارات أخرى','More revisions')}</button>}</div>}
+    {inspection?.grantId===g.grantId&&<output className="block">{tr('التنفيذ غير مسموح','Execution denied')}: {reason(inspection.value.reason)}</output>}
+    {history?.grant.grantId===g.grantId&&<div><h5>{tr('سجل الإصدارات','Revision history')}</h5><ul>{history.items.map(h=><li key={h.revision}>{tr('الإصدار','Revision')} {h.revision} · {h.purpose} · {h.maxActions} {h.revokedAt!==null?tr('ملغاة','Revoked'):''}</li>)}</ul>{history.nextCursor!==null&&<button type="button" className="tc-secondary" disabled={busy} onClick={()=>{const next=history.nextCursor;if(next!==null)void act(async s=>{const v=await api.history(g,next,s);setGrantsState(prev=>prev.history?({...prev,key:grantKey,history:{...prev.history,items:[...prev.history.items,...v.items],nextCursor:v.nextCursor}}):prev)})}}>{tr('إصدارات أخرى','More revisions')}</button>}</div>}
    </article>)}
-   {grantCursor&&<button type="button" className="tc-secondary self-start" disabled={busy} onClick={()=>void act(async s=>{const v=await api.grants(projectId,objective,grantCursor,s);setGrants(a=>[...a,...v.items]);setGrantCursor(v.nextCursor)})}>{tr('صلاحيات أخرى','More grants')}</button>}
+   {grantCursor&&<button type="button" className="tc-secondary self-start" disabled={busy} onClick={()=>void act(async s=>{const v=await api.grants(projectId,objective,grantCursor,s);setGrantsState(prev=>({...prev,key:grantKey,grants:[...prev.grants,...v.items],grantCursor:v.nextCursor}))})}>{tr('صلاحيات أخرى','More grants')}</button>}
   </>}
  </section>;
 }

@@ -5,6 +5,7 @@ type Item={enrollmentId:string;projectId:string;displayName:string;e164:string;r
 type Page={items:Item[];nextCursor:string|null};
 const base='/api/team-coordinator/v1/enrollment-requests';
 const object=(v:unknown):v is Record<string,unknown>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
+const isValidTimeZone=(timeZone:string)=>{try{const fmt=new Intl.DateTimeFormat('en',{timeZone});return Boolean(fmt&&timeZone.trim())}catch{return false}};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
 const item=(v:unknown,projectId:string):v is Item=>object(v)&&uuid(v.enrollmentId)&&v.projectId===projectId&&typeof v.displayName==='string'&&typeof v.e164==='string'&&typeof v.role==='string'&&typeof v.zone==='string'&&['pending_consent','enrolled','declined','revoked'].includes(String(v.status));
 async function request(url:string,init:RequestInit):Promise<unknown>{
@@ -15,23 +16,35 @@ async function request(url:string,init:RequestInit):Promise<unknown>{
 }
 export function EnrollmentRequests({projectId}:{projectId:string}){
  const {tr}=useLocale();
- const [page,setPage]=useState<Page|null>(null),[cursor,setCursor]=useState<string|undefined>();
- const [revision,setRevision]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [cursor,setCursor]=useState<string|undefined>();
+ const [revision,setRevision]=useState(0),[mutationError,setMutationError]=useState(''),[notice,setNotice]=useState('');
+ const requestKey=`${projectId}:${cursor??''}:${revision}`;
+ const [pageState,setPageState]=useState<{key:string;page:Page|null;loadError:boolean}>({key:'',page:null,loadError:false});
+ const currentPage=pageState.key===requestKey?pageState:null;
+ const page=currentPage?.page??null;
+ const error=mutationError||(currentPage?.loadError?'load':'');
+ const setError=(next:string)=>setMutationError(next);
  const [name,setName]=useState(''),[phone,setPhone]=useState(''),[role,setRole]=useState(''),[zone,setZone]=useState('UTC'),[busy,setBusy]=useState(false);
  const [challenge,setChallenge]=useState<{id:string;value:Challenge}|null>(null);
  const lock=useRef<AbortController|null>(null);
  useEffect(()=>()=>lock.current?.abort(),[]);
  useEffect(()=>{
-  const c=new AbortController();setPage(null);setError('');
+  const c=new AbortController();
   const q=new URLSearchParams({projectId});if(cursor)q.set('after',cursor);
-  void request(base+'?'+q,{signal:c.signal}).then(v=>{
-   if(c.signal.aborted)return;
-   if(!object(v)||!Array.isArray(v.items)||v.items.length>20||!v.items.every(x=>item(x,projectId))||(v.nextCursor!==null&&!uuid(v.nextCursor)))throw Error('Invalid page');
-   setPage({items:v.items,nextCursor:v.nextCursor});
-  }).catch(()=>{if(!c.signal.aborted)setError('load')});
+  const run=async()=>{
+   try{
+    const v=await request(base+'?'+q,{signal:c.signal});
+    if(c.signal.aborted)return;
+    if(!object(v)||!Array.isArray(v.items)||v.items.length>20||!v.items.every(x=>item(x,projectId))||(v.nextCursor!==null&&!uuid(v.nextCursor)))throw Error('Invalid page');
+    setPageState({key:requestKey,page:{items:v.items,nextCursor:v.nextCursor},loadError:false});
+   }catch{
+    if(!c.signal.aborted)setPageState({key:requestKey,page:null,loadError:true});
+   }
+  };
+  void run();
   return ()=>c.abort();
- },[projectId,cursor,revision]);
- let validZone=false;try{new Intl.DateTimeFormat('en',{timeZone:zone});validZone=!!zone.trim()}catch{/* invalid */}
+ },[projectId,cursor,requestKey]);
+ const validZone=isValidTimeZone(zone);
  const valid=!!name.trim()&&/^\+[1-9]\d{7,14}$/.test(phone.trim())&&!!role.trim()&&validZone;
  const mutate=async(action:'create'|'cancel',id?:string)=>{
   if(lock.current||!page||(action==='create'&&!valid))return;
@@ -59,7 +72,7 @@ export function EnrollmentRequests({projectId}:{projectId:string}){
  return <section className="tc-section flex flex-col gap-3">
   <h3>{tr('طلبات تسجيل أعضاء المشروع','Project enrollment requests')}</h3>
   <p className="text-sm text-[var(--text-muted)]">{tr('الطلب لا يمنح صلاحية الإرسال ولا يرسل دعوة. يجب التحقق من الموافقة بشكل مستقل.','A request does not grant sending permission or send an invitation. Consent must be verified separately.')}</p>
-  {notice&&<p role="status">{notice==='create'?tr('تم حفظ طلب بانتظار الموافقة.','Pending consent request recorded.'):tr('تم إلغاء الطلب.','Enrollment request canceled.')}</p>}
+  {notice&&<output className="block">{notice==='create'?tr('تم حفظ طلب بانتظار الموافقة.','Pending consent request recorded.'):tr('تم إلغاء الطلب.','Enrollment request canceled.')}</output>}
   {error&&<p role="alert" className="tc-danger">{error==='load'?tr('خدمة التسجيل غير متاحة.','Enrollment service unavailable.'):error==='identity'?tr('اطلب من المشارك إرسال TC-ID إلى حساب واتساب المرتبط أولًا.','Ask the participant to send TC-ID to the bound WhatsApp account first.'):error==='conflict'?tr('الطلب موجود بالفعل أو لم يعد معلقًا.','Request already exists or is no longer pending.'):tr('تعذر تأكيد الإجراء.','Could not confirm the action.')}</p>}
   <button type="button" className="tc-secondary self-start" disabled={busy||(!page&&!error)} onClick={()=>setRevision(n=>n+1)}>{tr('تحديث الطلبات','Refresh requests')}</button>
   {page&&<>

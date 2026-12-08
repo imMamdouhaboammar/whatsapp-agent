@@ -77,7 +77,7 @@ const timelineResponse = exact({
 const objectiveResponse = exact({ objectives: boundedArray(exact({ id: uuid }), LIMIT), nextCursor: nullable(uuid) });
 export const isCoordinatorProjectName: ResponseContract<string> = (value): value is string =>
   typeof value === 'string' && value === value.trim() && value.length >= 1 && value.length <= 100
-  && !/[\u0000-\u001f\u007f]/.test(value);
+  && !Array.from(value).some(ch => { const code = ch.charCodeAt(0); return code <= 0x1f || code === 0x7f; });
 const namedProject = exact({ id: uuid, name: isCoordinatorProjectName });
 const legacyProject = exact({ id: uuid });
 const catalogProject: ResponseContract<{ id: string; name?: string }> = (value): value is { id: string; name?: string } =>
