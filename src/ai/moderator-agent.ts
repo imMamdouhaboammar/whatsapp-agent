@@ -23,8 +23,10 @@ import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
 import { evaluateSpontaneousReaction } from '../domain/whatsapp-rhythm';
-import type { McpClientManager } from '../mcp/client-manager';
+import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
+import type { ToolRegistry } from '../agent/tools';
+import { planRetrievalIntent } from './retrieval-intent-planner';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -92,6 +94,7 @@ export class ModeratorAgent {
   private worldModel?: JepaWorldModel;
   private dignityGuardian: DignityGuardian;
   private mcpClientManager?: McpClientManager;
+  private toolRegistry?: ToolRegistry;
   private brandId?: string;
   private now: () => number;
   private timezone: string;
@@ -109,6 +112,7 @@ export class ModeratorAgent {
       worldModel?: JepaWorldModel;
       dignityGuardian?: DignityGuardian;
       mcpClientManager?: McpClientManager;
+      toolRegistry?: ToolRegistry;
       brandId?: string;
       now?: () => number;
       timezone?: string;
@@ -129,6 +133,7 @@ export class ModeratorAgent {
     this.worldModel = options.worldModel;
     this.dignityGuardian = options.dignityGuardian ?? new DignityGuardian();
     this.mcpClientManager = options.mcpClientManager;
+    this.toolRegistry = options.toolRegistry;
     this.brandId = options.brandId;
     this.now = options.now ?? Date.now;
     this.timezone = options.timezone ?? process.env.AGENT_TIMEZONE ?? 'system';
@@ -319,13 +324,20 @@ ${factsList}
 ${commitmentsList}\n`;
     }
 
-    // Fetch contact explicit memories
-    const explicitMemories = this.memoryStore.getContactMemories('default', message.chatId);
+    // Turn Intent & Retrieval Planner (skips heavy memory/graph queries on trivial greetings/acks)
+    const retrievalPlan = planRetrievalIntent(inboundText, {
+      hasQuotedReply: Boolean(message.quotedMessage || message.replyToId)
+    });
+
+    // Fetch contact explicit memories only when retrieval is warranted
+    const explicitMemories = retrievalPlan.shouldRetrieve
+      ? this.memoryStore.getContactMemories('default', message.chatId)
+      : [];
     const memoryContext = formatMemoriesForPrompt(explicitMemories);
     const memoryPrompt = memoryContext ? `\n📌 ${memoryContext}\n` : '';
 
     // Zero-LLM Hybrid Enterprise Memory retrieval (Arabic-normalized BM25+ & Knowledge Graph)
-    const enterpriseResults = inboundText
+    const enterpriseResults = retrievalPlan.shouldRetrieve && inboundText
       ? await this.memoryStore.searchEnterpriseMemory({
           brandId: 'default',
           scope: 'contact',
@@ -334,15 +346,35 @@ ${commitmentsList}\n`;
           limit: 8
         })
       : [];
-    const graphNeighbors = inboundText
+    const graphNeighbors = retrievalPlan.shouldRetrieve && inboundText
       ? this.memoryStore.getMemoryGraphNeighbors('default', message.chatId, inboundText, 2, 15)
       : undefined;
-    const enterpriseContext = this.memoryStore.getEnterpriseMemoryStore().formatForPrompt(enterpriseResults, graphNeighbors);
+    const enterpriseContext = enterpriseResults.length > 0 || graphNeighbors
+      ? this.memoryStore.getEnterpriseMemoryStore().formatForPrompt(enterpriseResults, graphNeighbors)
+      : '';
     const enterprisePrompt = enterpriseContext ? `\n📌 ${enterpriseContext}\n` : '';
-    const bounded1Hop = formatBounded1HopContext(
-      this.memoryStore.getBounded1HopContext(message.chatId, { maxMessages: 10, maxFacts: 3 })
-    );
+    const bounded1Hop = retrievalPlan.shouldRetrieve
+      ? formatBounded1HopContext(
+          this.memoryStore.getBounded1HopContext(message.chatId, { maxMessages: 10, maxFacts: 3 })
+        )
+      : '';
     const graph1HopPrompt = bounded1Hop ? `\n📌 ${bounded1Hop}\n` : '';
+
+    // Recall proven Agent Evolution experiences (L0/L1 hints) when substantive retrieval is active
+    let experiencePrompt = '';
+    if (retrievalPlan.shouldRetrieve && inboundText) {
+      const recalledExperiences = this.memoryStore.getExperienceLedger().recallExperiences({
+        brandId: this.brandId,
+        query: inboundText,
+        limit: 2,
+      });
+      if (recalledExperiences.length > 0) {
+        const lines = recalledExperiences.map(
+          (item) => `- [${item.record.uri}] (${Math.round(item.record.outcomes.successRate * 100)}% success): ${item.record.abstractL0}`
+        );
+        experiencePrompt = `\n📌 خبرات وتجارب سابقة مثبتة (Proven Experiences - L0):\n${lines.join('\n')}\n`;
+      }
+    }
 
     // Detect or update conversation style
     const detectedStyle = detectConversationStyle(inboundText);
@@ -384,6 +416,7 @@ ${dossierPrompt}
 ${memoryPrompt}
 ${enterprisePrompt}
 ${graph1HopPrompt}
+${experiencePrompt}
 ${notebookPrompt}
 ${dynamicsPrompt}
 
@@ -422,9 +455,22 @@ ${message.text || message.transcription || `[${message.type}]`}
 
     let parsedDecision: AgentDecision;
 
-    const externalTools = agentMode !== 'human' && this.mcpClientManager
+    const mcpTools = agentMode !== 'human' && this.mcpClientManager
       ? this.mcpClientManager.listAvailableTools(this.brandId)
       : [];
+    const harnessTools: DiscoveredMcpTool[] = agentMode !== 'human' && this.toolRegistry
+      ? this.toolRegistry.listManifests(this.brandId ?? 'default').map((t) => ({
+          namespacedName: t.name,
+          serverName: 'harness',
+          rawToolName: t.name,
+          description: t.description,
+          inputSchema: { ...(t.parameters ?? { type: 'OBJECT', properties: {} }) },
+          risk: t.kind === 'read' ? 'readOnly' : 'mutating',
+          requiresHumanApproval: t.kind === 'write'
+        }))
+      : [];
+    const harnessToolNames = new Set(harnessTools.map((t) => t.namespacedName));
+    const externalTools = [...mcpTools, ...harnessTools];
 
     // Route inbound turn with optional external Jev router, then orchestrate local model selection
     let jevDecision: RoutingDecision | undefined;
@@ -457,10 +503,38 @@ ${message.text || message.transcription || `[${message.type}]`}
         ? { thinkingLevel: orchestration.thinkingLevel }
         : undefined;
 
-      if (externalTools.length > 0 && this.mcpClientManager) {
+      if (externalTools.length > 0 && (this.mcpClientManager || this.toolRegistry)) {
+        const registry = this.toolRegistry;
+        const mcp = this.mcpClientManager;
+        const resolvedBrandId = this.brandId ?? 'default';
+        let toolCallSeq = 0;
         const loopResult = await executeGeminiToolLoop({
           gemini: this.gemini,
-          mcpManager: this.mcpClientManager,
+          mcpManager: {
+            callTool: async (namespacedName, args, callerCtx) => {
+              if (registry && harnessToolNames.has(namespacedName)) {
+                const startedAt = Date.now();
+                toolCallSeq += 1;
+                const result = await registry.run({
+                  brandId: callerCtx?.brandId ?? resolvedBrandId,
+                  toolName: namespacedName,
+                  workflowId: `chat:${message.chatId}:${message.id}`,
+                  idempotencyKey: `${message.id}:${toolCallSeq}:${namespacedName}`,
+                  input: args
+                });
+                return {
+                  ok: result.status === 'confirmed',
+                  content: result.output !== undefined ? JSON.stringify(result.output) : undefined,
+                  error: result.status === 'confirmed' ? undefined : (result.reason ?? `Tool status: ${result.status}`),
+                  durationMs: Date.now() - startedAt
+                };
+              }
+              if (!mcp) {
+                return { ok: false, content: null, error: `Tool '${namespacedName}' is unavailable`, durationMs: 0 };
+              }
+              return mcp.callTool(namespacedName, args, callerCtx);
+            }
+          },
           tools: externalTools,
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           agentMode,
@@ -670,17 +744,21 @@ ${message.text || message.transcription || `[${message.type}]`}
           commitments: parsedDecision.extractedCommitments,
           stage: parsedDecision.contactStage
         });
-        if (Array.isArray(parsedDecision.extractedFacts)) {
-          for (const fact of parsedDecision.extractedFacts.slice(0, 10)) {
-            await this.memoryStore.consolidateMemory({
-              brandId: 'default',
-              scope: 'contact',
+        if (Array.isArray(parsedDecision.extractedFacts) && parsedDecision.extractedFacts.length > 0) {
+          await this.memoryStore.consolidateMemoryBatch(
+            parsedDecision.extractedFacts.slice(0, 10).map((fact) => ({
+              brandId: this.brandId,
+              scope: 'contact' as const,
               scopeId: message.chatId,
+              actorId: message.senderName ?? message.chatId,
+              role: message.isFromMe ? 'assistant' : 'user',
               text: fact,
-              category: 'fact',
+              category: 'fact' as const,
               sourceMessageId: message.id
-            }).catch(() => {});
-          }
+            }))
+          ).catch((err: unknown) => {
+            console.warn('[ModeratorAgent] consolidateMemoryBatch failed:', err instanceof Error ? err.message : String(err));
+          });
         }
       }
       }

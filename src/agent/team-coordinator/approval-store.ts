@@ -158,6 +158,29 @@ export class TeamApprovalStore {
     });
   }
 
+  /** Bounded catalog of exact, currently reviewable proposals. Cursor scans candidates, not merely visible results. */
+  listPendingPreviews(actor: TeamPrincipal, projectId: string, now: number, after: string | undefined, limit: number,
+    canRead: (db: Database) => boolean,
+    resolve: (approvalId: string, db: Database) => { input: TeamTextInput; runtime: Omit<TeamPolicyRuntime, 'now'> } | undefined) {
+    if (actor.role !== 'owner' || !this.policyStore.isTrustedPrincipal(actor) || !isTeamCoordinatorId(projectId)
+      || !isEpochMillis(now) || (after !== undefined && !isTeamCoordinatorId(after))
+      || !Number.isInteger(limit) || limit < 1 || limit > 20) return undefined;
+    return sqliteTransaction(this.db, 'deferred', () => {
+      if (!Object.is(canRead(this.db), true) || !this.db.query('SELECT 1 FROM tc_projects WHERE workspace_id=? AND project_id=?').get(actor.workspaceId, projectId)) return undefined;
+      const rows = this.db.query<{approval_id:string; task_id:string}, [string,string,string,number,number,number]>(`
+        SELECT approval_id,task_id FROM tc_approvals
+        WHERE workspace_id=? AND project_id=? AND approval_id>? AND resolution IS NULL
+          AND revoked_at IS NULL AND proposed_at<=? AND expires_at>?
+        ORDER BY approval_id LIMIT ?
+      `).all(actor.workspaceId, projectId, after ?? '', now, now, limit + 1);
+      const items = rows.slice(0, limit).flatMap(row => {
+        const preview = this.readPendingPreview(actor, projectId, row.approval_id, now, db => resolve(row.approval_id, db));
+        return preview ? [{...preview, taskId:row.task_id}] : [];
+      });
+      return {items, nextCursor: rows.length > limit ? (rows[limit-1]?.approval_id ?? null) : null};
+    });
+  }
+
   /** Advisory on its own. At network start use the transaction's DB with the other effect fences. */
   readApproved(input: TeamTextInput, runtime: TeamPolicyRuntime) {
     try {

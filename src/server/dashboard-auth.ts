@@ -49,6 +49,17 @@ function resolveCookieSecurity(c: { req: { url: string; header: (name: string) =
   return isHttps || (!isLoopback(hostname) && forwardedProto !== 'http');
 }
 
+const appOwnerCheckers = new WeakMap<Hono, (context: Context) => boolean>();
+const appOpenLocal = new WeakSet<Hono>();
+
+export function isAppOwnerSession(app: Hono, context: Context): boolean {
+  return appOwnerCheckers.get(app)?.(context) ?? false;
+}
+
+export function isAppOpenLocal(app: Hono): boolean {
+  return appOpenLocal.has(app);
+}
+
 export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
@@ -135,6 +146,7 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
     '/api/funnel/',
     '/api/brands/',
     '/api/agent/',
+    '/api/v1/',
     '/api/health',
     '/api/healthz',
     '/api/readyz'
@@ -155,6 +167,15 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
     }
     verifiedOwners.add(c);
     return next();
+  });
+
+  if (!token) appOpenLocal.add(app);
+  appOwnerCheckers.set(app, (context: Context) => {
+    if (!token) return false;
+    return verifiedOwners.has(context) || authenticated({
+      authorization: context.req.header('authorization'),
+      cookie: getCookie(context, SESSION_COOKIE)
+    });
   });
 
   return Object.assign((context: Context) => verifiedOwners.has(context), {

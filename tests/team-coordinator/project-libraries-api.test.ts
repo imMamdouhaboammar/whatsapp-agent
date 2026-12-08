@@ -1,0 +1,41 @@
+import {Database} from 'bun:sqlite';
+import {expect,test} from 'bun:test';
+import {Hono} from 'hono';
+import {TeamCoordinatorRepository} from '../../src/agent/team-coordinator/repository';
+import {ExecutiveMemoryRepository} from '../../src/agent/team-coordinator/learning/repository';
+import {PlaybookRepository} from '../../src/agent/team-coordinator/playbooks/repository';
+import {ExecutiveRoomBindingStore} from '../../src/agent/team-coordinator/executive/room-binding';
+import {registerProjectLibraryRoutes} from '../../src/server/team-coordinator-library-routes';
+test('library reads and revocations enforce exact project and owner; room checks use trusted host membership',async()=>{
+ using db=new Database(':memory:');
+ db.exec('PRAGMA foreign_keys=ON');
+ const owner={workspaceId:crypto.randomUUID(),actorId:crypto.randomUUID()},projectId=crypto.randomUUID(),otherId=crypto.randomUUID();
+ const repository=new TeamCoordinatorRepository(db);
+ repository.createProject(owner.workspaceId,projectId);repository.createProject(owner.workspaceId,otherId);
+ const memory=new ExecutiveMemoryRepository(db),playbooks=new PlaybookRepository(db),rooms=new ExecutiveRoomBindingStore(db);
+ const m=memory.createMemory({workspaceId:owner.workspaceId,projectId,kind:'owner_rule',normalizedKey:'qa',content:'QA rule',authorPrincipalId:owner.actorId,sourceEventIds:['qa-1']});
+ const other=memory.createMemory({workspaceId:owner.workspaceId,projectId:otherId,kind:'owner_rule',normalizedKey:'other',content:'foreign',authorPrincipalId:owner.actorId,sourceEventIds:['qa-2']});
+ const pb=playbooks.publishRevision({workspaceId:owner.workspaceId,projectId,ownerPrincipalId:owner.actorId,slug:'qa',steps:[{role:'owner',action:'review'}],requiredCapabilities:[],sourceEpisodeId:'qa'});
+ const room=rooms.bindRoom({workspaceId:owner.workspaceId,roomId:'120363000000001@g.us',ownerPrincipalId:owner.actorId,ownerCanonicalJid:'12025550100@s.whatsapp.net',assistantAccountId:crypto.randomUUID(),assistantCanonicalJid:'12025550101@s.whatsapp.net',ownerProofVerified:true,memberJids:['12025550100@s.whatsapp.net','12025550101@s.whatsapp.net']});
+ const app=new Hono();
+ registerProjectLibraryRoutes(app,c=>c.req.header('x-owner')==='yes',{database:db,dashboardOwner:owner,canReadProject:(scope,connection)=>connection.inTransaction&&scope.projectId===projectId&&scope.actorId===owner.actorId,
+   canManageProject:(scope,connection)=>connection.inTransaction&&scope.projectId===projectId&&scope.actorId===owner.actorId,
+   readRoomMembers:async()=>['12025550100@s.whatsapp.net','12025550101@s.whatsapp.net']});
+ const prefix='/api/team-coordinator/v1/libraries';
+ const request=(path:string,method='GET',body?:unknown)=>app.request(prefix+path,{method,headers:{'x-owner':'yes','content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ expect((await app.request(prefix+'/memories?projectId='+projectId)).status).toBe(401);
+ expect((await request('/memories?projectId='+otherId)).status).toBe(404);
+ expect(await (await request('/memories?projectId='+projectId)).json()).toMatchObject({items:[{memoryId:m.memoryId,content:'QA rule'}]});
+ expect((await request('/memories/'+other.memoryId+'/revoke','POST',{projectId,expectedRevision:1})).status).toBe(404);
+ expect((await request('/memories/'+m.memoryId+'/revoke','POST',{projectId,expectedRevision:2})).status).toBe(409);
+ expect((await request('/memories/'+m.memoryId+'/revoke','POST',{projectId,expectedRevision:1})).status).toBe(200);
+ expect(memory.getMemory(owner.workspaceId,m.memoryId)?.status).toBe('revoked');
+ expect(memory.getMemory(owner.workspaceId,other.memoryId)?.status).toBe('active');
+ expect(await (await request('/playbooks?projectId='+projectId)).json()).toMatchObject({items:[{playbookId:pb.playbookId,slug:'qa',activeRevision:1}]});
+ expect((await request('/playbooks/'+pb.playbookId+'/revoke','POST',{projectId,expectedRevision:1})).status).toBe(200);
+ expect(playbooks.getRevision(owner.workspaceId,pb.playbookId,1)?.lifecycle).toBe('revoked');
+ expect(await (await request('/rooms')).json()).toMatchObject({items:[{roomId:room.roomId,status:'verified'}]});
+ expect((await request('/rooms/'+encodeURIComponent(room.roomId)+'/reverify','POST',{bindingRevision:1,membershipEpoch:1})).status).toBe(200);
+ expect((await request('/rooms/'+encodeURIComponent(room.roomId)+'/revoke','POST',{bindingRevision:1,membershipEpoch:1})).status).toBe(200);
+ expect(rooms.getBinding(owner.workspaceId,room.roomId)?.status).toBe('revoked');
+});

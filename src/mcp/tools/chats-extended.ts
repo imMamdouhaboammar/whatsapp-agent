@@ -1,0 +1,221 @@
+import { parseStage } from '../../crm/crm-routes';
+import {
+  canonicalizeChatId,
+  type McpToolDefinition,
+  optionalBoolean,
+  optionalNumber,
+  optionalString,
+  requiredString,
+} from '../tool-registry';
+
+export const chatsExtendedTools: McpToolDefinition[] = [
+  {
+    name: 'whatsapp_list_drafts',
+    description: 'List all pending AI reply drafts waiting for approval or rejection.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => ({
+      drafts: ctx.memoryStore.getPendingDrafts(),
+    }),
+  },
+  {
+    name: 'whatsapp_reject_draft',
+    description: 'Reject a pending AI draft and record moderation feedback for continuous learning.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draftId: { type: 'string', description: 'Draft ID to reject' },
+      },
+      required: ['draftId'],
+    },
+    handler: async (args, ctx) => {
+      const draftId = requiredString(args.draftId, 'draftId');
+      const draft = ctx.memoryStore.getDraft(draftId);
+      if (!draft) throw new Error(`Draft ${draftId} not found`);
+      ctx.memoryStore.updateDraftStatus(draftId, 'rejected');
+      ctx.sse?.broadcast('draft_updated', { draftId, status: 'rejected' });
+      if (ctx.reflectionWorker) {
+        ctx.reflectionWorker.recordModerationFeedback({
+          chatId: draft.chatId,
+          draftId,
+          feedbackType: 'rejected',
+          originalReply: draft.proposedReply,
+          humanNote: 'Operator rejected draft via MCP',
+        });
+      }
+      return { success: true, draftId };
+    },
+  },
+  {
+    name: 'whatsapp_retry_send_intent',
+    description: 'Retry a failed or uncertain outbound WhatsApp send intent.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        intentId: { type: 'string', description: 'Send intent ID to retry' },
+      },
+      required: ['intentId'],
+    },
+    handler: async (args, ctx) => {
+      const intentId = requiredString(args.intentId, 'intentId');
+      return ctx.getDelivery().retryUncertain(intentId, crypto.randomUUID());
+    },
+  },
+  {
+    name: 'whatsapp_delete_chat',
+    description: 'Delete a chat and its stored records.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', description: 'WhatsApp chat JID' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const chatId = await canonicalizeChatId(ctx, requiredString(args.chatId, 'chatId'));
+      const success = ctx.memoryStore.deleteChat(chatId);
+      ctx.sse?.broadcast('chat_deleted', { chatId });
+      return { success, chatId };
+    },
+  },
+  {
+    name: 'whatsapp_clear_chat_messages',
+    description: 'Clear all messages inside a specific WhatsApp chat.',
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', description: 'WhatsApp chat JID' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const chatId = await canonicalizeChatId(ctx, requiredString(args.chatId, 'chatId'));
+      const success = ctx.memoryStore.clearChatMessages(chatId);
+      ctx.sse?.broadcast('messages_cleared', { chatId });
+      return { success, chatId };
+    },
+  },
+  {
+    name: 'whatsapp_get_contact_dossier',
+    description: 'Retrieve the structured contact dossier (name, stage, facts, commitments).',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', description: 'WhatsApp chat JID' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const chatId = await canonicalizeChatId(ctx, requiredString(args.chatId, 'chatId'));
+      const dossier = ctx.memoryStore.getDossier(chatId) ?? {
+        chatId,
+        name: chatId.split('@')[0],
+        stage: 'lead',
+        facts: [],
+        commitments: [],
+        updatedAt: Date.now(),
+      };
+      return { dossier };
+    },
+  },
+  {
+    name: 'whatsapp_update_contact_dossier',
+    description: 'Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments).',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', description: 'WhatsApp chat JID' },
+        name: { type: 'string', description: 'Updated contact name' },
+        stage: { type: 'string', description: 'Updated stage (lead, qualified, customer, vip, etc.)' },
+        addFact: { type: 'string', description: 'Append a single fact to the dossier' },
+        addCommitment: { type: 'string', description: 'Append a single commitment to the dossier' },
+      },
+      required: ['chatId'],
+    },
+    handler: async (args, ctx) => {
+      const chatId = await canonicalizeChatId(ctx, requiredString(args.chatId, 'chatId'));
+      const name = optionalString(args.name, 'name');
+      const rawStage = optionalString(args.stage, 'stage');
+      const stage = rawStage !== undefined ? parseStage(rawStage) : undefined;
+      if (rawStage !== undefined && !stage) {
+        throw new Error(`Invalid CRM stage: ${rawStage}`);
+      }
+      const addFact = optionalString(args.addFact, 'addFact')?.trim();
+      const addCommitment = optionalString(args.addCommitment, 'addCommitment')?.trim();
+
+      const existing = ctx.memoryStore.getDossier(chatId) ?? {
+        chatId,
+        name: name || chatId.split('@')[0] || chatId,
+        stage: stage ?? 'lead',
+        facts: [],
+        commitments: [],
+        updatedAt: Date.now(),
+      };
+      if (name !== undefined || stage !== undefined) {
+        ctx.memoryStore.saveDossier({
+          ...existing,
+          name: name ?? (existing.name || chatId.split('@')[0] || chatId),
+          ...(stage !== undefined ? { stage } : {}),
+          chatId,
+          updatedAt: Date.now(),
+        });
+      }
+      if (addFact) ctx.memoryStore.addFactToDossier(chatId, addFact);
+      if (addCommitment) ctx.memoryStore.addCommitmentToDossier(chatId, addCommitment);
+      const dossier = ctx.memoryStore.getDossier(chatId);
+      ctx.sse?.broadcast('dossier_updated', { chatId, dossier });
+      return { success: true, dossier };
+    },
+  },
+  {
+    name: 'whatsapp_get_predictive_scores',
+    description: 'List predictive lead-buy and churn-risk scores across contacts.',
+    readOnly: true,
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max scores to return (default 200)' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const limit = Math.max(1, Math.min(500, optionalNumber(args.limit, 'limit') ?? 200));
+      const scores = ctx.memoryStore.getPredictiveScoreStore().list('default', limit);
+      const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
+      const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
+      return { scores, summary: { hotLeads, churnRisks, total: scores.length } };
+    },
+  },
+  {
+    name: 'whatsapp_recompute_predictive_scores',
+    description: 'Recompute predictive lead and churn scores for all contacts and optionally queue drafts.',
+    readOnly: false,
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        queueDrafts: { type: 'boolean', description: 'Whether to queue proactive drafts for hot leads/churn risks' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const queueDrafts = optionalBoolean(args.queueDrafts, 'queueDrafts') ?? false;
+      const scores = ctx.memoryStore.recomputePredictiveScores({ brandId: 'default', queueDrafts });
+      const hotLeads = scores.filter((s) => s.classification === 'hot_lead').length;
+      const churnRisks = scores.filter((s) => s.classification === 'churn_risk').length;
+      return { scores, summary: { hotLeads, churnRisks, total: scores.length } };
+    },
+  },
+];

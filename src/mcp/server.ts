@@ -3,16 +3,15 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema
 } from '@modelcontextprotocol/sdk/types.js';
-import type { AudioTranscriber } from '../ai/audio-transcriber';
-import type { ModeratorAgent } from '../ai/moderator-agent';
-import type { MemoryStore } from '../domain/memory-store';
 import { SendIntentService } from '../domain/send-intent-service';
-import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
-import type { FableFunnelEngine } from '../funnel';
 import { UserMemoryManager } from '../domain/user-memory';
-import type { McpClientManager } from './client-manager';
 import { buildTemporalEnvelope, clockTruth } from '../ai/temporal-guard';
 import { isRecord, isStringRecord } from './records';
+import { auditKeyTransparency } from '../security/key-transparency';
+import { getReplyWindowStatus } from '../crm/compliance-guard';
+import { AiUsageLedger } from '../ai/usage-ledger';
+import { extendedMcpToolMap, extendedMcpTools } from './tools';
+import { jsonContent, type McpToolContext } from './tool-registry';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -23,33 +22,33 @@ function optionalString(value: unknown, field: string): string | undefined {
   return value === undefined ? undefined : requiredString(value, field);
 }
 
-type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
-  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid'>>;
-
 /** Tools with no persistent or outbound effect. `whatsapp_get_messages` skips its mark-as-read side effect in read-only mode. */
 const READ_ONLY_TOOLS = new Set([
   'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory',
   'whatsapp_search_enterprise_memory', 'whatsapp_get_memory_graph',
   'whatsapp_get_chat_folds', 'whatsapp_decompress_fold', 'whatsapp_get_status',
-  'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness'
+  'whatsapp_get_context_status', 'whatsapp_get_current_time', 'whatsapp_check_temporal_freshness',
+  'whatsapp_get_crm_overview', 'whatsapp_list_quick_replies', 'whatsapp_list_tags', 'whatsapp_list_automations',
+  'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
 ]);
 
-export function createWhatsAppMcpServer(deps: {
-  memoryStore: MemoryStore;
-  whatsappClient: McpToolTransport;
-  moderatorAgent: ModeratorAgent;
-  audioTranscriber?: AudioTranscriber;
-  funnelEngine?: Pick<FableFunnelEngine, 'dispatch'>;
+export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery'> & {
   sendIntents?: SendIntentService;
-  mcpClientManager?: McpClientManager;
-  /** Expose only tools that cannot change stored state or send anything. */
-  readOnly?: boolean;
-}): Server {
+};
+
+const isReadOnlyTool = (name: string): boolean =>
+  READ_ONLY_TOOLS.has(name) || extendedMcpToolMap.get(name)?.readOnly === true;
+
+export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options)
   });
+  const toolCtx: McpToolContext = {
+    ...deps,
+    getDelivery,
+  };
   const server = new Server(
     {
       name: 'fable-agentic-whatsapp',
@@ -379,6 +378,108 @@ export function createWhatsAppMcpServer(deps: {
             required: ['prompt']
           }
         },
+        {
+          name: 'whatsapp_get_crm_overview',
+          description: 'Get CRM KPIs: contact counts by stage, tags, quick replies, active automations, API keys, and webhook delivery stats.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_list_quick_replies',
+          description: 'List saved quick-reply snippets with shortcuts and usage counts.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_create_quick_reply',
+          description: 'Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Short label for the quick reply' },
+              contentText: { type: 'string', description: 'Message template text' },
+              shortcut: { type: 'string', description: 'Optional slash shortcut (e.g. /pricing)' },
+              category: { type: 'string', description: 'Optional category' }
+            },
+            required: ['title', 'contentText']
+          }
+        },
+        {
+          name: 'whatsapp_list_tags',
+          description: 'List all CRM contact tags.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_manage_contact_tags',
+          description: 'Add or replace CRM tags on a WhatsApp contact.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp Chat JID' },
+              tags: { type: 'array', items: { type: 'string' }, description: 'Tag names to assign' },
+              mode: { type: 'string', enum: ['add', 'replace'], description: 'Whether to add or replace tags (default add)' }
+            },
+            required: ['chatId', 'tags']
+          }
+        },
+        {
+          name: 'whatsapp_list_automations',
+          description: 'List deterministic keyword/event CRM automation rules and their run counts.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'whatsapp_toggle_automation',
+          description: 'Enable or disable a CRM automation rule by id.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Automation rule id' },
+              enabled: { type: 'boolean', description: 'New enabled state' }
+            },
+            required: ['id', 'enabled']
+          }
+        },
+        {
+          name: 'whatsapp_audit_key_transparency',
+          description: 'Audit WhatsApp E2EE Key Transparency log via Cloudflare Plexi (whatsapp.key-transparency.v1).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              allowFallback: { type: 'boolean', description: 'Fall back to verified snapshot if live Plexi is unreachable (default true)' }
+            }
+          }
+        },
+        {
+          name: 'whatsapp_check_reply_window',
+          description: 'Check Meta 24-hour Customer Service Window eligibility for a WhatsApp chat.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              chatId: { type: 'string', description: 'WhatsApp chat JID' }
+            },
+            required: ['chatId']
+          }
+        },
+        {
+          name: 'whatsapp_get_usage_summary',
+          description: 'Inspect AI token usage and micro-USD cost ledger summary.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              accountId: { type: 'string', description: 'Optional account/chat ID filter' }
+            }
+          }
+        },
+        {
+          name: 'whatsapp_query_sql_readonly',
+          description: 'Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              sql: { type: 'string', description: 'Read-only SELECT query' },
+              maxRows: { type: 'number', description: 'Maximum rows to return (1-100, default 50)' }
+            },
+            required: ['sql']
+          }
+        },
         ...(deps.funnelEngine ? [{
           name: 'whatsapp_funnel_scatter_gather',
           description: 'Execute concurrent scatter-gather or hedged race dispatch across multiple external APIs/ERPs/CRMs with automatic circuit breaking and telemetry receipt.',
@@ -404,16 +505,30 @@ export function createWhatsAppMcpServer(deps: {
             },
             required: ['method']
           }
-        }] : [])
+        }] : []),
+        ...extendedMcpTools.map((tool) => {
+          const entry: {
+            name: string;
+            description: string;
+            inputSchema: typeof tool.inputSchema;
+            annotations?: typeof tool.annotations;
+          } = {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          };
+          if (tool.annotations) entry.annotations = tool.annotations;
+          return entry;
+        })
       ]
     };
-    return deps.readOnly ? { tools: all.tools.filter((t) => READ_ONLY_TOOLS.has(t.name)) } : all;
+    return deps.readOnly ? { tools: all.tools.filter((t) => isReadOnlyTool(t.name)) } : all;
   });
 
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    if (deps.readOnly && !READ_ONLY_TOOLS.has(name)) {
+    if (deps.readOnly && !isReadOnlyTool(name)) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${name} is unavailable in read-only mode (MCP_WHATSAPP_CHANNEL=none).` }] };
     }
 
@@ -747,6 +862,90 @@ export function createWhatsAppMcpServer(deps: {
         };
       }
 
+      case 'whatsapp_get_crm_overview': {
+        const crm = deps.memoryStore.getCrmStore();
+        const overview = crm.getOverview(deps.memoryStore.listDossiers());
+        return { content: [{ type: 'text', text: JSON.stringify(overview, null, 2) }] };
+      }
+
+      case 'whatsapp_list_quick_replies': {
+        const quickReplies = deps.memoryStore.getCrmStore().listQuickReplies();
+        return { content: [{ type: 'text', text: JSON.stringify({ quickReplies }, null, 2) }] };
+      }
+
+      case 'whatsapp_create_quick_reply': {
+        const title = requiredString(args?.title, 'title');
+        const contentText = requiredString(args?.contentText, 'contentText');
+        const shortcut = optionalString(args?.shortcut, 'shortcut');
+        const category = optionalString(args?.category, 'category');
+        const quickReply = deps.memoryStore.getCrmStore().createQuickReply({ title, contentText, shortcut, category });
+        return { content: [{ type: 'text', text: JSON.stringify({ quickReply }, null, 2) }] };
+      }
+
+      case 'whatsapp_list_tags': {
+        const tags = deps.memoryStore.getCrmStore().listTags();
+        return { content: [{ type: 'text', text: JSON.stringify({ tags }, null, 2) }] };
+      }
+
+      case 'whatsapp_manage_contact_tags': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const rawTags = args?.tags;
+        if (!Array.isArray(rawTags) || !rawTags.every((t) => typeof t === 'string')) {
+          throw new Error('tags must be an array of strings');
+        }
+        const crm = deps.memoryStore.getCrmStore();
+        const mode = args?.mode === 'replace' ? 'replace' : 'add';
+        const tags = mode === 'replace'
+          ? crm.setContactTags(chatId, rawTags)
+          : rawTags.map((t) => crm.addTagToContact(chatId, t));
+        return { content: [{ type: 'text', text: JSON.stringify({ chatId, tags }, null, 2) }] };
+      }
+
+      case 'whatsapp_list_automations': {
+        const automations = deps.memoryStore.getCrmStore().listAutomations();
+        return { content: [{ type: 'text', text: JSON.stringify({ automations }, null, 2) }] };
+      }
+
+      case 'whatsapp_toggle_automation': {
+        const id = requiredString(args?.id, 'id');
+        if (typeof args?.enabled !== 'boolean') throw new Error('enabled must be a boolean');
+        const updated = deps.memoryStore.getCrmStore().updateAutomation(id, { enabled: args.enabled });
+        if (!updated) throw new Error(`Automation '${id}' not found`);
+        return { content: [{ type: 'text', text: JSON.stringify({ automation: updated }, null, 2) }] };
+      }
+
+      case 'whatsapp_audit_key_transparency': {
+        const allowFallback = args?.allowFallback !== false;
+        const report = await auditKeyTransparency({ allowFallback });
+        return { content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] };
+      }
+
+      case 'whatsapp_check_reply_window': {
+        const chatId = requiredString(args?.chatId, 'chatId');
+        const messages = deps.memoryStore.getMessages(chatId, 25);
+        const lastInbound = messages.toReversed().find((m) => !m.isFromMe);
+        const lastInboundAtMs = lastInbound?.timestamp ?? 0;
+        const window = getReplyWindowStatus(lastInboundAtMs);
+        return { content: [{ type: 'text', text: JSON.stringify({ chatId, lastInboundAtMs, window }, null, 2) }] };
+      }
+
+      case 'whatsapp_get_usage_summary': {
+        const accountId = optionalString(args?.accountId, 'accountId');
+        const ledger = deps.usageLedger ?? new AiUsageLedger();
+        const summary = ledger.summary(accountId);
+        return { content: [{ type: 'text', text: JSON.stringify({ summary }, null, 2) }] };
+      }
+
+      case 'whatsapp_query_sql_readonly': {
+        const sql = requiredString(args?.sql, 'sql');
+        const maxRows = typeof args?.maxRows === 'number' ? args.maxRows : 50;
+        const result = deps.memoryStore.queryReadOnly(sql, maxRows);
+        if (!result.valid) {
+          return { isError: true, content: [{ type: 'text', text: result.error ?? 'Invalid read-only SQL query' }] };
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+
       case 'whatsapp_funnel_scatter_gather': {
         if (!deps.funnelEngine) {
           throw new Error('Funnel engine is not initialized');
@@ -771,8 +970,14 @@ export function createWhatsAppMcpServer(deps: {
         };
       }
 
-      default:
+      default: {
+        const ext = extendedMcpToolMap.get(name);
+        if (ext) {
+          const result = await ext.handler(isRecord(args) ? args : {}, toolCtx);
+          return jsonContent(result);
+        }
         throw new Error(`Unknown tool: ${name}`);
+      }
     }
   });
 

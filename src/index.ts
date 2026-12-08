@@ -1,16 +1,23 @@
 import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
+import { runInboundAutomations } from './crm/inbound-automations';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
 import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
+import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
+import { CeoCommandHandler } from './agent/team-coordinator/executive/ceo-command-handler';
+import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
+import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
+import { registerOperationalHarnessTools } from './agent/harness-tools';
+import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
 import { GeminiClient } from './ai/gemini-client';
@@ -66,7 +73,8 @@ export async function createFableWhatsAppAgent(options: {
   plannerEnv?: Readonly<Record<string, string | undefined>>;
   /** Programmatic fixture only. No environment-controlled or production activation. */
   teamCoordinatorShadow?: ShadowMetaSetup;
-  teamCoordinatorHost?: Pick<ApiDependencies,'teamCoordinatorDigest'|'teamCoordinatorContext'|'teamCoordinatorMetadata'|'teamCoordinatorRoster'|'teamCoordinatorProjects'|'teamCoordinatorApproval'|'teamCoordinatorApprovalPreview'|'teamCoordinatorMutation'|'teamCoordinatorEnrollment'|'teamCoordinatorGrants'>;
+  /** Explicit trusted host composition. No default project, owner, grant or effect authority is manufactured. */
+  teamCoordinatorHost?: Pick<ApiDependencies,'teamCoordinatorDigest'|'teamCoordinatorContext'|'teamCoordinatorMetadata'|'teamCoordinatorRoster'|'teamCoordinatorProjects'|'teamCoordinatorApproval'|'teamCoordinatorApprovalPreview'|'teamCoordinatorMutation'|'teamCoordinatorEnrollment'|'teamCoordinatorGrants'|'teamCoordinatorDraft'|'teamCoordinatorLibraries'>;
   /** Trusted owner/business data source. No proactive sends when absent. */
   proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
 } = {}) {
@@ -183,6 +191,7 @@ export async function createFableWhatsAppAgent(options: {
     dualMemoryManager,
     worldModel: jepaWorldModel,
     mcpClientManager,
+    toolRegistry: capabilities.registry,
     brandId: learningBrandId
   });
 
@@ -194,23 +203,82 @@ export async function createFableWhatsAppAgent(options: {
     env: options.plannerEnv ?? process.env
   });
 
+  let whatsappClient: WhatsAppSocketClient | undefined;
+  let proactiveScheduler: ProactiveEngagementScheduler | undefined;
+  const deferredServices: {
+    sendIntents?: SendIntentService;
+    broadcastOrchestrator?: BroadcastOrchestrator;
+  } = {};
+
+  const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
+  const sendExecutiveText = async (chatId: string, text: string) => {
+    if (!deferredServices.sendIntents) throw new Error('Send service not initialized');
+    const result = await deferredServices.sendIntents.sendText({
+      sourceKind: 'autopilot',
+      sourceId: `ceo_followup:${chatId}:${crypto.randomUUID()}`,
+      sourceRevision: 1,
+      actionKind: 'text',
+      chatId,
+      text,
+      policyRevision: moderatorAgent.getPolicy().version,
+    });
+    if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+      throw new Error(`Delivery state: ${result.intent.state}`);
+    }
+  };
+  const conflictMediator = new ConflictMediator({
+    store: ceoSettings,
+    memoryStore,
+    geminiClient,
+    sendDirectMessage: sendExecutiveText,
+  });
+  const followUpAutopilot = new FollowUpAutopilot({
+    store: ceoSettings,
+    memoryStore,
+    sendDirectMessage: sendExecutiveText,
+    publishSse: (event, data) => sse.broadcast(event, data),
+  });
+  if (options.autoConnect !== false) {
+    followUpAutopilot.start();
+  }
+  const ceoCommand = new CeoCommandHandler({
+    store: ceoSettings,
+    memoryStore,
+    geminiClient,
+    sendDirectMessage: sendExecutiveText,
+    sendDirectVoiceMessage: async (chatId, text) => {
+      if (!deferredServices.sendIntents) throw new Error('Send service not initialized');
+      const result = await deferredServices.sendIntents.sendVoice({
+        sourceKind: 'autopilot',
+        sourceId: `ceo_followup_voice:${chatId}:${crypto.randomUUID()}`,
+        sourceRevision: 1,
+        actionKind: 'voice',
+        chatId,
+        text,
+        policyRevision: moderatorAgent.getPolicy().version,
+      });
+      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
+        throw new Error(`Voice delivery state: ${result.intent.state}`);
+      }
+    },
+    publishSse: (event, data) => sse.broadcast(event, data),
+    conflictMediator,
+  });
+
   const coordinator = new AgentTurnCoordinator({
     moderator: moderatorAgent,
     memory: memoryStore,
     operator: capabilities.operator,
     planner: inboundPlanner,
     salesAgent: capabilities.salesAgent,
+    ceoCommand,
     brandId,
     enabled: process.env.AGENT_CAPABILITIES_AUTOPILOT === '1' || Boolean(options.capabilityAutopilotBrandId)
   });
 
-  let whatsappClient: WhatsAppSocketClient | undefined;
   let participantAuthorization: ProductionParticipantAuthorization | undefined;
-  let proactiveScheduler: ProactiveEngagementScheduler | undefined;
-  const deferredServices: {
-    sendIntents?: SendIntentService;
-    broadcastOrchestrator?: BroadcastOrchestrator;
-  } = {};
+  // Track newly observed chats so CRM 'new_contact' automations fire on their first burst.
+  const newContactChats = new Set<string>();
 
   // Burst Accumulator: fuses multi-line rapid messages before calling Gemini
   const burstAccumulator = new BurstAccumulator({
@@ -233,6 +301,43 @@ export async function createFableWhatsAppAgent(options: {
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
 
       reflectionWorker?.recordActivity(fusedMsg.chatId, fusedMsg.timestamp);
+
+      const isNewContact = newContactChats.delete(fusedMsg.chatId);
+      const crmStore = memoryStore.getCrmStore();
+      if (crmStore.listAutomations().some((rule) => rule.enabled)) {
+        try {
+          let autoReplyIndex = 0;
+          const autoResult = await runInboundAutomations({
+            crmStore,
+            memoryStore,
+            chatId: fusedMsg.chatId,
+            text: fusedMsg.text ?? '',
+            isNewContact,
+            sendText: async (targetChatId, text) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendText({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'text',
+                  chatId: targetChatId,
+                  text,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            }
+          });
+          if (autoResult.appliedTags.length > 0 || autoResult.updatedStage) {
+            sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+          }
+        } catch (err) {
+          console.warn('[CRM] Inbound automation execution failed:', describeError(err));
+        }
+      }
 
       try {
         const result = await coordinator.processInboundMessage(fusedMsg);
@@ -400,10 +505,14 @@ export async function createFableWhatsAppAgent(options: {
     // already-stored message (history re-sync, duplicate webhook) never
     // spawns a job; recovery of an interrupted job is the sweep's role.
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
+    const wasNewContact = eligible && !alreadyKnown && !memoryStore.getChat(msg.chatId) && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
       createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
     });
     if (!persisted.message) return;
+    if (wasNewContact && persisted.isNew) {
+      newContactChats.add(msg.chatId);
+    }
     if (persisted.isNew) {
       sse.broadcast('new_message', persisted.message);
       sse.broadcast('chat_updated', { chatId: msg.chatId });
@@ -727,6 +836,15 @@ export async function createFableWhatsAppAgent(options: {
 
   // Initialize Scatter-Gather Funnel Engine (WA-023: only when the profile enables it)
   const funnelEngine = runtimeProfile.funnelEnabled ? createDefaultFunnelEngine({ port }) : undefined;
+  registerOperationalHarnessTools(capabilities.registry, brandId || 'default', {
+    funnelEngine,
+    sendSticker: transportMode === 'baileys' && whatsappClient
+      ? (chatId, bytes) => whatsappClient.sendSticker(chatId, bytes)
+      : undefined,
+  });
+  registerContextHarnessTools(capabilities.registry, brandId || 'default', {
+    memoryStore,
+  });
 
   // Explicit dashboard-owner provisioning; no participant or execution authority is implied.
   const dashboardToken = options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '';
@@ -787,6 +905,8 @@ export async function createFableWhatsAppAgent(options: {
     funnelDisabled: !runtimeProfile.funnelEnabled,
     mcpClientManager,
     broadcastOrchestrator,
+    ceoSettings,
+    capabilities,
     ...options.teamCoordinatorHost
   });
 
@@ -858,6 +978,8 @@ export async function createFableWhatsAppAgent(options: {
     participantAuthorization?.close();
     host?.close();
     recipientDirectory?.close();
+    followUpAutopilot.stop();
+    ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
   };
@@ -890,6 +1012,8 @@ export async function createFableWhatsAppAgent(options: {
     participantAuthorization?.close();
     host?.close();
     recipientDirectory?.close();
+    followUpAutopilot.stop();
+    ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
   });

@@ -19,22 +19,29 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import { createDefaultFunnelEngine } from '../funnel/default-engine';
-import { registerDashboardAuth } from './dashboard-auth';
+import { registerDashboardAuth, isAppOwnerSession } from './dashboard-auth';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
 import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './team-coordinator-host-routes';
 import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
 import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
+import { registerProjectLibraryRoutes, type ProjectLibraryConfig } from './team-coordinator-library-routes';
+import { registerTeamCoordinatorDraftProposeRoutes, type TeamCoordinatorDraftProposeRoutes } from './team-coordinator-draft-propose-routes';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
+import type { CapabilityEngine } from '../agent/capabilities-api';
+import { registerMcpHttpRoute } from '../mcp/http-endpoint';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
+import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
+import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerCrmRoutes } from '../crm/crm-routes';
 import { BroadcastComposer } from '../agent/broadcast-composer';
 import { BroadcastOrchestrator } from '../agent/broadcast-orchestrator';
 import type { DualMemoryManager } from '../domain/learning-memory';
@@ -45,6 +52,10 @@ import type { RsiLedger } from '../domain/rsi-ledger';
 import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
 import type { McpClientManager } from '../mcp/client-manager';
+import { AiUsageLedger } from '../ai/usage-ledger';
+import { AiTrafficRadar } from './ai-traffic-radar';
+import { registerOpsSecurityRoutes } from './ops-security-routes';
+import { registerFounderRoutes } from './founder-routes';
 
 const allowedOrigins = new Set(['http://localhost:3000','http://127.0.0.1:3000','http://localhost:5173','http://127.0.0.1:5173',...((process.env.AGENT_ALLOWED_ORIGINS??'').split(',').map(v=>v.trim()).filter(Boolean))]);
 const trustedOrigin=(origin:string)=>allowedOrigins.has(origin);
@@ -94,6 +105,8 @@ export interface ApiDependencies {
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   /** Exact pending preview only, using the same initialized store and resolver as decisions. */
   teamCoordinatorApprovalPreview?: boolean;
+  teamCoordinatorLibraries?: Pick<ProjectLibraryConfig,'canManageProject'|'readRoomMembers'>;
+  teamCoordinatorDraft?: Omit<TeamCoordinatorDraftProposeRoutes,'dashboardOwner'>;
   teamCoordinatorMutation?: Omit<TeamCoordinatorMutationConfig, 'database' | 'dashboardOwner'>;
   sseHeartbeatMs?: number;
   dualMemoryManager?: DualMemoryManager;
@@ -108,6 +121,10 @@ export interface ApiDependencies {
   dataDir?: string;
   mcpClientManager?: McpClientManager;
   broadcastOrchestrator?: BroadcastOrchestrator;
+  ceoSettings?: CeoExecutiveSettingsStore;
+  usageLedger?: AiUsageLedger;
+  trafficRadar?: AiTrafficRadar;
+  capabilities?: CapabilityEngine;
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -157,6 +174,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   const dashboardToken = deps.dashboardToken ?? '';
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
   if (deps.teamCoordinatorProductionHost) registerTeamCoordinatorHostRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorProductionHost, getEffectiveRequestOrigin);
+  registerCeoExecutiveSettingsRoutes(
+    app,
+    (c) => !dashboardToken.trim() || isVerifiedDashboardOwner(c),
+    deps.ceoSettings
+  );
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
   registerTeamCoordinatorContextRoutes(app, isVerifiedDashboardOwner,
@@ -206,6 +228,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
       canApproveInstructions:(_scope,ids)=>ids.length===0,
     }:undefined;
   },getEffectiveRequestOrigin);
+  registerProjectLibraryRoutes(app,isVerifiedDashboardOwner,
+    sharedCoordinatorScope&&deps.teamCoordinatorLibraries?{...sharedCoordinatorScope,...deps.teamCoordinatorLibraries}:undefined);
+  registerTeamCoordinatorDraftProposeRoutes(app,isVerifiedDashboardOwner,
+    sharedCoordinatorScope && deps.teamCoordinatorDraft ? {...deps.teamCoordinatorDraft,dashboardOwner:sharedCoordinatorScope.dashboardOwner} : undefined);
   registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
       ...deps.teamCoordinatorMutation,
@@ -549,8 +575,24 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const engine = deps.moderatorAgent.getContextFoldEngine();
     if (!engine) return c.json({ error: 'Context folding is disabled' }, 503);
-    void engine.triggerFoldCheck(chatId);
-    return c.json({ chatId, status: 'scheduled' }, 202);
+    const job = engine.requestCompression(chatId);
+    if (!job) return c.json({ error: 'Compression queue is full. Try again later.' }, 503);
+    return c.json({ chatId, status: 'scheduled', jobId: job.id }, 202);
+  });
+
+  app.get('/api/chats/:chatId/fold-jobs/:jobId', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const engine = deps.moderatorAgent.getContextFoldEngine();
+    if (!engine) return c.json({ error: 'Context folding is disabled' }, 503);
+    const job = engine.getCompressionJob(chatId, c.req.param('jobId'));
+    if (!job) return c.json({ error: 'Compression job not found or expired' }, 404);
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      chatId, jobId: job.id, status: job.status,
+      fold: job.fold ? { id: job.fold.id, tier: job.fold.tier, messageCount: job.fold.messageCount } : null,
+      context: job.status === 'processing' ? null : engine.getContextBudgetStatus(chatId, deps.moderatorAgent.getPersona().model)
+    });
   });
 
   app.get('/api/chats/:chatId/messages', async (c) => {
@@ -1557,6 +1599,67 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
     registerBroadcastRoutes(app, { store: broadcastStore, orchestrator: broadcastOrchestrator });
   }
+
+  const crmStore = typeof deps.memoryStore?.getCrmStore === 'function'
+    ? deps.memoryStore.getCrmStore()
+    : undefined;
+  if (crmStore) {
+    registerCrmRoutes(app, {
+      crmStore,
+      memoryStore: deps.memoryStore,
+      sse: deps.sse,
+      getDelivery,
+    });
+  }
+
+  const usageLedger = deps.usageLedger ?? new AiUsageLedger();
+  const trafficRadar = deps.trafficRadar ?? new AiTrafficRadar();
+  app.use('/start*', async (c, next) => {
+    trafficRadar.inspectRequest(c.req.raw);
+    await next();
+    return undefined;
+  });
+  app.use('/lp/*', async (c, next) => {
+    trafficRadar.inspectRequest(c.req.raw);
+    await next();
+    return undefined;
+  });
+  registerOpsSecurityRoutes(app, {
+    memoryStore: deps.memoryStore,
+    usageLedger,
+    trafficRadar,
+  });
+  registerFounderRoutes(app);
+
+  registerMcpHttpRoute(app, {
+    memoryStore: deps.memoryStore,
+    whatsappClient: deps.whatsappClient,
+    moderatorAgent: deps.moderatorAgent,
+    audioTranscriber: deps.audioTranscriber,
+    voiceSynthesizer: deps.voiceSynthesizer,
+    voiceDesignPlanner: deps.voiceDesignPlanner,
+    funnelEngine,
+    sendIntents: delivery,
+    mcpClientManager: deps.mcpClientManager,
+    usageLedger,
+    trafficRadar,
+    dualMemoryManager: deps.dualMemoryManager,
+    reflectionWorker: deps.reflectionWorker,
+    reflectionEngine: deps.reflectionEngine,
+    rsiLedger: deps.rsiLedger,
+    rsiOrchestrator: deps.rsiOrchestrator,
+    jepaWorldModel: deps.jepaWorldModel,
+    broadcastOrchestrator: deps.broadcastOrchestrator,
+    ceoSettings: deps.ceoSettings,
+    capabilities: deps.capabilities,
+    diagnostics: deps.diagnostics,
+    sse: deps.sse,
+    transportMode: deps.transportMode,
+    runtimeProfile: deps.runtimeProfile,
+    capabilityMatrix: deps.capabilityMatrix,
+    dataDir: getWorkspaceDataDir(),
+    isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
+  });
 
   return app;
 }

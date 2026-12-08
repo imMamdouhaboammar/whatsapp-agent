@@ -229,9 +229,8 @@ describe('Fold operator tools and REST API', () => {
     }
   });
 
-  test('REST fold routes are owner-protected and manual folding schedules background work', async () => {
-    const { memory, fold } = setup();
-    memory.saveFold(fold);
+  test('REST fold routes are owner-protected and manual folding reports persisted completion', async () => {
+    const { memory } = setup();
     const engine = new ContextFoldEngine({
       memoryStore: memory,
       summarizer: async () => ({ topic: 'History', summary: 'Verified history', factsExtracted: [] })
@@ -254,10 +253,27 @@ describe('Fold operator tools and REST API', () => {
     if (typeof body !== 'object' || body === null || !('folds' in body) || !Array.isArray(body.folds)) {
       throw new Error('Expected response folds');
     }
-    expect(body.folds).toHaveLength(1);
+    expect(body.folds).toHaveLength(0);
     const manual = await app.request(`/api/chats/${encodeURIComponent(chatId)}/fold-now`, { method: 'POST', headers });
     expect(manual.status).toBe(202);
     const manualBody: unknown = await manual.json();
     expect(manualBody).toMatchObject({ status: 'scheduled' });
+    if (!manualBody || typeof manualBody !== 'object' || !('jobId' in manualBody) || typeof manualBody.jobId !== 'string') throw new Error('Missing job id');
+    const jobRoute = `/api/chats/${encodeURIComponent(chatId)}/fold-jobs/${manualBody.jobId}`;
+    expect((await app.request(jobRoute)).status).toBe(401);
+    let job: Record<string, unknown> = {};
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const payload: unknown = await (await app.request(jobRoute, { headers })).json();
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('Expected job object');
+      }
+      job = Object.fromEntries(Object.entries(payload));
+      if (job.status !== 'processing') break;
+      await Bun.sleep(10);
+    }
+    expect(job).toMatchObject({ status: 'completed', fold: { tier: 1, messageCount: 10 }, context: { activeFoldsCount: 1 } });
+    expect(memory.getFolds(chatId)).toHaveLength(1);
+    expect(memory.getMessages(chatId, 20)).toHaveLength(20);
+    expect((await app.request(jobRoute.replace(encodeURIComponent(chatId), encodeURIComponent(otherChat)), { headers })).status).toBe(404);
   });
 });
