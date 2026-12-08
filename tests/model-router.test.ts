@@ -349,7 +349,7 @@ describe('AI response validation', () => {
       candidates: [{ content: { parts: [{ functionCall: { name: 42 } }] } }]
     }));
     try {
-      const client = new GeminiClient({ apiKey: 'fixture' });
+      const client = new GeminiClient({ apiKey: 'fixture', provider: 'auto' });
       await rejects(client.generateContent([{ role: 'user', parts: [{ text: 'Test' }] }]), /non-JSON response/);
       expect(fetcher).toHaveBeenCalledTimes(1);
     } finally {

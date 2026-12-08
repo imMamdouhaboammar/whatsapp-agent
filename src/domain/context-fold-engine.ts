@@ -19,6 +19,9 @@ export interface FoldSummarizerRequest {
 
 export type FoldSummarizer = (request: FoldSummarizerRequest) => Promise<FoldSummary>;
 
+type FoldOutcome = { status: 'completed' | 'no_eligible' | 'failed' | 'partial' | 'busy'; fold: ConversationFold | null };
+export type CompressionJob = { id: string; chatId: string; status: 'processing' | FoldOutcome['status']; fold: ConversationFold | null };
+
 export interface ContextFoldOptions {
   memoryStore: MemoryStore;
   summarizer: FoldSummarizer;
@@ -41,10 +44,11 @@ export class ContextFoldEngine {
   private idleThresholdMs: number;
   private tier2Threshold: number;
   private tier3Threshold: number;
-  private inFlight = new Map<string, Promise<ConversationFold | null>>();
+  private inFlight = new Map<string, Promise<FoldOutcome>>();
+  private compressionJobs = new Map<string, CompressionJob>();
   private inFlightTier1 = new Map<string, Promise<ConversationFold | null>>();
   private inFlightTier2 = new Map<string, Promise<ConversationFold | null>>();
-  private queue: Array<{ chatId: string; resolve: (fold: ConversationFold | null) => void }> = [];
+  private queue: Array<{ chatId: string; resolve: (result: FoldOutcome) => void }> = [];
   private activeJobs = 0;
   private readonly maxConcurrentJobs = 2;
   private readonly maxQueuedJobs = 64;
@@ -109,7 +113,7 @@ export class ContextFoldEngine {
       transcription: message.transcription ? scrubCredentials(message.transcription).slice(0, 2000) : undefined
     }));
     const result = await this.options.summarizer({ chatId, tier: 1, messages: redacted });
-    if (!result?.topic?.trim() || !result?.summary?.trim()) return null;
+    if (!result?.topic?.trim() || !result?.summary?.trim()) throw new Error('Invalid fold summary');
     const verifiedFacts = (result.factsExtracted ?? [])
       .filter(fact => typeof fact === 'string')
       .map(fact => scrubCredentials(fact.trim()))
@@ -173,7 +177,7 @@ export class ContextFoldEngine {
       factsExtracted: item.factsExtracted.map(scrubCredentials)
     }));
     const result = await this.options.summarizer({ chatId, tier: 2, folds: redactedFolds });
-    if (!result?.topic?.trim() || !result?.summary?.trim()) return null;
+    if (!result?.topic?.trim() || !result?.summary?.trim()) throw new Error('Invalid fold summary');
     const fold: ConversationFold = {
       id: randomUUID(), chatId, tier: 2,
       topic: result.topic,
@@ -224,7 +228,7 @@ export class ContextFoldEngine {
       factsExtracted: item.factsExtracted.map(scrubCredentials)
     }));
     const result = await this.options.summarizer({ chatId, tier: 3, folds: redactedFolds });
-    if (!result?.topic?.trim() || !result?.summary?.trim()) return null;
+    if (!result?.topic?.trim() || !result?.summary?.trim()) throw new Error('Invalid fold summary');
     const fold: ConversationFold = {
       id: randomUUID(), chatId, tier: 3,
       topic: result.topic,
@@ -246,12 +250,38 @@ export class ContextFoldEngine {
     }
   }
 
-  triggerFoldCheck(chatId: string): Promise<ConversationFold | null> {
+  requestCompression(chatId: string): CompressionJob | null {
+    const pending = [...this.compressionJobs.values()].find(job => job.chatId === chatId && job.status === 'processing');
+    if (pending) return pending;
+    if (this.compressionJobs.size >= 128) {
+      const oldest = [...this.compressionJobs.values()].find(job => job.status !== 'processing');
+      if (!oldest) return null;
+      this.compressionJobs.delete(oldest.id);
+    }
+    const job: CompressionJob = { id: randomUUID(), chatId, status: 'processing', fold: null };
+    this.compressionJobs.set(job.id, job);
+    void this.enqueue(chatId).then(result => {
+      this.compressionJobs.set(job.id, { ...job, ...result });
+      return result;
+    });
+    return job;
+  }
+
+  getCompressionJob(chatId: string, id: string): CompressionJob | null {
+    const job = this.compressionJobs.get(id);
+    return job?.chatId === chatId ? job : null;
+  }
+
+  async triggerFoldCheck(chatId: string): Promise<ConversationFold | null> {
+    return (await this.enqueue(chatId)).fold;
+  }
+
+  private enqueue(chatId: string): Promise<FoldOutcome> {
     const existing = this.inFlight.get(chatId);
     if (existing) return existing;
-    if (this.queue.length >= this.maxQueuedJobs) return Promise.resolve(null);
-    let resolveJob!: (fold: ConversationFold | null) => void;
-    const task = new Promise<ConversationFold | null>(resolve => { resolveJob = resolve; });
+    if (this.queue.length >= this.maxQueuedJobs) return Promise.resolve({ status: 'busy', fold: null });
+    let resolveJob!: (result: FoldOutcome) => void;
+    const task = new Promise<FoldOutcome>(resolve => { resolveJob = resolve; });
     this.inFlight.set(chatId, task);
     this.queue.push({ chatId, resolve: resolveJob });
     this.drain();
@@ -264,20 +294,27 @@ export class ContextFoldEngine {
       if (!job) break;
       const { chatId, resolve } = job;
       this.activeJobs++;
-      void (async () => {
+      void (async (): Promise<FoldOutcome> => {
+        let fold: ConversationFold | null = null;
         try {
-          const fold = await this.foldChatIncrement(chatId);
-          const milestone = await this.coalesceTier1Folds(chatId);
-          const archival = await this.coalesceTier2Folds(chatId);
-          return archival ?? milestone ?? fold;
-        } catch {
-          // A model or stale-lineage failure must never block replies.
-          return null;
+          fold = await this.foldChatIncrement(chatId);
+          fold = await this.coalesceTier1Folds(chatId) ?? fold;
+          fold = await this.coalesceTier2Folds(chatId) ?? fold;
+          return { status: fold ? 'completed' : 'no_eligible', fold };
+        } catch (error) {
+          // Log only bounded diagnostics, never source messages or provider payloads.
+          const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
+          const category = error instanceof Error && error.message === 'Invalid fold model output' ? 'invalid_model_output' : error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : status ? 'provider_http_error' : 'worker_error';
+          console.warn('[ContextFold] Compression failed', { category, status, partial: Boolean(fold) });
+          // Keep successfully persisted earlier tiers, but report a partial outcome.
+          return { status: fold ? 'partial' : 'failed', fold };
         }
-      })().then(resolve, () => resolve(null)).finally(() => {
+      })().then(result => {
         this.activeJobs--;
         this.inFlight.delete(chatId);
+        resolve(result);
         this.drain();
+        return result;
       });
     }
   }

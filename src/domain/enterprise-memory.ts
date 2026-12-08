@@ -23,12 +23,15 @@ export type MemoryScope = 'contact' | 'chat' | 'agent' | 'brand';
 export type FactCategory = 'fact' | 'preference' | 'entity' | 'event' | 'procedure';
 export type EntityType = 'person' | 'place' | 'org' | 'product' | 'concept' | 'event';
 export type AUDNAction = 'ADD' | 'UPDATE' | 'DELETE' | 'NOOP';
+export type MemoryEventType = 'ADD' | 'UPDATE' | 'DELETE';
 
 export interface EnterpriseMemoryRecord {
   id: string;
   brandId: string;
   scope: MemoryScope;
   scopeId: string;
+  agentId?: string;
+  runId?: string;
   text: string;
   textOriginal: string;
   contentHash: string;
@@ -43,6 +46,42 @@ export interface EnterpriseMemoryRecord {
   isDeleted: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface EnterpriseMemoryEvent {
+  id: string;
+  memoryId: string;
+  brandId: string;
+  scope: MemoryScope;
+  scopeId: string;
+  event: MemoryEventType;
+  oldText?: string;
+  newText?: string;
+  actorId?: string;
+  role?: string;
+  runId?: string;
+  reason?: string;
+  sourceMessageId?: string;
+  createdAt: number;
+}
+
+export interface FederatedScopeTarget {
+  scope: MemoryScope;
+  scopeId: string;
+  weight?: number;
+}
+
+export interface FederatedSearchResult extends HybridSearchResult {
+  originScope: MemoryScope;
+  originScopeId: string;
+}
+
+export interface ConsolidateBatchResult {
+  decisions: AUDNDecision[];
+  added: number;
+  updated: number;
+  deleted: number;
+  noop: number;
 }
 
 export interface MemoryEntity {
@@ -86,6 +125,10 @@ export interface ConsolidateMemoryInput {
   brandId?: string;
   scope?: MemoryScope;
   scopeId: string;
+  agentId?: string;
+  runId?: string;
+  actorId?: string;
+  role?: string;
   text: string;
   category?: FactCategory;
   confidence?: number;
@@ -349,10 +392,81 @@ function asArabicDialect(value: unknown): ArabicDialect {
   return allowed.find((d) => d === value) ?? 'Unknown';
 }
 
+const RESERVED_IDENTITY_KEYS = new Set([
+  'brandId', 'brand_id',
+  'scope', 'scopeId', 'scope_id',
+  'agentId', 'agent_id',
+  'runId', 'run_id',
+]);
+
+export function stripReservedIdentityKeys(metadata?: Record<string, unknown>): Record<string, unknown> {
+  if (!metadata) return {};
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(metadata)) {
+    if (!RESERVED_IDENTITY_KEYS.has(k)) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned;
+}
+
+const SINGLE_VALUED_SLOT_TOKENS = new Set([
+  'email', 'phone', 'mobile', 'address', 'city', 'country', 'price', 'budget', 'deadline', 'name', 'role', 'status',
+  'ايميل', 'بريد', 'رقم', 'تليفون', 'موبايل', 'هاتف', 'عنوان', 'مدينه', 'سعر', 'ميزانيه', 'موعد', 'اسم', 'وظيفه',
+]);
+
+function hasSingleValuedSlotConflict(tokensA: string[], tokensB: string[]): boolean {
+  const setA = new Set(tokensA);
+  for (const tok of tokensB) {
+    if (SINGLE_VALUED_SLOT_TOKENS.has(tok) && setA.has(tok)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeSalienceMultiplier(record: EnterpriseMemoryRecord, now: number): number {
+  const ageDays = Math.max(0, (now - record.updatedAt) / 86_400_000);
+  const recencyFactor = Math.exp(-ageDays / 90);
+  const accessBoost = 1 + 0.08 * Math.log1p(Math.max(0, record.accessCount));
+  return (0.7 + 0.3 * record.confidence) * (0.35 + 0.65 * recencyFactor) * accessBoost;
+}
+
+function readEventRow(row: unknown): EnterpriseMemoryEvent {
+  if (!isRecord(row)) throw new Error('Invalid enterprise_memory_events row');
+  const {
+    id, memory_id, brand_id, scope, scope_id, event,
+    old_text, new_text, actor_id, role, run_id, reason, source_message_id, created_at,
+  } = row;
+  if (
+    typeof id !== 'string' || typeof memory_id !== 'string' || typeof brand_id !== 'string' ||
+    typeof scope_id !== 'string' || (event !== 'ADD' && event !== 'UPDATE' && event !== 'DELETE') ||
+    typeof created_at !== 'number'
+  ) {
+    throw new Error('Corrupt enterprise_memory_events row');
+  }
+  return {
+    id,
+    memoryId: memory_id,
+    brandId: brand_id,
+    scope: asMemoryScope(scope),
+    scopeId: scope_id,
+    event,
+    oldText: typeof old_text === 'string' ? old_text : undefined,
+    newText: typeof new_text === 'string' ? new_text : undefined,
+    actorId: typeof actor_id === 'string' ? actor_id : undefined,
+    role: typeof role === 'string' ? role : undefined,
+    runId: typeof run_id === 'string' ? run_id : undefined,
+    reason: typeof reason === 'string' ? reason : undefined,
+    sourceMessageId: typeof source_message_id === 'string' ? source_message_id : undefined,
+    createdAt: created_at,
+  };
+}
+
 function readMemoryRow(row: unknown): EnterpriseMemoryRecord {
   if (!isRecord(row)) throw new Error('Invalid enterprise_memories row');
   const {
-    id, brand_id, scope, scope_id, text_normalized, text_original, content_hash,
+    id, brand_id, scope, scope_id, agent_id, run_id, text_normalized, text_original, content_hash,
     category, dialect, confidence, source_message_id, metadata_json,
     access_count, last_accessed_at, expires_at, is_deleted, created_at, updated_at,
   } = row;
@@ -369,6 +483,8 @@ function readMemoryRow(row: unknown): EnterpriseMemoryRecord {
     brandId: brand_id,
     scope: asMemoryScope(scope),
     scopeId: scope_id,
+    agentId: typeof agent_id === 'string' ? agent_id : undefined,
+    runId: typeof run_id === 'string' ? run_id : undefined,
     text: text_normalized,
     textOriginal: text_original,
     contentHash: content_hash,
@@ -461,6 +577,8 @@ export class EnterpriseMemoryStore {
         brand_id TEXT NOT NULL,
         scope TEXT NOT NULL,
         scope_id TEXT NOT NULL,
+        agent_id TEXT,
+        run_id TEXT,
         text_normalized TEXT NOT NULL,
         text_original TEXT NOT NULL,
         content_hash TEXT NOT NULL,
@@ -477,8 +595,46 @@ export class EnterpriseMemoryStore {
         updated_at INTEGER NOT NULL
       );
     `);
+    const memCols = this.db.query('PRAGMA table_info(enterprise_memories)').all();
+    const colNames = new Set(memCols.filter(isRecord).map((c) => (typeof c.name === 'string' ? c.name : '')));
+    if (!colNames.has('agent_id')) {
+      this.db.run('ALTER TABLE enterprise_memories ADD COLUMN agent_id TEXT');
+    }
+    if (!colNames.has('run_id')) {
+      this.db.run('ALTER TABLE enterprise_memories ADD COLUMN run_id TEXT');
+    }
     this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_scope ON enterprise_memories(brand_id, scope, scope_id, is_deleted);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_hash ON enterprise_memories(brand_id, scope, scope_id, content_hash);');
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS enterprise_memory_events (
+        id TEXT PRIMARY KEY,
+        memory_id TEXT NOT NULL,
+        brand_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        event TEXT NOT NULL,
+        old_text TEXT,
+        new_text TEXT,
+        actor_id TEXT,
+        role TEXT,
+        run_id TEXT,
+        reason TEXT,
+        source_message_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_events_lookup ON enterprise_memory_events(brand_id, scope, scope_id, memory_id, created_at);');
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS memory_embeddings (
+        memory_id TEXT PRIMARY KEY,
+        content_hash TEXT NOT NULL,
+        vector_json TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS memory_entities (
@@ -601,16 +757,32 @@ export class EnterpriseMemoryStore {
 
     const maxSim = scoredCandidates[0]?.similarity ?? 0;
 
+    const safeMetadata = stripReservedIdentityKeys(input.metadata);
+    const agentId = input.agentId?.trim() || undefined;
+    const runId = input.runId?.trim() || undefined;
+    const actorId = input.actorId?.trim() || undefined;
+    const role = input.role?.trim() || undefined;
+
     // 4. Zero-LLM fast paths
     if (maxSim < this.similarityThreshold) {
       const created = this.insertMemory({
-        brandId, scope, scopeId, textNormalized, textOriginal, contentHash,
+        brandId, scope, scopeId, agentId, runId, textNormalized, textOriginal, contentHash,
         category: input.category ?? 'fact', dialect,
         confidence: input.confidence ?? 1.0,
         sourceMessageId: input.sourceMessageId,
         expiresAt: input.expiresAt,
-        metadata: input.metadata ?? {},
+        metadata: safeMetadata,
         now,
+      });
+      this.recordEvent({
+        memoryId: created.id,
+        brandId, scope, scopeId,
+        event: 'ADD',
+        newText: created.textOriginal,
+        actorId, role, runId,
+        reason: `Novel fact (max similarity ${maxSim.toFixed(3)} < ${this.similarityThreshold})`,
+        sourceMessageId: input.sourceMessageId,
+        createdAt: now,
       });
       const decision: AUDNDecision = {
         action: 'ADD',
@@ -627,9 +799,12 @@ export class EnterpriseMemoryStore {
     }
 
     const topCandidate = scoredCandidates[0];
+    const incomingTokens = this.normalizer.tokenizeForSearch(textNormalized);
+    const candidateTokens = topCandidate
+      ? this.normalizer.tokenizeForSearch(topCandidate.record.text)
+      : [];
     const polarityMismatch = topCandidate
-      ? countNegations(this.normalizer.tokenizeForSearch(textNormalized)) !==
-        countNegations(this.normalizer.tokenizeForSearch(topCandidate.record.text))
+      ? countNegations(incomingTokens) !== countNegations(candidateTokens)
       : false;
     if (maxSim >= this.duplicateThreshold && topCandidate && !polarityMismatch) {
       const decision: AUDNDecision = {
@@ -645,33 +820,43 @@ export class EnterpriseMemoryStore {
       return decision;
     }
 
-    // 5. Mid-band conflict resolution (optional LLM resolver or deterministic update)
+    // 5. Mid-band conflict resolution (integer-ID mapped LLM resolver or complementary-fact guard)
     let resolved: { action: AUDNAction; targetId?: string; mergedText?: string; reason?: string };
     let usedLlm = false;
     if (options.resolver) {
-      usedLlm = true;
-      resolved = await options.resolver(
-        textOriginal,
-        scoredCandidates.map((c) => ({ id: c.record.id, text: c.record.textOriginal, similarity: c.similarity }))
-      );
-    } else if (topCandidate) {
-      resolved = {
-        action: 'UPDATE',
-        targetId: topCandidate.record.id,
-        mergedText: textOriginal,
-        reason: `Deterministic update for overlapping fact (similarity ${maxSim.toFixed(3)})`,
-      };
+      const indexToId = new Map<string, string>();
+      const indexedCandidates = scoredCandidates.map((c, idx) => {
+        const key = String(idx);
+        indexToId.set(key, c.record.id);
+        return { id: key, text: c.record.textOriginal, similarity: c.similarity };
+      });
+      try {
+        usedLlm = true;
+        const rawResolved = await options.resolver(textOriginal, indexedCandidates);
+        const mappedTargetId = rawResolved.targetId !== undefined
+          ? (indexToId.get(rawResolved.targetId) ?? (scoredCandidates.some((c) => c.record.id === rawResolved.targetId) ? rawResolved.targetId : undefined))
+          : undefined;
+        resolved = {
+          action: rawResolved.action,
+          targetId: mappedTargetId,
+          mergedText: rawResolved.mergedText,
+          reason: rawResolved.reason,
+        };
+      } catch {
+        usedLlm = false;
+        resolved = this.deterministicMidBandDecision(topCandidate, textOriginal, maxSim, polarityMismatch, incomingTokens, candidateTokens);
+      }
     } else {
-      resolved = { action: 'ADD', reason: 'Fallback add' };
+      resolved = this.deterministicMidBandDecision(topCandidate, textOriginal, maxSim, polarityMismatch, incomingTokens, candidateTokens);
     }
 
     const decision = this.applyAudnDecision(resolved, {
-      brandId, scope, scopeId, textNormalized, textOriginal, contentHash,
+      brandId, scope, scopeId, agentId, runId, actorId, role, textNormalized, textOriginal, contentHash,
       category: input.category ?? 'fact', dialect,
       confidence: input.confidence ?? 1.0,
       sourceMessageId: input.sourceMessageId,
       expiresAt: input.expiresAt,
-      metadata: input.metadata ?? {},
+      metadata: safeMetadata,
       now,
       usedLlm,
     });
@@ -680,12 +865,46 @@ export class EnterpriseMemoryStore {
     return decision;
   }
 
+  private deterministicMidBandDecision(
+    topCandidate: { record: EnterpriseMemoryRecord; similarity: number } | undefined,
+    textOriginal: string,
+    maxSim: number,
+    polarityMismatch: boolean,
+    incomingTokens: string[],
+    candidateTokens: string[],
+  ): { action: AUDNAction; targetId?: string; mergedText?: string; reason?: string } {
+    if (!topCandidate) {
+      return { action: 'ADD', reason: 'Fallback add' };
+    }
+    const slotConflict = hasSingleValuedSlotConflict(incomingTokens, candidateTokens);
+    if (polarityMismatch || slotConflict || maxSim >= 0.78) {
+      return {
+        action: 'UPDATE',
+        targetId: topCandidate.record.id,
+        mergedText: textOriginal,
+        reason: polarityMismatch
+          ? `Polarity supersession (similarity ${maxSim.toFixed(3)})`
+          : slotConflict
+            ? `Single-valued slot update (similarity ${maxSim.toFixed(3)})`
+            : `High-overlap update (similarity ${maxSim.toFixed(3)})`,
+      };
+    }
+    return {
+      action: 'ADD',
+      reason: `Complementary fact preserved (similarity ${maxSim.toFixed(3)})`,
+    };
+  }
+
   private applyAudnDecision(
     resolved: { action: AUDNAction; targetId?: string; mergedText?: string; reason?: string },
     ctx: {
       brandId: string;
       scope: MemoryScope;
       scopeId: string;
+      agentId?: string;
+      runId?: string;
+      actorId?: string;
+      role?: string;
       textNormalized: string;
       textOriginal: string;
       contentHash: string;
@@ -700,6 +919,7 @@ export class EnterpriseMemoryStore {
     }
   ): AUDNDecision {
     if (resolved.action === 'UPDATE' && resolved.targetId) {
+      const existing = this.getMemoryById(resolved.targetId);
       const mergedOrig = this.normalizer.normalizeForStorage(scrubCredentials(resolved.mergedText ?? ctx.textOriginal));
       const mergedNorm = this.normalizer.normalizeForSearch(mergedOrig);
       const mergedHash = this.hashContent(ctx.brandId, ctx.scope, ctx.scopeId, mergedNorm);
@@ -710,6 +930,21 @@ export class EnterpriseMemoryStore {
       `, [mergedNorm, mergedOrig, mergedHash, ctx.dialect, ctx.confidence, ctx.now, resolved.targetId, ctx.brandId, ctx.scope, ctx.scopeId]);
 
       if (res.changes > 0) {
+        this.recordEvent({
+          memoryId: resolved.targetId,
+          brandId: ctx.brandId,
+          scope: ctx.scope,
+          scopeId: ctx.scopeId,
+          event: 'UPDATE',
+          oldText: existing?.textOriginal,
+          newText: mergedOrig,
+          actorId: ctx.actorId,
+          role: ctx.role,
+          runId: ctx.runId,
+          reason: resolved.reason ?? 'Updated existing memory',
+          sourceMessageId: ctx.sourceMessageId,
+          createdAt: ctx.now,
+        });
         const updated = this.getMemoryById(resolved.targetId);
         return {
           action: 'UPDATE',
@@ -723,10 +958,27 @@ export class EnterpriseMemoryStore {
     }
 
     if (resolved.action === 'DELETE' && resolved.targetId) {
-      this.db.run(`
+      const existing = this.getMemoryById(resolved.targetId);
+      const res = this.db.run(`
         UPDATE enterprise_memories SET is_deleted = 1, updated_at = ?
-        WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ?
+        WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
       `, [ctx.now, resolved.targetId, ctx.brandId, ctx.scope, ctx.scopeId]);
+      if (res.changes > 0) {
+        this.recordEvent({
+          memoryId: resolved.targetId,
+          brandId: ctx.brandId,
+          scope: ctx.scope,
+          scopeId: ctx.scopeId,
+          event: 'DELETE',
+          oldText: existing?.textOriginal,
+          actorId: ctx.actorId,
+          role: ctx.role,
+          runId: ctx.runId,
+          reason: resolved.reason ?? 'Invalidated existing memory',
+          sourceMessageId: ctx.sourceMessageId,
+          createdAt: ctx.now,
+        });
+      }
       return {
         action: 'DELETE',
         targetId: resolved.targetId,
@@ -745,6 +997,20 @@ export class EnterpriseMemoryStore {
     }
 
     const created = this.insertMemory(ctx);
+    this.recordEvent({
+      memoryId: created.id,
+      brandId: ctx.brandId,
+      scope: ctx.scope,
+      scopeId: ctx.scopeId,
+      event: 'ADD',
+      newText: created.textOriginal,
+      actorId: ctx.actorId,
+      role: ctx.role,
+      runId: ctx.runId,
+      reason: resolved.reason ?? 'Added new memory',
+      sourceMessageId: ctx.sourceMessageId,
+      createdAt: ctx.now,
+    });
     return {
       action: 'ADD',
       targetId: created.id,
@@ -758,6 +1024,8 @@ export class EnterpriseMemoryStore {
     brandId: string;
     scope: MemoryScope;
     scopeId: string;
+    agentId?: string;
+    runId?: string;
     textNormalized: string;
     textOriginal: string;
     contentHash: string;
@@ -773,18 +1041,150 @@ export class EnterpriseMemoryStore {
     const confidence = Math.max(0, Math.min(1, Number.isFinite(ctx.confidence) ? ctx.confidence : 1));
     this.db.run(`
       INSERT INTO enterprise_memories (
-        id, brand_id, scope, scope_id, text_normalized, text_original, content_hash,
+        id, brand_id, scope, scope_id, agent_id, run_id, text_normalized, text_original, content_hash,
         category, dialect, confidence, source_message_id, metadata_json,
         access_count, last_accessed_at, expires_at, is_deleted, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 0, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 0, ?, ?)
     `, [
-      id, ctx.brandId, ctx.scope, ctx.scopeId, ctx.textNormalized, ctx.textOriginal, ctx.contentHash,
+      id, ctx.brandId, ctx.scope, ctx.scopeId, ctx.agentId ?? null, ctx.runId ?? null,
+      ctx.textNormalized, ctx.textOriginal, ctx.contentHash,
       ctx.category, ctx.dialect, confidence, ctx.sourceMessageId ?? null, JSON.stringify(ctx.metadata),
       ctx.expiresAt ?? null, ctx.now, ctx.now,
     ]);
     const inserted = this.getMemoryById(id);
     if (!inserted) throw new Error('Failed to read back inserted enterprise memory');
     return inserted;
+  }
+
+  private recordEvent(input: {
+    memoryId: string;
+    brandId: string;
+    scope: MemoryScope;
+    scopeId: string;
+    event: MemoryEventType;
+    oldText?: string;
+    newText?: string;
+    actorId?: string;
+    role?: string;
+    runId?: string;
+    reason?: string;
+    sourceMessageId?: string;
+    createdAt: number;
+  }): void {
+    this.db.run(`
+      INSERT INTO enterprise_memory_events (
+        id, memory_id, brand_id, scope, scope_id, event,
+        old_text, new_text, actor_id, role, run_id, reason, source_message_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [
+      crypto.randomUUID(),
+      input.memoryId,
+      input.brandId,
+      input.scope,
+      input.scopeId,
+      input.event,
+      input.oldText ?? null,
+      input.newText ?? null,
+      input.actorId ?? null,
+      input.role ?? null,
+      input.runId ?? null,
+      input.reason ?? null,
+      input.sourceMessageId ?? null,
+      input.createdAt,
+    ]);
+  }
+
+  getMemoryHistory(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    memoryId?: string;
+    limit?: number;
+  }): EnterpriseMemoryEvent[] {
+    const brandId = params.brandId ?? 'default';
+    const scope = params.scope ?? 'contact';
+    const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
+    if (params.memoryId) {
+      const rows = this.db.query(`
+        SELECT * FROM enterprise_memory_events
+        WHERE brand_id = ? AND scope = ? AND scope_id = ? AND memory_id = ?
+        ORDER BY created_at ASC LIMIT ?
+      `).all(brandId, scope, params.scopeId, params.memoryId, limit);
+      return rows.map(readEventRow);
+    }
+    const rows = this.db.query(`
+      SELECT * FROM enterprise_memory_events
+      WHERE brand_id = ? AND scope = ? AND scope_id = ?
+      ORDER BY created_at DESC LIMIT ?
+    `).all(brandId, scope, params.scopeId, limit);
+    return rows.map(readEventRow);
+  }
+
+  async consolidateBatch(
+    inputs: ConsolidateMemoryInput[],
+    options: { resolver?: AUDNResolver; now?: number } = {}
+  ): Promise<ConsolidateBatchResult> {
+    const decisions: AUDNDecision[] = [];
+    const seenHashes = new Set<string>();
+    let added = 0;
+    let updated = 0;
+    let deleted = 0;
+    let noop = 0;
+
+    for (const item of inputs) {
+      const brandId = item.brandId ?? 'default';
+      const scope = item.scope ?? 'contact';
+      const scopeId = item.scopeId.trim();
+      const raw = item.text.trim();
+      if (!scopeId || !raw) continue;
+      const norm = this.normalizer.normalizeForSearch(scrubCredentials(raw));
+      const hash = this.hashContent(brandId, scope, scopeId, norm);
+      if (seenHashes.has(hash)) {
+        decisions.push({ action: 'NOOP', reason: 'Intra-batch duplicate skipped', usedLlm: false });
+        noop++;
+        continue;
+      }
+      seenHashes.add(hash);
+      const decision = await this.consolidateMemory(item, options);
+      decisions.push(decision);
+      if (decision.action === 'ADD') added++;
+      else if (decision.action === 'UPDATE') updated++;
+      else if (decision.action === 'DELETE') deleted++;
+      else noop++;
+    }
+    return { decisions, added, updated, deleted, noop };
+  }
+
+  async recordProceduralMemory(input: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    agentId?: string;
+    runId?: string;
+    actorId?: string;
+    title: string;
+    steps: string[];
+    outcome: string;
+    sourceMessageId?: string;
+    now?: number;
+  }): Promise<AUDNDecision> {
+    const cleanSteps = input.steps.map((s) => s.trim()).filter(Boolean).slice(0, 8);
+    const summary = `[Procedure: ${input.title.trim()}] Steps: ${cleanSteps.join(' -> ')} | Outcome: ${input.outcome.trim()}`;
+    return this.consolidateMemory(
+      {
+        brandId: input.brandId,
+        scope: input.scope ?? 'agent',
+        scopeId: input.scopeId,
+        agentId: input.agentId,
+        runId: input.runId,
+        actorId: input.actorId,
+        text: summary,
+        category: 'procedure',
+        sourceMessageId: input.sourceMessageId,
+        confidence: 0.95,
+      },
+      { now: input.now }
+    );
   }
 
   getMemoryById(id: string): EnterpriseMemoryRecord | undefined {
@@ -812,11 +1212,25 @@ export class EnterpriseMemoryStore {
     return rows.map(readMemoryRow);
   }
 
-  deleteMemory(brandId: string, scope: MemoryScope, scopeId: string, id: string, now = Date.now()): boolean {
+  deleteMemory(brandId: string, scope: MemoryScope, scopeId: string, id: string, now = Date.now(), actorId?: string, reason?: string): boolean {
+    const existing = this.getMemoryById(id);
     const res = this.db.run(`
       UPDATE enterprise_memories SET is_deleted = 1, updated_at = ?
       WHERE id = ? AND brand_id = ? AND scope = ? AND scope_id = ? AND is_deleted = 0
     `, [now, id, brandId, scope, scopeId]);
+    if (res.changes > 0) {
+      this.recordEvent({
+        memoryId: id,
+        brandId,
+        scope,
+        scopeId,
+        event: 'DELETE',
+        oldText: existing?.textOriginal,
+        actorId,
+        reason: reason ?? 'Explicit delete',
+        createdAt: now,
+      });
+    }
     return res.changes > 0;
   }
 
@@ -957,6 +1371,87 @@ export class EnterpriseMemoryStore {
     return { entities, relationships: Array.from(collectedRels.values()) };
   }
 
+  private async getOrComputeEmbedding(
+    record: EnterpriseMemoryRecord,
+    embedder: EmbeddingProvider,
+    now: number
+  ): Promise<number[]> {
+    const cached = this.db.query(`
+      SELECT vector_json FROM memory_embeddings
+      WHERE memory_id = ? AND content_hash = ? LIMIT 1
+    `).get(record.id, record.contentHash);
+    if (isRecord(cached) && typeof cached.vector_json === 'string') {
+      try {
+        const parsed: unknown = JSON.parse(cached.vector_json);
+        if (Array.isArray(parsed) && parsed.every((n) => typeof n === 'number')) {
+          return parsed;
+        }
+      } catch {
+        // Recompute on corrupt cache row
+      }
+    }
+    const vec = await embedder(record.text);
+    this.db.run(`
+      INSERT INTO memory_embeddings (memory_id, content_hash, vector_json, dimensions, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(memory_id) DO UPDATE SET
+        content_hash = excluded.content_hash,
+        vector_json = excluded.vector_json,
+        dimensions = excluded.dimensions,
+        updated_at = excluded.updated_at
+    `, [record.id, record.contentHash, JSON.stringify(vec), vec.length, now]);
+    return vec;
+  }
+
+  async searchFederated(params: {
+    brandId?: string;
+    targets: FederatedScopeTarget[];
+    query: string;
+    limit?: number;
+    embedder?: EmbeddingProvider;
+    now?: number;
+  }): Promise<FederatedSearchResult[]> {
+    const brandId = params.brandId ?? 'default';
+    const limit = Math.max(1, Math.min(50, Math.floor(params.limit ?? 10)));
+    const now = params.now ?? Date.now();
+    const query = params.query.trim();
+    if (!query || params.targets.length === 0) return [];
+
+    const byId = new Map<string, FederatedSearchResult>();
+    for (const target of params.targets.slice(0, 6)) {
+      const scopeId = target.scopeId.trim();
+      if (!scopeId) continue;
+      const weight = typeof target.weight === 'number' && Number.isFinite(target.weight)
+        ? Math.max(0.1, Math.min(3.0, target.weight))
+        : 1.0;
+      const hits = await this.search({
+        brandId,
+        scope: target.scope,
+        scopeId,
+        query,
+        limit,
+        embedder: params.embedder,
+        now,
+      });
+      for (const hit of hits) {
+        const weightedScore = hit.score * weight;
+        const existing = byId.get(hit.record.id);
+        if (!existing || weightedScore > existing.score) {
+          byId.set(hit.record.id, {
+            ...hit,
+            score: weightedScore,
+            originScope: target.scope,
+            originScopeId: scopeId,
+          });
+        }
+      }
+    }
+
+    return Array.from(byId.values())
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, limit);
+  }
+
   // --- Zero-LLM Hybrid Retrieval with Reciprocal Rank Fusion (RRF) ---
 
   async search(params: {
@@ -998,13 +1493,13 @@ export class EnterpriseMemoryStore {
       graphRanked.sort((a, b) => b.score - a.score);
     }
 
-    // Channel 3: Optional Vector embedding similarity
+    // Channel 3: Optional Vector embedding similarity (with persisted hash-keyed cache)
     const vectorRanked: BM25ScoredItem<EnterpriseMemoryRecord>[] = [];
     if (params.embedder) {
       const normQuery = this.normalizer.normalizeForSearch(query);
       const queryVec = await params.embedder(normQuery);
       for (const rec of records) {
-        const recVec = await params.embedder(rec.text);
+        const recVec = await this.getOrComputeEmbedding(rec, params.embedder, now);
         const sim = cosineSimilarity(queryVec, recVec);
         if (sim > 0.1) vectorRanked.push({ item: rec, score: sim });
       }
@@ -1039,7 +1534,7 @@ export class EnterpriseMemoryStore {
     const results: HybridSearchResult[] = Array.from(fusedMap.values())
       .map((entry) => ({
         record: entry.record,
-        score: entry.rrfScore * (0.7 + 0.3 * entry.record.confidence),
+        score: entry.rrfScore * computeSalienceMultiplier(entry.record, now),
         sources: Array.from(entry.sources),
       }))
       .toSorted((a, b) => b.score - a.score)

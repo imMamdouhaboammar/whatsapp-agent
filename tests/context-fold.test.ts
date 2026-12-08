@@ -212,6 +212,38 @@ describe('Context Fold growth-gated background engine', () => {
     expect(store.getDossier(chatId)?.facts ?? []).toEqual([]);
   });
 
+  test('manual jobs distinguish no eligible history and provider failure, and permit retry', async () => {
+    const store = createStore();
+    let fail = true;
+    const worker = new ContextFoldEngine({memoryStore: store, summarizer: async () => {
+      if (fail) throw new Error('provider unavailable');
+      return {topic:'History',summary:'Compact history'};
+    }});
+    const finish = async (jobId: string) => {
+      for (let i=0;i<50;i++) {
+        const job=worker.getCompressionJob(chatId,jobId);
+        if (job?.status !== 'processing') return job;
+        await Bun.sleep(5);
+      }
+      throw new Error('Job did not finish');
+    };
+    const empty = worker.requestCompression(chatId);
+    if (!empty) throw new Error('Expected empty job');
+    expect((await finish(empty.id))?.status).toBe('no_eligible');
+    addMessages(store, 20);
+    const failed = worker.requestCompression(chatId);
+    if (!failed) throw new Error('Expected failed job');
+    expect(worker.requestCompression(chatId)?.id).toBe(failed.id);
+    expect((await finish(failed.id))?.status).toBe('failed');
+    expect(store.getFolds(chatId)).toHaveLength(0);
+    fail = false;
+    const retry = worker.requestCompression(chatId);
+    if (!retry) throw new Error('Expected retry job');
+    expect((await finish(retry.id))?.status).toBe('completed');
+    expect(store.getFolds(chatId)).toHaveLength(1);
+    expect(store.getMessages(chatId,20)).toHaveLength(20);
+  });
+
   test('worker failures leave raw history intact and allow a later retry', async () => {
     const store = createStore();
     addMessages(store, 20);
