@@ -199,6 +199,8 @@ export class ContactIdentityDirectory {
       'UNIQUE(brand_id, jid))',
     ].join(' '));
     this.db.run('CREATE INDEX IF NOT EXISTS idx_identity_aliases_contact ON identity_aliases(brand_id, contact_id)');
+    this.db.run('CREATE TABLE IF NOT EXISTS identity_direct_evidence (brand_id TEXT NOT NULL, jid TEXT NOT NULL, evidence_sha256 TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(brand_id,jid), UNIQUE(brand_id,evidence_sha256), FOREIGN KEY(brand_id,jid) REFERENCES identity_aliases(brand_id,jid)) STRICT');
+
     this.db.run([
       'CREATE TABLE IF NOT EXISTS identity_merges (',
       'id TEXT PRIMARY KEY, brand_id TEXT NOT NULL,',
@@ -290,6 +292,11 @@ export class ContactIdentityDirectory {
           || verifiedAt < 0) throw new IdentityEvidenceError();
       evidence = { source, verifiedAt };
     }
+    const direct = this.db.query<{verified_at:number},[string,string]>('SELECT verified_at FROM identity_direct_evidence WHERE brand_id=? AND jid=?').get(row.brand_id,row.jid);
+    if (direct) {
+      if (row.kind !== 'direct_phone' || !Number.isSafeInteger(direct.verified_at) || direct.verified_at < 0) throw new IdentityEvidenceError();
+      if (!evidence || direct.verified_at > evidence.verifiedAt) evidence = {source:'provider_verified',verifiedAt:direct.verified_at};
+    }
     const source = readChoice(row.source, ['transport_observation', 'history_import', 'owner_verified', 'provider_verified'], 'identity alias source');
     return {
       brandId: row.brand_id,
@@ -344,6 +351,38 @@ export class ContactIdentityDirectory {
     return sqliteTransaction(this.db, 'deferred', () => {
       const row = this.alias(brandId, jid);
       return row ? this.result(row) : undefined;
+    });
+  }
+
+  /** Explicit provider proof of control of a direct phone JID, without inventing an alias. */
+  verifyDirectIdentity(input: {brandId:string; jid:string; evidenceRef:string}): ContactIdentity {
+    const brandId=validatedBrand(input.brandId), parsed=validatedJid(input.jid);
+    if(parsed.kind!=='direct_phone'||typeof input.evidenceRef!=='string'||!EVIDENCE_REF.test(input.evidenceRef)
+      ||this.verifyEvidence?.(Object.freeze({brandId,primaryJid:parsed.jid,relatedJid:parsed.jid,source:'provider_verified',evidenceRef:input.evidenceRef}))!==true)throw new IdentityEvidenceError();
+    return this.atomic(()=>{
+      const alias=this.alias(brandId,parsed.jid);
+      if(!alias)throw new IdentityEvidenceError();
+      const digest=createHash('sha256').update(input.evidenceRef).digest('hex');
+      const prior=this.db.query('SELECT 1 FROM identity_direct_evidence WHERE brand_id=? AND jid=?').get(brandId,parsed.jid);
+      if(!prior){
+        this.db.query('INSERT INTO identity_direct_evidence(brand_id,jid,evidence_sha256,verified_at) VALUES (?,?,?,?)').run(brandId,parsed.jid,digest,timestamp(this.now));
+        this.bumpVersions(brandId,this.membersUnder(brandId,alias.contact_id));
+      }
+      const current=this.alias(brandId,parsed.jid);
+      if(!current)throw new IdentityEvidenceError();
+      return this.result(current);
+    });
+  }
+
+  /** A live provider mapping must not extend a component to another verified phone or LID. */
+  hasConflictingProviderPair(brandId:string,phone:string,lid:string):boolean {
+    const p=validatedJid(phone),l=validatedJid(lid);
+    if(p.kind!=='direct_phone'||l.kind!=='direct_lid')return true;
+    return sqliteTransaction(this.db,'deferred',()=>{
+      const rows=this.db.query<{primary_jid:string;related_jid:string},[string,string,string,string,string]>(
+        'SELECT primary_jid,related_jid FROM identity_merges WHERE brand_id=? AND active=1 AND (primary_jid IN (?,?) OR related_jid IN (?,?))'
+      ).all(validatedBrand(brandId),p.jid,l.jid,p.jid,l.jid);
+      return rows.some(row=>!(row.primary_jid===p.jid&&row.related_jid===l.jid)&&!(row.primary_jid===l.jid&&row.related_jid===p.jid));
     });
   }
 
