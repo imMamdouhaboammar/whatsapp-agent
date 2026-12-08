@@ -141,11 +141,28 @@ export class ContactOnboardingService {
     return sqliteTransaction(this.db, 'immediate', () => {
       const current = this.getEnrollment(input.workspaceId, input.enrollmentId);
       if (!current) throw new Error('enrollment_not_found');
-      // Canceling a pending request does not represent a participant consent event.
+      // Canceling a pending request does not represent a participant consent event,
+      // but still requires project management authorization when authority is bound.
       if (input.decision === 'revoked' && !input.evidence && current.status === 'pending_consent') {
+        if (this.authority) {
+          const owner = { workspaceId: current.workspaceId, actorId: this.authority.policy.authority.ownerId, role: 'owner' as const };
+          if (!Object.is(this.authority.canManageProject({ ...owner, projectId: current.projectId }, this.db), true)) {
+            throw new Error('verified_consent_required');
+          }
+        }
         return this.updateStatus(current, 'revoked');
       }
       const authority = this.authority, proof = input.evidence;
+      const latestEvidence = this.db
+        .query<{ record_json: string }, [string]>(
+          'SELECT record_json FROM tc_contact_consent_evidence WHERE enrollment_id=? ORDER BY generation DESC LIMIT 1',
+        )
+        .get(current.enrollmentId);
+      const parsedLatest: unknown = latestEvidence ? JSON.parse(latestEvidence.record_json) : undefined;
+      const latestObservedAt =
+        typeof parsedLatest === 'object' && parsedLatest !== null && 'observedAt' in parsedLatest
+          ? parsedLatest.observedAt
+          : undefined;
       if (!authority || !proof || ![proof.receiptId, proof.workspaceId, proof.projectId, proof.enrollmentId,
         proof.contactId, proof.transportAccountId].every(isTeamCoordinatorId)
         || Object.keys(proof).length !== 12
@@ -153,7 +170,7 @@ export class ContactOnboardingService {
         || proof.enrollmentId !== current.enrollmentId || proof.decision !== input.decision
         || proof.scope !== 'project_coordination' || proof.method !== 'participant_message'
         || !isEpochMillis(proof.observedAt) || proof.observedAt > this.now()
-        || proof.observedAt < current.updatedAt
+        || (typeof latestObservedAt === 'number' && proof.observedAt < latestObservedAt)
         || !Number.isSafeInteger(proof.identityVersion) || proof.identityVersion < 1
         || proof.transportAccountId !== authority.policy.authority.transportAccountId) {
         throw new Error('verified_consent_required');
@@ -174,15 +191,18 @@ export class ContactOnboardingService {
       const scope = {workspaceId: current.workspaceId, projectId: current.projectId};
       const member = authority.policy.readEnrollment(scope, proof.contactId);
       let status: EnrollmentStatus;
-      if (input.decision === 'granted' && current.status === 'pending_consent' && !member?.active) {
+      const canGrant = current.status === 'pending_consent' || current.status === 'declined' || current.status === 'revoked';
+      if (input.decision === 'granted' && canGrant && !member?.active) {
         authority.policy.recordEnrollment(owner, {...scope, memberId:proof.contactId, jid:phone.jid,
-          intent:'grant', consentSource:proof.receiptId, expectedRevision:member?.revision??0}, this.now());
+          intent:'grant', consentSource:proof.receiptId, expectedRevision:member?.revision??0,
+          expectedIdentity: { contactId: identity.contactId, version: identity.version }}, this.now());
         status = 'enrolled';
       } else if (input.decision === 'declined' && current.status === 'pending_consent') {
         status = 'declined';
       } else if (input.decision === 'revoked' && current.status === 'enrolled' && member?.active) {
         authority.policy.recordEnrollment(owner, {...scope, memberId:proof.contactId, jid:phone.jid,
-          intent:'revoke', consentSource:proof.receiptId, expectedRevision:member.revision}, this.now());
+          intent:'revoke', consentSource:proof.receiptId, expectedRevision:member.revision,
+          expectedIdentity: { contactId: identity.contactId, version: identity.version }}, this.now());
         status = 'revoked';
       } else throw new Error('consent_transition_conflict');
       const generation = (this.db.query<{n:number},[string]>('SELECT count(*) AS n FROM tc_contact_consent_evidence WHERE enrollment_id=?').get(current.enrollmentId)?.n??0)+1;
