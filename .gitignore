@@ -124,6 +124,8 @@ Thumbs.db
 *.diff
 
 # Agent Runtimes & Local Machine Artifacts
+.ai/
+.worktrees/
 .agentic-tdd-work-order.md
 .aegis/
 .bugkiller/

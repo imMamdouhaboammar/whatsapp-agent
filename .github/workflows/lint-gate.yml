@@ -87,8 +87,8 @@ jobs:
           python-version: "3.11"
       - name: Ruff lint and format
         run: |
-          uvx --from ruff==0.17.4 ruff check workers/media-python
-          uvx --from ruff==0.17.4 ruff format --check workers/media-python
+          uvx --from ruff==0.17.6 ruff check workers/media-python
+          uvx --from ruff==0.17.6 ruff format --check workers/media-python
       - name: Worker types and tests
         run: |
           uv run --no-project --with-requirements workers/media-python/requirements.txt --with mypy==2.4.1 --with types-openpyxl==3.1.5.20261122 mypy --strict workers/media-python

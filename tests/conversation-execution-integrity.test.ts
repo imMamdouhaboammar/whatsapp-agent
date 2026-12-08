@@ -57,7 +57,6 @@ describe('ExecutionQueue per-chat admission bound', () => {
   it('rejects same-key callers beyond the per-chat bound until slots drain', async () => {
     const { ExecutionQueue } = await import('../src/agent/execution-queue');
     const queue = new ExecutionQueue({ timeoutMs: 10_000, maxQueuedPerKey: 2 });
-    const gate = deferred<void>();
     const releaseOwner = await queue.acquire('chat1');
     // First waiter chains behind the owner (slot 2 of 2).
     const waiter = queue.acquire('chat1');
@@ -68,7 +67,6 @@ describe('ExecutionQueue per-chat admission bound', () => {
     // Slots drained: the key admits again.
     const release2 = await queue.acquire('chat1');
     release2();
-    void gate;
   });
 });
 
