@@ -1,8 +1,10 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { API_SCOPES, type ApiScope } from './types';
 
 export const API_KEY_PREFIX = 'wa_live_';
 const DISPLAY_BODY_CHARS = 8;
+const SCRYPT_KEY_BYTES = 32;
+const SCRYPT_SALT_BYTES = 16;
 
 export interface GeneratedApiKey {
   plaintext: string;
@@ -21,7 +23,25 @@ export function generateScopedApiKey(): GeneratedApiKey {
 }
 
 export function hashApiKey(plaintext: string): string {
-  return createHash('sha256').update(plaintext).digest('hex');
+  const salt = randomBytes(SCRYPT_SALT_BYTES).toString('hex');
+  const derived = scryptSync(plaintext, salt, SCRYPT_KEY_BYTES).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function extractApiKeyPrefix(plaintext: string): string | null {
+  if (!looksLikeScopedApiKey(plaintext)) return null;
+  return plaintext.slice(0, API_KEY_PREFIX.length + DISPLAY_BODY_CHARS);
+}
+
+export function verifyApiKeyHash(plaintext: string, storedHash: string): boolean {
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const derived = scryptSync(plaintext, salt, SCRYPT_KEY_BYTES);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (expected.length === 0 || derived.length !== expected.length) return false;
+  return timingSafeEqual(derived, expected);
 }
 
 export function looksLikeScopedApiKey(value: string): boolean {

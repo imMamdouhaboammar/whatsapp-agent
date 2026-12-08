@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ContactStage } from '../domain/types';
-import { generateScopedApiKey, hashApiKey, isApiScope, timingSafeHexEqual } from './api-keys';
+import { extractApiKeyPrefix, generateScopedApiKey, isApiScope, verifyApiKeyHash } from './api-keys';
 import { deliverWebhookEvent, generateWebhookSecret, isWebhookEvent } from './webhook-dispatcher';
 import type {
   ApiScope,
@@ -158,6 +158,7 @@ export class CrmStore {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_crm_api_keys_brand ON crm_api_keys(brand_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_crm_api_keys_brand_prefix ON crm_api_keys(brand_id, key_prefix);
 
       CREATE TABLE IF NOT EXISTS crm_webhook_endpoints (
         id TEXT PRIMARY KEY,
@@ -601,25 +602,25 @@ export class CrmStore {
   }
 
   verifyApiKey(plaintext: string): ScopedApiKeyRecord | null {
-    const candidateHash = hashApiKey(plaintext);
-    const row = this.db
+    const prefix = extractApiKeyPrefix(plaintext);
+    if (!prefix) return null;
+    const rows = this.db
       .query<Record<string, unknown>, [string, string]>(
         `SELECT id, name, key_prefix, key_hash, scopes_json, revoked_at, last_used_at, created_at
-         FROM crm_api_keys WHERE brand_id = ? AND key_hash = ? LIMIT 1`,
+         FROM crm_api_keys WHERE brand_id = ? AND key_prefix = ? AND revoked_at IS NULL LIMIT 20`,
       )
-      .get(this.brandId, candidateHash);
-    if (!row) return null;
-    if (!timingSafeHexEqual(String(row.key_hash), candidateHash)) return null;
-    if (row.revoked_at !== null && row.revoked_at !== undefined) return null;
+      .all(this.brandId, prefix);
+    const matched = rows.find((row) => verifyApiKeyHash(plaintext, String(row.key_hash)));
+    if (!matched) return null;
     const now = Date.now();
-    this.db.query(`UPDATE crm_api_keys SET last_used_at = ? WHERE id = ?`).run(now, String(row.id));
+    this.db.query(`UPDATE crm_api_keys SET last_used_at = ? WHERE id = ?`).run(now, String(matched.id));
     return {
-      id: String(row.id),
-      name: String(row.name),
-      keyPrefix: String(row.key_prefix),
-      scopes: decodeStringArray(String(row.scopes_json)).filter(isApiScope),
+      id: String(matched.id),
+      name: String(matched.name),
+      keyPrefix: String(matched.key_prefix),
+      scopes: decodeStringArray(String(matched.scopes_json)).filter(isApiScope),
       lastUsedAt: now,
-      createdAt: Number(row.created_at),
+      createdAt: Number(matched.created_at),
     };
   }
 
