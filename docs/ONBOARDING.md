@@ -26,7 +26,7 @@ bun run cli doctor
 ## 3. Minimum configuration
 
 | Setting | Why |
-|---|---|
+| --- | --- |
 | `GEMINI_API_KEY`, or a signed-in `gcloud` with `GOOGLE_CLOUD_PROJECT` | The model needs credentials. `.env.example` ships a sample `GOOGLE_CLOUD_PROJECT`; the client uses that value over your active gcloud project, so replace it with a project you can access or empty it. |
 | `HOST` and `AGENT_DASHBOARD_TOKEN` | The cockpit binds `127.0.0.1` by default. If you set another `HOST`, startup refuses to run unless the token is at least 24 characters. |
 | `AGENT_ALLOWED_ORIGINS` | Only when the cockpit sits behind a reverse proxy. |

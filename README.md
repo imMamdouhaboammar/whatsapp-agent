@@ -15,13 +15,14 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay.
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 115 tools (19 standalone tools plus a 20th funnel tool when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations. There is no HTTP MCP endpoint.
+- **Model Context Protocol (MCP)**: Native stdio MCP server exposing 115 tools (including `whatsapp_funnel_scatter_gather` when embedded with a funnel engine) for Claude Desktop, Gemini CLI, Cursor, and custom agent integrations.
+- **CRM & Executive Coordinator**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside team-coordinator consent, enrollment, grants, and follow-up controls.
 - **Persistence and migration**: Chat, draft and capability runtime stores currently use SQLite WAL. PostgreSQL migration/import tooling and an optional PostgreSQL-backed learning-memory store exist; the complete runtime cutover is pending. See [Implementation status](docs/IMPLEMENTATION_STATUS.md).
-- **Web cockpit**: React 19 interface with Tailwind CSS, bilingual layout (Arabic RTL and English LTR), real-time Server-Sent Events (SSE), Brand Brain manager, and token-gated access.
+- **Web cockpit**: React 19 interface with Tailwind CSS, bilingual layout (Arabic RTL and English LTR), real-time Server-Sent Events (SSE), CRM Hub, Brand Brain manager, and owner session authentication.
 
 ## Quick start
 
-New here? Follow the [Onboarding guide](docs/ONBOARDING.md) for first run, linking a number and choosing a reply mode.
+See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and moderation mode selection.
 
 ### Prerequisites
 
@@ -274,43 +275,19 @@ whatsapp-agent/
 ├── src/
 │   ├── index.ts                 # Server setup, Hono routes, SSE streaming, turn loop
 │   ├── cli.ts                   # CLI entry point (doctor, simulate, pair)
-│   ├── agent/                   # Autonomous workflows and background services
-│   │   ├── autonomous-operator.ts # Capability execution and goal planning
-│   │   ├── brand-knowledge.ts     # Document and policy management
-│   │   ├── capabilities-api.ts    # Protected brand data and configuration endpoints
-│   │   ├── reflection-worker.ts   # Background thread reflection for cold conversations
-│   │   └── turn-coordinator.ts    # Orchestration between moderator and capabilities
-│   ├── ai/                      # Model integration and generation
-│   │   ├── adaptive-style.ts      # Conversational tone adaptation
-│   │   ├── audio-transcriber.ts   # Audio transcription via Gemini
-│   │   ├── gemini-client.ts       # Vertex AI and Google Gen AI client with ADC
-│   │   ├── model-fallback.ts      # Fail-closed auth and retry fallback
-│   │   ├── moderator-agent.ts     # Persona and moderation decision engine
-│   │   ├── reflection-engine.ts   # Distillation and rule extraction
-│   │   └── voice-synthesizer.ts   # Text-to-speech voice note synthesis
-│   ├── domain/                  # Business logic and local persistence
-│   │   ├── burst-accumulator.ts   # Rapid sequential message fuser
-│   │   ├── learning-memory.ts     # Dual markdown and database learning store
-│   │   ├── memory-store.ts        # SQLite storage for messages, chats, and drafts
-│   │   ├── message-splitter.ts    # Multi-bubble message segmenter
-│   │   ├── permission-engine.ts   # Deterministic intent-to-action policy rules
-│   │   ├── rate-limiter.ts        # Human typing cadence delays and dispatch queue
-│   │   ├── types.ts               # Core domain models and interfaces
-│   │   └── user-memory.ts         # Contact facts with credential screening
-│   ├── funnel/                  # External system fan-out
-│   │   ├── circuit-breaker.ts     # Per-target failure tracking and recovery
-│   │   ├── engine.ts              # Scatter-gather and hedged race executor
-│   │   └── registry.ts            # External integration endpoints
-│   ├── mcp/                     # Model Context Protocol
-│   │   ├── cli.ts                 # Stdio runner for external AI assistants
-│   │   └── server.ts              # MCP tool registrations and handlers
-│   ├── persistence/             # Database access
-│   │   └── postgres/              # PostgreSQL schema migrations and learning store
-│   ├── sales/                   # Sales agent, catalog, pipeline, and predictive scoring
-│   └── server/                  # HTTP transport
-│       ├── api.ts                 # REST endpoints
-│       ├── dashboard-auth.ts      # Token authentication and session cookies
-│       └── sse.ts                 # Server-Sent Events broadcaster
+│   ├── agent/                   # Autonomous workflows, CRM/context harness, and team coordinator
+│   ├── ai/                      # Model routing, reflection, audio transcription, and voice synthesis
+│   ├── crm/                     # Contacts, tags, quick replies, automations, webhooks, scoped API keys
+│   ├── domain/                  # SQLite WAL stores, context folding/tiering, enterprise memory
+│   ├── founder/                 # Founder economics lab and unit-economics models
+│   ├── funnel/                  # Scatter-gather external API fan-out and circuit breakers
+│   ├── identity/                # Reversible contact identity and phone/LID directory
+│   ├── mcp/                     # MCP server, tool registry, domain tool modules, and stdio runner
+│   ├── persistence/             # PostgreSQL schema migrations and learning store
+│   ├── sales/                   # Sales agent playbook, catalog, pipeline, and predictive scoring
+│   ├── security/                # Credential scrubber, key transparency audit, privacy logging
+│   └── server/                  # Hono REST endpoints, owner session auth, and SSE broadcaster
+├── docs/                        # Architecture guides (docs/ARCHITECTURE.md) and QA audits
 ├── changelog-site/              # Static product updates center (Vite, React 19)
 ├── ui/                          # Web cockpit (Vite, React 19, Tailwind CSS, Astryx)
 │   └── src/
@@ -326,17 +303,13 @@ whatsapp-agent/
 Run verification before opening a pull request:
 
 ```bash
-# Run backend test suite
-bun test
-
-# Run UI SSR component tests
-cd ui && bun test:ui
-
-# Verify frontend build and type checking
-cd ui && bun run build
-
-# Run vulnerability scan across all package lockfiles
-bun run security:audit
+bun run lint:ts                  # Type-aware oxlint across backend, UI, scripts, and tests
+bun run lint:python              # Ruff / mypy checks on Python workers and QA scripts
+bun run typecheck                # Backend and UI TypeScript type checking
+bun test                         # Backend test suite
+(cd ui && bun test:ui)           # UI SSR component and bundle budget tests
+(cd ui && bun run build)         # Frontend production bundle
+bun run security:audit           # Polyglot dependency vulnerability audit
 ```
 
 ## Self-hosting with Docker & Redis

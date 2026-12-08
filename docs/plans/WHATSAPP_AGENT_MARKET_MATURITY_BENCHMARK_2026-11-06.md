@@ -43,6 +43,7 @@ Do not recreate unavailable Meta metadata by guessing. If a campaign source is u
 For catalogs, a Shopify, WooCommerce, ERP, PostgreSQL, Google Sheets or authorized product-feed integration can satisfy the product recommendation benchmark. Direct access to the native WhatsApp catalog is optional and only required for an explicitly supported adapter
 
 **Primary evidence:**  
+
 - [Meta Business Agent product page](https://whatsappbusiness.com/products/business-app-ai-agent/)  
 - [Meta resource: setup, testing, feedback, takeover](https://whatsappbusiness.com/resources/resource-library/meta-business-agent-whatsapp/)  
 - [June 2026 announcement, Business Agent Platform](https://whatsappbusiness.com/blog/introducing-meta-business-agent-ai/)
@@ -56,6 +57,7 @@ Zendesk documents AI agents that use knowledge, generative procedures, authorize
 These establish a useful product benchmark, **not a formal ISO or regulatory industry standard**
 
 **Primary evidence:**  
+
 - [Intercom Fin explained](https://www.intercom.com/help/en/articles/7120684-fin-ai-agent-explained)  
 - [Zendesk AI agents](https://support.zendesk.com/hc/en-us/articles/6970583409690-About-AI-agents)
 
