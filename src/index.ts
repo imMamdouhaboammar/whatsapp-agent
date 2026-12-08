@@ -3,6 +3,9 @@ import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
+import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
+import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/production-host';
+import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
@@ -23,11 +26,11 @@ import type { SendIntent } from './domain/send-ledger';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
-import { createApiServer } from './server/api';
+import { createApiServer, type ApiDependencies } from './server/api';
 import { planVoiceDesign } from './ai/voice-design-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
-import { WhatsAppSocketClient } from './transport/whatsapp-socket';
+import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
@@ -51,6 +54,7 @@ export async function createFableWhatsAppAgent(options: {
   port?: number;
   dataDir?: string;
   autoConnect?: boolean;
+  baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
   capabilityAutopilotBrandId?: string;
@@ -62,6 +66,7 @@ export async function createFableWhatsAppAgent(options: {
   plannerEnv?: Readonly<Record<string, string | undefined>>;
   /** Programmatic fixture only. No environment-controlled or production activation. */
   teamCoordinatorShadow?: ShadowMetaSetup;
+  teamCoordinatorHost?: Pick<ApiDependencies,'teamCoordinatorDigest'|'teamCoordinatorContext'|'teamCoordinatorMetadata'|'teamCoordinatorRoster'|'teamCoordinatorProjects'|'teamCoordinatorApproval'|'teamCoordinatorApprovalPreview'|'teamCoordinatorMutation'|'teamCoordinatorEnrollment'|'teamCoordinatorGrants'>;
   /** Trusted owner/business data source. No proactive sends when absent. */
   proactiveEligibility?: (trigger: FollowUpTrigger, now: number) => Promise<ProactiveEligibility>;
 } = {}) {
@@ -200,6 +205,7 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
+  let participantAuthorization: ProductionParticipantAuthorization | undefined;
   let proactiveScheduler: ProactiveEngagementScheduler | undefined;
   const deferredServices: {
     sendIntents?: SendIntentService;
@@ -437,7 +443,7 @@ export async function createFableWhatsAppAgent(options: {
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
-    whatsappClient = new WhatsAppSocketClient({
+    const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
     sessionDir: `${dataDir}/session`,
     audioTranscriber,
     onStateChange: (state) => {
@@ -458,8 +464,18 @@ export async function createFableWhatsAppAgent(options: {
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
       sse.broadcast('chat_updated', { chatId });
     },
+    onTeamProviderMessage: event => {
+      try {
+        participantAuthorization?.accept(event);
+      } catch (err) {
+        logEvent('warn', 'team_provider_message_error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
     onMessage: handleInboundMessage
-    });
+    };
+    whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
   }
 
   const handleMetaEvent = async (event: MetaCloudWebhookEvent): Promise<void> => {
@@ -712,6 +728,38 @@ export async function createFableWhatsAppAgent(options: {
   // Initialize Scatter-Gather Funnel Engine (WA-023: only when the profile enables it)
   const funnelEngine = runtimeProfile.funnelEnabled ? createDefaultFunnelEngine({ port }) : undefined;
 
+  // Explicit dashboard-owner provisioning; no participant or execution authority is implied.
+  const dashboardToken = options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '';
+  let productionHost: ProductionHostState | undefined;
+  if (!options.teamCoordinatorHost && !options.teamCoordinatorShadow && dataDir !== ':memory:') {
+    if (dashboardToken.trim().length < 24) productionHost = { state: 'authentication_required' };
+    else {
+      try {
+        const configuredHost = new ProductionTeamCoordinatorHost(resolveDataPath('fable_whatsapp.db', dataDir));
+        productionHost = { state: 'configured', host: configuredHost };
+        if(configuredHost.dashboardOwner&&whatsappClient&&transportMode==='baileys'){
+          try{
+            participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,'contact-identity.sqlite'),()=>whatsappClient?.getVerifiedReceivingAccount());
+            productionHost.authorization=participantAuthorization;
+          }catch(error){console.warn('[Team Coordinator] Participant authorization unavailable:',describeError(error));}
+        }
+      } catch (error) {
+        productionHost = { state: 'unavailable' };
+        console.warn('[Team Coordinator] Production host unavailable:', describeError(error));
+      }
+    }
+  }
+  const host = productionHost?.state === 'configured' ? productionHost.host : undefined;
+  const productionReadScope = host?.dashboardOwner && {
+    teamCoordinatorDigest: { database: host.database, dashboardOwner: host.dashboardOwner, canReadProject: host.canReadProject },
+    teamCoordinatorContext: true,
+    teamCoordinatorContextReady: () => host.status() === 'ready',
+    teamCoordinatorMetadata: true,
+    teamCoordinatorRoster: true,
+    teamCoordinatorEnrollment: { canManageProject: host.canReadProject },
+    teamCoordinatorProjects: { readProjectPage: host.readProjectPage },
+  };
+
   // Create API App
   const app = createApiServer({
     memoryStore,
@@ -724,7 +772,9 @@ export async function createFableWhatsAppAgent(options: {
     voiceSynthesizer,
     voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
     funnelEngine,
-    dashboardToken: options.dashboardToken ?? process.env.AGENT_DASHBOARD_TOKEN ?? '',
+    dashboardToken,
+    teamCoordinatorProductionHost: productionHost,
+    ...productionReadScope,
     dualMemoryManager,
     reflectionWorker,
     reflectionEngine,
@@ -736,7 +786,8 @@ export async function createFableWhatsAppAgent(options: {
     capabilityMatrix: capabilityMatrix(runtimeProfile, transportMode),
     funnelDisabled: !runtimeProfile.funnelEnabled,
     mcpClientManager,
-    broadcastOrchestrator
+    broadcastOrchestrator,
+    ...options.teamCoordinatorHost
   });
 
   registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '');
@@ -804,6 +855,8 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();
+    participantAuthorization?.close();
+    host?.close();
     recipientDirectory?.close();
     capabilities.close();
     await mcpClientManager.shutdown();
@@ -834,6 +887,8 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore.close();
     rsiLedger.close();
     shadowIngress?.close();
+    participantAuthorization?.close();
+    host?.close();
     recipientDirectory?.close();
     capabilities.close();
     await mcpClientManager.shutdown();
