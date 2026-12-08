@@ -55,6 +55,7 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { isAbsolute, join } from 'node:path';
 import { describeBurst, describeError, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
+import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 
 export async function createFableWhatsAppAgent(options: {
@@ -1055,13 +1056,22 @@ export async function createFableWhatsAppAgent(options: {
 if (import.meta.main) {
   const host = process.env.HOST || '127.0.0.1';
   assertSafeDashboardBind(host, process.env.AGENT_DASHBOARD_TOKEN ?? '');
+  const attachConfig = readRuntimeAttachConfig(process.env);
   defaultLifecycle.attachSignalHandlers();
-  const agent = await createFableWhatsAppAgent({ autoConnect: true });
-  console.log(`✨ [Fable Agentic WhatsApp] Live at http://localhost:${agent.port}`);
-  const server = Bun.serve({
-    fetch: agent.app.fetch,
-    port: agent.port,
-    hostname: host
-  });
-  defaultLifecycle.registerHttpServer(server);
+  try {
+    await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort) => {
+      const agent = await createFableWhatsAppAgent({ autoConnect: true });
+      const server = Bun.serve({
+        fetch: agent.app.fetch,
+        port: agent.port,
+        hostname: host
+      });
+      defaultLifecycle.registerHttpServer(server);
+      if (attachPort !== undefined) console.log(`[Runtime attach] Listening on 127.0.0.1:${attachPort}`);
+      console.log(`✨ [Fable Agentic WhatsApp] Live at http://localhost:${agent.port}`);
+    });
+  } catch (error) {
+    await defaultLifecycle.shutdown('STARTUP_FAILURE');
+    throw error;
+  }
 }
