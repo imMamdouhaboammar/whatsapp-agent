@@ -76,3 +76,8 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 3. **Autonomous Capability Routing**: Infer domain and invoke native MCPs/skills without waiting for `@mentions`. Details in `Failure-lessons/autonomous-routing-discipline.md`.
 4. **Non-Interactive Automation**: Always pass `--yes`, `-f`, `git branch -D`, or `input=''` in unattended scripts. Details in `Failure-lessons/interactive-script-background-hang.md`.
 <!-- gate0-preflight:end -->
+
+<!-- BEGIN ZZZOPS WORKFLOW ADHERENCE -->
+## ZzzOps tracked workflow
+For substantial agent work, use the reviewed [project charter and policy](.zzzops/PROJECT.md) and canonical GitHub Issues goals. Check native policy/portfolio readiness, reconcile dependencies, reserve resources before source work, and record observed verification and review checkpoints. Read-only investigation and ZzzOps administration are exempt. Preserve repository rules; no merge, deployment, live provider effects or policy changes without the required authority.
+<!-- END ZZZOPS WORKFLOW ADHERENCE -->
