@@ -1,12 +1,20 @@
 """Real Chromium + production composition with only the external WhatsApp socket mocked."""
-from playwright.sync_api import sync_playwright, expect
+import os
+import re
+import sys
 from urllib.parse import urlsplit
-import sys,re
+
+from playwright.sync_api import expect, sync_playwright
+
 url=sys.argv[1].rstrip('/')
 parsed=urlsplit(url)
 assert parsed.scheme=='http' and parsed.hostname=='127.0.0.1' and parsed.port!=3000 and not parsed.path
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless=True)
+ chrome_path = os.environ.get('CHROME_PATH') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+ launch_opts = {'headless': True}
+ if os.path.exists(chrome_path):
+  launch_opts['executable_path'] = chrome_path
+ b=p.chromium.launch(**launch_opts)
  page=b.new_page(viewport={'width':1440,'height':900})
  page.set_default_timeout(12000)
  marker=page.request.get(url+'/__team_auth_fixture').json()

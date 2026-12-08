@@ -86,7 +86,7 @@ export function ProjectGrantAvailability({projectId}:{projectId:string}){
    </form>
    <h4>{tr('سجل الصلاحيات','Grant catalog')}</h4>
    {!grants.length&&<p>{tr('لا توجد صلاحيات في الصفحة الحالية.','No grants in this page.')}</p>}
-   {grants.map(g=><article key={g.grantId} className="tc-state tc-auth-record">
+   {grants.map(g=><article key={g.grantId} className="tc-auth-record">
     <strong>{g.purpose}</strong><p>{tr('الإصدار','Revision')} {g.revision} · {g.mode} · {g.revokedAt!==null?tr('ملغاة','Revoked'):tr('محفوظة','Recorded')}</p>
     <p>{g.actions.join(', ')} · {g.maxActions} · {new Date(g.endsAt).toLocaleString()}</p>
     <div className="tc-executive-toolbar">
