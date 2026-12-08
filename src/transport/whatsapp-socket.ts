@@ -21,6 +21,18 @@ import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
 
+export interface TeamProviderMessage {
+  readonly accountJid: string;
+  readonly phoneJid: string;
+  readonly lidJid: string | null;
+  readonly messageId: string;
+  readonly observedAt: number;
+  readonly text: string;
+}
+const directPhoneJid = /^\d{8,15}@s\.whatsapp\.net$/;
+const directLidJid = /^\d{5,20}@lid$/;
+const teamCommand = /^TC-(?:ID|CONSENT|REVOKE)(?:\s|$)/;
+
 export interface WhatsAppReactionEvent {
   chatId: string;
   messageId: string;
@@ -76,6 +88,7 @@ export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpd
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
   user?: Pick<NonNullable<WASocket['user']>, 'id' | 'name'>;
+  signalRepository?: {lidMapping: Pick<NonNullable<WASocket['signalRepository']>['lidMapping'],'getPNForLID'|'getLIDForPN'>};
 };
 
 type BaileysConfig = Parameters<typeof makeWASocket>[0];
@@ -98,6 +111,7 @@ export type WhatsAppSocketOptions = {
   audioTranscriber?: AudioTranscriber;
   onStateChange?: (state: PairingSnapshot) => void;
   onMessage?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
+  onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   onReaction?: (reaction: WhatsAppReactionEvent) => void;
   onMessageStatus?: (event: WhatsAppMessageStatusEvent) => void;
   /** WA-013/WA-014 test seams; production defaults preserve the current Baileys wiring. */
@@ -140,6 +154,7 @@ export class WhatsAppSocketClient {
   private sessionDir: string;
   private audioTranscriber?: AudioTranscriber;
   private onStateChange?: (state: PairingSnapshot) => void;
+  private readonly onTeamProviderMessage?: (event: TeamProviderMessage) => void;
   private onMessageCallback?: (message: ChatMessage, metadata?: { historical: boolean }) => void;
   private onReactionCallback?: (reaction: WhatsAppReactionEvent) => void;
   private onMessageStatusCallback?: (event: WhatsAppMessageStatusEvent) => void;
@@ -194,6 +209,7 @@ export class WhatsAppSocketClient {
     this.audioTranscriber = options.audioTranscriber;
     this.onStateChange = options.onStateChange;
     this.onMessageCallback = options.onMessage;
+    this.onTeamProviderMessage = options.onTeamProviderMessage;
     this.onReactionCallback = options.onReaction;
     this.onMessageStatusCallback = options.onMessageStatus;
     this.loadSocket = options.socketFactory
@@ -203,6 +219,45 @@ export class WhatsAppSocketClient {
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
     this.mediaDownloader = options.mediaDownloader
       ?? ((message) => downloadMediaMessage(message, 'stream', {}));
+  }
+
+  /** Trust the current authenticated socket, never a browser or parsed chat identity. */
+  getVerifiedReceivingAccount(): string | undefined {
+    const socket=this.sock;
+    if(this.currentState.state!=='connected'||!socket?.authState.creds.registered||!socket.user?.id)return undefined;
+    const jid=jidNormalizedUser(socket.user.id);
+    return directPhoneJid.test(jid)?jid:undefined;
+  }
+
+  private async interceptTeamCommand(raw:WAMessage,type:'notify'|'append',socket:WhatsAppSocketPort,generation:number):Promise<boolean> {
+    if(!this.onTeamProviderMessage)return false;
+    const text=raw.message?.conversation??raw.message?.extendedTextMessage?.text;
+    if(typeof text!=='string'||!teamCommand.test(text))return false;
+    // Reserved messages never enter the generic reply/autopilot path, even if malformed or rejected.
+    if(type!=='notify'||raw.key.fromMe!==false||raw.key.participant||!raw.key.remoteJid
+      ||!raw.key.id||raw.key.id.length>256||text.length>256||raw.messageStubType)return true;
+    const account=this.getVerifiedReceivingAccount();
+    const observedAt=Number(raw.messageTimestamp)*1000,now=Date.now();
+    if(!account||!Number.isSafeInteger(observedAt)||observedAt<=0||observedAt>now+5000||now-observedAt>300000)return true;
+    const primary=jidNormalizedUser(raw.key.remoteJid),alt=raw.key.remoteJidAlt?jidNormalizedUser(raw.key.remoteJidAlt):undefined;
+    let phone:string|undefined,lid:string|null=null;
+    if(directPhoneJid.test(primary)){phone=primary;if(alt){if(!directLidJid.test(alt))return true;lid=alt;}}
+    else if(directLidJid.test(primary)){lid=primary;if(alt){if(!directPhoneJid.test(alt))return true;phone=alt;}}
+    else return true;
+    if(lid){
+      const mapping=socket.signalRepository?.lidMapping;
+      if(!mapping)return true;
+      const resolved=await mapping.getPNForLID(lid);
+      if(!resolved)return true;
+      const canonical=jidNormalizedUser(resolved);
+      if(!directPhoneJid.test(canonical)||(phone&&phone!==canonical))return true;
+      const reverse=await mapping.getLIDForPN(canonical);
+      if(!reverse||jidNormalizedUser(reverse)!==lid)return true;
+      phone=canonical;
+    }
+    if(!phone||phone===account||generation!==this.socketGeneration||this.sock!==socket||this.getVerifiedReceivingAccount()!==account)return true;
+    this.onTeamProviderMessage(Object.freeze({accountJid:account,phoneJid:phone,lidJid:lid,messageId:raw.key.id,observedAt,text}));
+    return true;
   }
 
   getState(): PairingState {
@@ -518,7 +573,9 @@ export class WhatsAppSocketClient {
           }
 
           try {
+            if (await this.interceptTeamCommand(raw,type,sock,generation)) continue;
             const parsed = await this.parseIncomingMessage(raw);
+            if (generation !== this.socketGeneration || this.sock !== sock) continue;
             if (parsed) {
               this.onMessageCallback?.(parsed, { historical: type !== "notify" });
             }

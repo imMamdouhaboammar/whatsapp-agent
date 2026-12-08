@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
 after(async () => { await vite.close(); });
 const { LocaleProvider } = await vite.ssrLoadModule('/src/i18n.tsx');
-const { createTeamCoordinatorReadClient } = await vite.ssrLoadModule('/src/api/team-coordinator.ts');
+const { createTeamCoordinatorReadClient, createTeamCoordinatorHostClient } = await vite.ssrLoadModule('/src/api/team-coordinator.ts');
 const { CoordinatorProjectPicker, CoordinatorProjectPickerContent } =
   await vite.ssrLoadModule('/src/components/team-coordinator/CoordinatorProjectPicker.tsx');
 
@@ -81,4 +81,55 @@ await test('loading, empty, unavailable, missing, and denied do not invent proje
     assert.doesNotMatch(markup, /<option/);
   }
   assert.match(content({ phase: 'ready', page: { projects: [], nextCursor: null } }, null), /No accessible projects/);
+});
+
+await test('project approvals and member metadata have bounded scoped read contracts', async () => {
+  const approval = {id:id(4),taskId:id(3),recipientMemberId:id(2),revision:0,digest:'a'.repeat(64),text:'Exact draft',expiresAt:1800000000000};
+  const requests=[];
+  const api=createTeamCoordinatorReadClient(async (url,init)=>{
+    requests.push([url,init.method]);
+    return Response.json(url.includes('/approvals')?{items:[approval],nextCursor:null}:{members:[{memberId:id(2),revision:1,revoked:false}],nextCursor:null});
+  });
+  assert.deepEqual(await api.listApprovals(id(1)),{items:[approval],nextCursor:null});
+  assert.deepEqual(await api.listMembers(id(1)),{members:[{memberId:id(2),revision:1,revoked:false}],nextCursor:null});
+  assert.deepEqual(requests,[['/api/team-coordinator/v1/approvals?projectId='+id(1),'GET'],['/api/team-coordinator/v1/members?projectId='+id(1),'GET']]);
+  const malformed=createTeamCoordinatorReadClient(async()=>Response.json({items:[{...approval,digest:'wrong'}],nextCursor:null}));
+  await assert.rejects(malformed.listApprovals(id(1)),{name:'ApiError'});
+});
+
+await test('production catalog preserves confirmed project names without accepting arbitrary fields', async () => {
+  const named = { projects: [{ id: id(2), name: 'Launch plan' }], nextCursor: null };
+  const api = createTeamCoordinatorReadClient(async () => Response.json(named));
+  assert.deepEqual(await api.listProjects(), named);
+  assert.match(content({ phase: 'ready', page: named }, id(2)), /Launch plan/);
+  for (const project of [{ id: id(2), name: '' }, { id: id(2), name: 'Launch', actorId: id(1) }]) {
+    const invalid = createTeamCoordinatorReadClient(async () => Response.json({ projects: [project], nextCursor: null }));
+    await assert.rejects(invalid.listProjects(), { name: 'ApiError' });
+  }
+});
+
+await test('production setup and creation require strict confirmed response contracts and preserve the caller request ID', async () => {
+  const requests = [];
+  const project = { id: id(2), name: 'Launch plan' };
+  const api = createTeamCoordinatorHostClient(async (url, init) => {
+    requests.push({ url, init });
+    return Response.json(url.endsWith('/projects') ? project : { state: url.endsWith('/setup') ? 'restart_required' : 'setup_required' });
+  });
+  assert.deepEqual(await api.status(), { state: 'setup_required' });
+  assert.deepEqual(await api.setup(), { state: 'restart_required' });
+  assert.deepEqual(await api.createProject({ name: project.name, requestId: id(1) }), project);
+  assert.deepEqual(JSON.parse(requests[1].init.body), { confirm: true });
+  assert.deepEqual(JSON.parse(requests[2].init.body), { name: project.name, requestId: id(1) });
+  assert.ok(requests.every(r => r.init.credentials === 'same-origin'));
+  const invalid = createTeamCoordinatorHostClient(async () => Response.json({ ...project, name: 'Different' }));
+  await assert.rejects(invalid.createProject({ name: project.name, requestId: id(1) }), { name: 'ApiError' });
+});
+
+await test('host status distinguishes a recognized storage failure from an unrecognized unavailable response',async()=>{
+  for(const [state,error] of [['storage_integrity_failure','TEAM_HOST_STORAGE_INTEGRITY_FAILURE'],['configuration_unavailable','TEAM_HOST_UNAVAILABLE']]){
+    const client=createTeamCoordinatorHostClient(async()=>Response.json({state,error},{status:503}));
+    assert.deepEqual(await client.status(),{state});
+  }
+  const invalid=createTeamCoordinatorHostClient(async()=>Response.json({state:'ready',error:'unexpected'},{status:503}));
+  await assert.rejects(invalid.status(),{name:'ApiError',status:503});
 });

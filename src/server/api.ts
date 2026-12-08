@@ -22,6 +22,9 @@ import { createDefaultFunnelEngine } from '../funnel/default-engine';
 import { registerDashboardAuth } from './dashboard-auth';
 import { registerTeamCoordinatorApprovalPreviewRoutes } from './team-coordinator-approval-preview-routes';
 import { registerTeamCoordinatorApprovalRoutes, type TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
+import { registerTeamCoordinatorHostRoutes, type ProductionHostState } from './team-coordinator-host-routes';
+import { registerTeamCoordinatorGrantRoutes, type TeamCoordinatorGrantRoutes } from './team-coordinator-grant-routes';
+import { registerProjectEnrollmentRequests, type ProjectEnrollmentConfig } from './team-coordinator-enrollment-requests';
 import { registerTeamCoordinatorContextRoutes } from './team-coordinator-context-routes';
 import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-routes';
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
@@ -77,12 +80,16 @@ export interface ApiDependencies {
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
   /** Opt-in browser context; uses the same owner mapping as the digest and catalog. */
   teamCoordinatorContext?: boolean;
+  teamCoordinatorContextReady?: ()=>boolean;
   /** Opt-in reads use the exact dashboard owner, database and project grant supplied with the digest. */
   teamCoordinatorMetadata?: boolean;
   /** Member roster is a separate opt-in using the same exact project read grant. */
   teamCoordinatorRoster?: boolean;
   /** Optional installed catalog candidates; the existing digest workspace and project grant still authorize every ID. */
-  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'>;
+  teamCoordinatorProjects?: Pick<TeamCoordinatorProjectRoutes, 'candidateProjectIds'|'readProjectPage'>;
+  teamCoordinatorProductionHost?: ProductionHostState;
+  teamCoordinatorEnrollment?: Pick<ProjectEnrollmentConfig,'canManageProject'>;
+  teamCoordinatorGrants?: Omit<TeamCoordinatorGrantRoutes,'database'|'dashboardOwner'>;
   /** Opt-in decision persistence; authority and resolver are explicit, identity/database are shared with the digest. */
   teamCoordinatorApproval?: Omit<TeamCoordinatorApprovalRoutes, 'database' | 'dashboardOwner'>;
   /** Exact pending preview only, using the same initialized store and resolver as decisions. */
@@ -149,10 +156,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const dashboardToken = deps.dashboardToken ?? '';
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken);
+  if (deps.teamCoordinatorProductionHost) registerTeamCoordinatorHostRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorProductionHost, getEffectiveRequestOrigin);
   registerTeamCoordinatorRoutes(app, isVerifiedDashboardOwner, deps.teamCoordinatorDigest);
   const sharedCoordinatorScope = dashboardToken.trim() ? deps.teamCoordinatorDigest : undefined;
   registerTeamCoordinatorContextRoutes(app, isVerifiedDashboardOwner,
-    sharedCoordinatorScope && deps.teamCoordinatorContext ? { dashboardOwner: sharedCoordinatorScope.dashboardOwner } : undefined);
+    sharedCoordinatorScope && deps.teamCoordinatorContext ? { dashboardOwner: sharedCoordinatorScope.dashboardOwner, isReady: deps.teamCoordinatorContextReady } : undefined);
   registerTeamCoordinatorMetadataRoutes(app, isVerifiedDashboardOwner,
     deps.teamCoordinatorMetadata ? sharedCoordinatorScope : undefined);
   registerTeamCoordinatorMemberRoutes(app, isVerifiedDashboardOwner,
@@ -160,7 +168,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerTeamCoordinatorProjectRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorProjects ? {
       ...sharedCoordinatorScope,
-      candidateProjectIds: deps.teamCoordinatorProjects.candidateProjectIds
+      ...deps.teamCoordinatorProjects
     } : undefined);
   const approvalConfig = sharedCoordinatorScope && deps.teamCoordinatorApproval ? {
     ...deps.teamCoordinatorApproval,
@@ -175,6 +183,29 @@ export function createApiServer(deps: ApiDependencies): Hono {
       canReadProject: (scope, db) => Object.is(sharedCoordinatorScope.canReadProject(scope, db), true)
         && Object.is(approvalConfig.canDecideProject(scope, db), true)
     } : undefined);
+  registerProjectEnrollmentRequests(app, deps.teamCoordinatorProductionHost
+    ? c => isVerifiedDashboardOwner.browserSessionEpoch(c) !== undefined
+    : isVerifiedDashboardOwner,
+    sharedCoordinatorScope&&deps.teamCoordinatorEnrollment?{...sharedCoordinatorScope,...deps.teamCoordinatorEnrollment}:undefined,
+    deps.teamCoordinatorProductionHost ? getEffectiveRequestOrigin : undefined);
+  registerTeamCoordinatorGrantRoutes(app,isVerifiedDashboardOwner,()=>{
+    if(!sharedCoordinatorScope)return undefined;
+    const configured=deps.teamCoordinatorGrants;
+    if(configured)return {
+      ...configured,database:sharedCoordinatorScope.database,dashboardOwner:sharedCoordinatorScope.dashboardOwner,
+      canManageProject:(scope,db)=>Object.is(sharedCoordinatorScope.canReadProject(scope,db),true)&&Object.is(configured.canManageProject(scope,db),true)
+    };
+    const production=deps.teamCoordinatorProductionHost;
+    if(production?.state!=='configured'||!production.authorization)return undefined;
+    const authorization=production.authorization,policy=authorization.policy();
+    return policy?{
+      database:sharedCoordinatorScope.database,dashboardOwner:sharedCoordinatorScope.dashboardOwner,policy,
+      canManageProject:sharedCoordinatorScope.canReadProject,currentPolicyRevision:authorization.currentPolicyRevision,
+      isAvailable:projectId=>authorization.readiness(projectId).grants==='ready',
+      canIssueGrant:authorization.canIssueGrant,inspectGrant:authorization.inspectGrant,
+      canApproveInstructions:(_scope,ids)=>ids.length===0,
+    }:undefined;
+  },getEffectiveRequestOrigin);
   registerTeamCoordinatorMutationRoutes(app, isVerifiedDashboardOwner,
     sharedCoordinatorScope && deps.teamCoordinatorMutation ? {
       ...deps.teamCoordinatorMutation,
