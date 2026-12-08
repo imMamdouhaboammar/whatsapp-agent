@@ -8,10 +8,14 @@ import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreS
 import type {
   AUDNDecision,
   AUDNResolver,
+  ConsolidateBatchResult,
   ConsolidateMemoryInput,
   EmbeddingProvider,
+  EnterpriseMemoryEvent,
   EnterpriseMemoryRecord,
   EnterpriseMemoryStore,
+  FederatedScopeTarget,
+  FederatedSearchResult,
   GraphNeighborhood,
   HybridSearchResult,
   MemoryScope
@@ -181,6 +185,10 @@ export class MemoryStore {
     return this.sqlite.getDossier(chatId, asOfTimestamp);
   }
 
+  listDossiers(limit = 500): ContactDossier[] {
+    return this.sqlite.listDossiers(limit);
+  }
+
   saveDossier(dossier: ContactDossier) {
     this.sqlite.saveDossier(dossier);
   }
@@ -290,6 +298,50 @@ export class MemoryStore {
     return this.sqlite.getEnterpriseMemoryStore().consolidateMemory(input, options);
   }
 
+  consolidateMemoryBatch(
+    inputs: ConsolidateMemoryInput[],
+    options?: { resolver?: AUDNResolver; now?: number }
+  ): Promise<ConsolidateBatchResult> {
+    return this.sqlite.getEnterpriseMemoryStore().consolidateBatch(inputs, options);
+  }
+
+  getEnterpriseMemoryHistory(params: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    memoryId?: string;
+    limit?: number;
+  }): EnterpriseMemoryEvent[] {
+    return this.sqlite.getEnterpriseMemoryStore().getMemoryHistory(params);
+  }
+
+  searchEnterpriseMemoryFederated(params: {
+    brandId?: string;
+    targets: FederatedScopeTarget[];
+    query: string;
+    limit?: number;
+    embedder?: EmbeddingProvider;
+    now?: number;
+  }): Promise<FederatedSearchResult[]> {
+    return this.sqlite.getEnterpriseMemoryStore().searchFederated(params);
+  }
+
+  recordProceduralMemory(input: {
+    brandId?: string;
+    scope?: MemoryScope;
+    scopeId: string;
+    agentId?: string;
+    runId?: string;
+    actorId?: string;
+    title: string;
+    steps: string[];
+    outcome: string;
+    sourceMessageId?: string;
+    now?: number;
+  }): Promise<AUDNDecision> {
+    return this.sqlite.getEnterpriseMemoryStore().recordProceduralMemory(input);
+  }
+
   searchEnterpriseMemory(params: {
     brandId?: string;
     scope?: MemoryScope;
@@ -324,6 +376,10 @@ export class MemoryStore {
 
   getAspectMemoryStore() {
     return this.sqlite.getAspectMemoryStore();
+  }
+
+  getExperienceLedger() {
+    return this.sqlite.getExperienceLedger();
   }
 
   getMclBus() {
@@ -384,6 +440,14 @@ export class MemoryStore {
 
   getBroadcastStore() {
     return this.sqlite.getBroadcastStore();
+  }
+
+  getCrmStore() {
+    return this.sqlite.getCrmStore();
+  }
+
+  queryReadOnly(sql: string, maxRows?: number) {
+    return this.sqlite.queryReadOnly(sql, maxRows);
   }
 
   saveInboundMessageWithJob(msg: ChatMessage, options: InboundMessageOptions) {

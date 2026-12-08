@@ -8,11 +8,14 @@ import { EntityGraphStore } from './entity-graph';
 import { PredictiveScoreStore } from '../sales/predictive-scorer';
 import { EnterpriseMemoryStore } from './enterprise-memory';
 import { AspectMemoryStore } from './aspect-memory';
+import { ExperienceEvolutionLedger } from './experience-ledger';
 import { MetadataChangeLogBus } from '../agent/mcl-pipeline';
 import { InboundJobLedger, type InboundJob, type InboundMessageOptions } from './inbound-job-ledger';
 import { BroadcastStore } from './broadcast-store';
+import { CrmStore } from '../crm/crm-store';
 import { resolveDataPath } from './data-dir';
 import { scrubCredentials } from './learning-memory';
+import { validateReadOnlySql } from './sql-guardrail';
 import type {
   AgentDraft,
   AgentMode,
@@ -208,7 +211,9 @@ export class SqliteStore {
   private predictiveScores: PredictiveScoreStore;
   private mclBus: MetadataChangeLogBus;
   private aspectMemory: AspectMemoryStore;
+  private experienceLedger: ExperienceEvolutionLedger;
   private broadcastStore: BroadcastStore;
+  private crmStore: CrmStore;
   private pendingStatuses = new Map<string, NonNullable<ChatMessage['status']>>();
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -230,7 +235,9 @@ export class SqliteStore {
     this.predictiveScores = new PredictiveScoreStore(this.db);
     this.mclBus = new MetadataChangeLogBus();
     this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
+    this.experienceLedger = new ExperienceEvolutionLedger(this.db);
     this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+    this.crmStore = new CrmStore(this.db, options.brandId);
 
     if (options.legacyDataDir) {
       this.importLegacyJson(options.legacyDataDir);
@@ -611,6 +618,10 @@ export class SqliteStore {
       : this.db.query('SELECT * FROM contact_dossiers WHERE chat_id = ? LIMIT 1;').get(chatId);
     if (result === null) return undefined;
     const row = sqliteRow(result);
+    return this.decodeDossierRow(row);
+  }
+
+  private decodeDossierRow(row: Record<string, unknown>): ContactDossier {
     return {
       chatId: textColumn(row, 'chat_id'),
       name: textColumn(row, 'name'),
@@ -622,6 +633,14 @@ export class SqliteStore {
       notes: optionalText(row, 'notes'),
       updatedAt: numberColumn(row, 'updated_at')
     };
+  }
+
+  listDossiers(limit = 500): ContactDossier[] {
+    const safeLimit = Math.min(Math.max(1, limit), 500);
+    const rows = this.db
+      .query('SELECT * FROM contact_dossiers ORDER BY updated_at DESC LIMIT ?;')
+      .all(safeLimit);
+    return rows.map((row) => this.decodeDossierRow(sqliteRow(row)));
   }
 
   addFactToDossier(chatId: string, fact: string) {
@@ -920,6 +939,10 @@ export class SqliteStore {
     return this.aspectMemory;
   }
 
+  getExperienceLedger(): ExperienceEvolutionLedger {
+    return this.experienceLedger;
+  }
+
   getSendLedger(): SendLedger {
     return this.sendLedger;
   }
@@ -930,6 +953,10 @@ export class SqliteStore {
 
   getBroadcastStore(): BroadcastStore {
     return this.broadcastStore;
+  }
+
+  getCrmStore(): CrmStore {
+    return this.crmStore;
   }
 
   /** Read-side handle for the durable inbound work ledger. */
@@ -1151,6 +1178,44 @@ export class SqliteStore {
     transaction();
     this.checkpointAndVacuum();
     return { success: true, clearedTables };
+  }
+
+  private static readonly READ_ONLY_TABLES = new Set([
+    'chats',
+    'messages',
+    'drafts',
+    'conversation_folds',
+    'contact_dossiers',
+    'contact_memories',
+    'crm_quick_replies',
+    'crm_tags',
+    'crm_contact_tags',
+    'crm_automations',
+  ]);
+
+  /**
+   * Executes a guardrailed, single-statement read-only SELECT query against allowlisted tables.
+   */
+  queryReadOnly(
+    sql: string,
+    maxRows: number = 50,
+  ): { valid: boolean; sql: string; rows: Array<Record<string, unknown>>; error?: string } {
+    const check = validateReadOnlySql(sql, SqliteStore.READ_ONLY_TABLES);
+    if (!check.valid) {
+      return { valid: false, sql: check.normalizedSql, rows: [], error: check.reason };
+    }
+    const cappedLimit = Math.min(100, Math.max(1, Math.floor(maxRows)));
+    const hasLimit = /\blimit\s+\d+/i.test(check.normalizedSql);
+    const boundedSql = hasLimit ? check.normalizedSql : `${check.normalizedSql} LIMIT ${cappedLimit}`;
+    const rawRows = this.db.prepare(boundedSql).all();
+    const rows = rawRows
+      .filter((row): row is Record<string, unknown> => isRecord(row))
+      .slice(0, cappedLimit);
+    return {
+      valid: true,
+      sql: boundedSql,
+      rows,
+    };
   }
 
   close() {

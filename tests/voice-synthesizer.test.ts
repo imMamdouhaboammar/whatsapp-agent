@@ -5,6 +5,7 @@ import { VoiceSynthesizer } from '../src/ai/voice-synthesizer';
 describe('VoiceSynthesizer', () => {
   it('rejects a non-string Chirp audio payload', async () => {
     const synth = new VoiceSynthesizer({
+      vertexOnly: false,
       authProvider: async () => ({ token: 'local-test-token', project: 'local-test-project' }),
       fetcher: async (url) => url === 'https://texttospeech.googleapis.com/v1/text:synthesize'
         ? Response.json({ audioContent: [1, 2, 3] })
@@ -24,6 +25,7 @@ describe('VoiceSynthesizer', () => {
     const requests: Array<{ url: string; headers: Headers; body: unknown }> = [];
     let authCalls = 0;
     const synth = new VoiceSynthesizer({
+      vertexOnly: false,
       languageCode: 'ar-XA',
       ssmlGender: 'MALE',
       authProvider: async () => {
@@ -60,6 +62,7 @@ describe('VoiceSynthesizer', () => {
 
   it('reports failure when both providers reject instead of silently passing without synthesized audio', async () => {
     const synth = new VoiceSynthesizer({
+      vertexOnly: false,
       authProvider: async () => ({ token: 'local-test-token', project: 'local-test-project' }),
       fetcher: async () => Response.json({ error: { message: 'simulated provider unavailable' } }, {
         status: 503
@@ -72,6 +75,7 @@ describe('VoiceSynthesizer', () => {
     const audio = Buffer.from(await Bun.file(new URL('./fixtures/valid-silence-opus.ogg', import.meta.url)).arrayBuffer());
     let chirpCalled = false;
     const synth = new VoiceSynthesizer({
+      vertexOnly: false,
       authProvider: async () => ({ token: 'local-test-token', project: 'local-test-project' }),
       fetcher: async (url) => {
         if (url.includes('/models/gemini-3.8-flash-tts:generateContent')) {
