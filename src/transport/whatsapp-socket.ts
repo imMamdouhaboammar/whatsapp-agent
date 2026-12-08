@@ -3,6 +3,7 @@ import {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   Browsers,
   WAMessageStatus,
@@ -20,6 +21,9 @@ import { rmSync, mkdirSync } from 'node:fs';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
+import { hashChatId } from '../observability/safe-log';
+
+const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
 export interface TeamProviderMessage {
   readonly accountJid: string;
@@ -215,7 +219,15 @@ export class WhatsAppSocketClient {
     this.loadSocket = options.socketFactory
       ? prepareSocket(options.authStateFactory ?? useMultiFileAuthState, options.socketFactory)
       : prepareSocket(options.authStateFactory ?? useMultiFileAuthState, makeWASocket);
-    this.versionProvider = options.versionProvider ?? (() => fetchLatestBaileysVersion());
+    this.versionProvider = options.versionProvider ?? (async () => {
+      try {
+        const waWeb = await fetchLatestWaWebVersion();
+        if (waWeb.isLatest) return waWeb;
+      } catch {
+        // Fall through to Baileys' bundled version lookup.
+      }
+      return fetchLatestBaileysVersion();
+    });
     this.reconnectDelays = options.reconnectDelays ?? { baseMs: 500, maxMs: 15_000 };
     this.mediaDownloader = options.mediaDownloader
       ?? ((message) => downloadMediaMessage(message, 'stream', {}));
@@ -372,13 +384,14 @@ export class WhatsAppSocketClient {
       const { version } = await this.versionProvider();
       if (generation !== this.socketGeneration) return;
 
-      const logger = pino({ level: 'silent' });
+      const requestedLevel = (process.env.BAILEYS_LOG_LEVEL ?? '').trim().toLowerCase();
+      const logger = pino({ level: VALID_PINO_LEVELS.has(requestedLevel) ? requestedLevel : 'warn' });
 
       const sock = connect({
         version,
         logger,
         printQRInTerminal: false,
-        browser: Browsers.macOS('Desktop'),
+        browser: Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
         markOnlineOnConnect: true,
         connectTimeoutMs: 60_000,
@@ -563,7 +576,12 @@ export class WhatsAppSocketClient {
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (generation !== this.socketGeneration) return;
         for (const raw of messages) {
-          if (!raw.message) continue;
+          if (!raw.message) {
+            if (raw.messageStubType) {
+              console.warn(`[WhatsApp] Message without payload (type=${type}, stubType=${raw.messageStubType}, chatHash=${hashChatId(raw.key?.remoteJid ?? 'unknown')})`);
+            }
+            continue;
+          }
           // Ignore status broadcasts
           if (raw.key.remoteJid === 'status@broadcast') continue;
 

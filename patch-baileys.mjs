@@ -70,9 +70,37 @@ try {
     /\/\*\s*lidDbMigrated removed\s*\*\//,
     'lidDbMigrated'
   );
+
+  const socketPath = join(baileys, 'Socket/socket.js');
+  let socketOriginal = null;
+  try {
+    socketOriginal = readFileSync(socketPath, 'utf8');
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
+      socketOriginal = null;
+    } else {
+      throw err;
+    }
+  }
+  let offlineBatch = null;
+  if (socketOriginal !== null) {
+    offlineBatch = patch(
+      socketOriginal,
+      /content:\s*\[\{\s*tag:\s*'offline_batch',\s*attrs:\s*\{\s*count:\s*'100'\s*\}\s*\}\]/g,
+      "content: [{ tag: 'offline_batch', attrs: { count: String(Math.max(100, Number(getBinaryNodeChild(node, 'offline_preview')?.attrs?.count) || 100)) } }]",
+      /offline_batch.*offline_preview/,
+      'offline_batch dynamic count'
+    );
+  }
+
   if (lid.source !== original) writeFileSync(path, lid.source, 'utf8');
   console.log('  ' + passive.status);
   console.log('  ' + lid.status);
+  if (offlineBatch !== null) {
+    if (offlineBatch.source !== socketOriginal) writeFileSync(socketPath, offlineBatch.source, 'utf8');
+    console.log('  ' + offlineBatch.status);
+  }
+
   console.log('[Fable Agent] Baileys patch complete.');
 } catch (err) {
   console.error('[Fable Agent] Required Baileys patch failed:', err instanceof Error ? err.message : err);
