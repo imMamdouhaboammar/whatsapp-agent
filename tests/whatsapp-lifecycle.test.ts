@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -54,15 +54,17 @@ function deferred<T>() {
 const registeredCreds: FakeCreds = { registered: true, me: { id: '201000000000:5@s.whatsapp.net' } };
 
 function makeClient(overrides: {
+  sessionDir?: string;
   sockets?: FakeSocket[];
   authFactory?: () => Promise<{
     state: { creds: FakeCreds; keys?: { get: () => Promise<Record<string, unknown>> } };
     saveCreds: () => Promise<void>;
   }>;
+  versionProvider?: () => Promise<{version: [number, number, number]}>;
   delays?: { baseMs: number; maxMs: number };
 } = {}) {
   const sockets: FakeSocket[] = overrides.sockets ?? [];
-  const sessionDir = tmp();
+  const sessionDir = overrides.sessionDir ?? tmp();
   const client = new WhatsAppSocketClient({
     sessionDir,
     socketFactory: () => {
@@ -74,7 +76,7 @@ function makeClient(overrides: {
       state: { creds: registeredCreds },
       saveCreds: async () => {}
     })),
-    versionProvider: async () => ({ version: [2, 3000, 0] }),
+    versionProvider: overrides.versionProvider ?? (async () => ({ version: [2, 3000, 0] })),
     reconnectDelays: overrides.delays ?? { baseMs: 5, maxMs: 20 }
   });
   return { client, sockets, sessionDir };
@@ -115,7 +117,7 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     }
   });
 
-  it('replaces a socket after asynchronous end rejects', async () => {
+  it('blocks replacement after asynchronous end rejects', async () => {
     const { client, sockets } = makeClient();
     await client.start();
     const socket = sockets[0];
@@ -127,14 +129,16 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
       await client.start(undefined, { refresh: true });
       expect(end).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith('[WhatsApp] Error during socket listener cleanup:', failure);
-      expect(sockets).toHaveLength(2);
+      expect(sockets).toHaveLength(1);
+      expect(client.getState().state).toBe('failed');
+      expect(client.getState().error).toContain('uncertain');
     } finally {
       warn.mockRestore();
       await client.disconnect();
     }
   });
 
-  it('completes explicit disconnect after asynchronous end rejects', async () => {
+  it('reports uncertain explicit disconnect and prevents another start after end rejects', async () => {
     const { client, sockets } = makeClient();
     await client.start();
     const socket = sockets[0];
@@ -146,7 +150,10 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
       await client.disconnect();
       expect(end).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith('[WhatsApp] Error during socket disconnect:', failure);
-      expect(client.getState().state).toBe('disconnected');
+      expect(client.getState().state).toBe('failed');
+      expect(client.getState().error).toContain('uncertain');
+      await client.start();
+      expect(sockets).toHaveLength(1);
     } finally {
       warn.mockRestore();
     }
@@ -229,6 +236,189 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     await sleep(10);
     expect(sockets.length).toBe(0); // startup aborted after the await, before socket creation
     expect(client.getState().state).toBe('disconnected');
+  });
+
+  it('retains exclusive ownership while startup auth is still pending after disconnect', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const owner = makeClient({
+      authFactory: async () => {
+        entered.resolve(undefined);
+        await gate.promise;
+        return { state: { creds: registeredCreds }, saveCreds: async () => {} };
+      }
+    });
+    const contender = makeClient({ sessionDir: owner.sessionDir });
+    const startup = owner.client.start();
+    try {
+      await entered.promise;
+      await owner.client.disconnect();
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(0);
+      expect(contender.client.getState().error).toContain('Session is already owned');
+      gate.resolve(undefined);
+      await startup;
+      expect(owner.sockets).toHaveLength(0);
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(1);
+    } finally {
+      gate.resolve(undefined);
+      await startup;
+      await owner.client.disconnect();
+      await contender.client.disconnect();
+    }
+  });
+
+  it('does not release or clear ownership until an in-flight credential write settles', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const owner = makeClient({
+      authFactory: async () => ({
+        state: { creds: registeredCreds },
+        saveCreds: async () => { entered.resolve(undefined); await gate.promise; }
+      })
+    });
+    const contender = makeClient({ sessionDir: owner.sessionDir });
+    await owner.client.start();
+    const socket = owner.sockets[0];
+    if (!socket) throw new Error('Expected owner socket');
+    const write = socket.ev.emit('creds.update', {});
+    try {
+      await entered.promise;
+      await owner.client.disconnect();
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(0);
+      expect(contender.client.getState().error).toContain('Session is already owned');
+      const deniedCleanup = await owner.client.disconnect(true).then(() => null, (error: unknown) => error);
+      if (!(deniedCleanup instanceof Error)) throw new Error("Expected cleanup rejection");
+      expect(deniedCleanup.message).toContain('credential writes are pending');
+      gate.resolve(undefined);
+      await write;
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(1);
+    } finally {
+      gate.resolve(undefined);
+      await write;
+      await owner.client.disconnect();
+      await contender.client.disconnect();
+    }
+  });
+
+  for (const cancel of [false, true]) {
+    it('defers automatic reconnect until credentials settle, cancel=' + cancel, async () => {
+      const entered = deferred<void>();
+      const gate = deferred<void>();
+      const owner = makeClient({
+        authFactory: async () => ({
+          state: { creds: registeredCreds },
+          saveCreds: async () => { entered.resolve(undefined); await gate.promise; }
+        })
+      });
+      await owner.client.start();
+      const socket = owner.sockets[0];
+      if (!socket) throw new Error('Expected initial socket');
+      const write = socket.ev.emit('creds.update', {});
+      try {
+        await entered.promise;
+        await socket.emitAndFlush('connection.update', closeWith(503));
+        await sleep(40);
+        expect(owner.sockets.length).toBe(1);
+        if (cancel) await owner.client.disconnect();
+        gate.resolve(undefined);
+        await write;
+        await sleep(60);
+        expect(owner.sockets.length).toBe(cancel ? 1 : 2);
+      } finally {
+        gate.resolve(undefined);
+        await write;
+        await owner.client.disconnect();
+      }
+    });
+  }
+
+  it('purges logged-out credentials before transferring ownership even during a pending write', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const owner = makeClient({
+      authFactory: async () => ({
+        state: { creds: registeredCreds },
+        saveCreds: async () => {
+          entered.resolve(undefined);
+          await gate.promise;
+          writeFileSync(join(owner.sessionDir, 'creds.json'), 'synthetic');
+        }
+      })
+    });
+    const contender = makeClient({ sessionDir: owner.sessionDir });
+    await owner.client.start();
+    const socket = owner.sockets[0];
+    if (!socket) throw new Error('Expected initial socket');
+    const write = socket.ev.emit('creds.update', {});
+    try {
+      await entered.promise;
+      await socket.emitAndFlush('connection.update', closeWith(401));
+      await contender.client.start();
+      expect(contender.sockets.length).toBe(0);
+      gate.resolve(undefined);
+      await write;
+      expect(existsSync(join(owner.sessionDir, 'creds.json'))).toBe(false);
+      await contender.client.start();
+      expect(contender.sockets.length).toBe(1);
+    } finally {
+      gate.resolve(undefined);
+      await write;
+      await owner.client.disconnect();
+      await contender.client.disconnect();
+    }
+  });
+
+  for (const stage of ['auth', 'version']) {
+    it('releases ownership after a pre-socket failure at ' + stage, async () => {
+      const owner = makeClient(stage === 'auth' ? {
+        authFactory: async () => { throw new Error('synthetic auth failure'); }
+      } : {
+        versionProvider: async () => { throw new Error('synthetic version failure'); }
+      });
+      const contender = makeClient({ sessionDir: owner.sessionDir });
+      try {
+        await owner.client.start();
+        expect(owner.client.getState().state).toBe('failed');
+        await contender.client.start();
+        expect(contender.sockets.length).toBe(1);
+      } finally {
+        await owner.client.disconnect();
+        await contender.client.disconnect();
+      }
+    });
+  }
+
+  it('does not create a replacement while another disconnect is still ending the old socket', async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const owner = makeClient();
+    const contender = makeClient({ sessionDir: owner.sessionDir });
+    await owner.client.start();
+    const socket = owner.sockets[0];
+    if (!socket) throw new Error('Expected owner socket');
+    spyOn(socket, 'end').mockImplementation(async () => { entered.resolve(undefined); await gate.promise; });
+    const shutdown = owner.client.disconnect();
+    try {
+      await entered.promise;
+      await owner.client.start(undefined, { refresh: true });
+      expect(owner.sockets).toHaveLength(1);
+      expect(owner.client.getState().error).toContain('shutdown is still pending');
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(0);
+      gate.resolve(undefined);
+      await shutdown;
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(1);
+    } finally {
+      gate.resolve(undefined);
+      await shutdown;
+      await owner.client.disconnect();
+      await contender.client.disconnect();
+    }
   });
 
   it('callbacks from a retired socket generation cannot mutate current state', async () => {

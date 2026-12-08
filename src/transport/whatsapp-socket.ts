@@ -17,7 +17,7 @@ import QRCode from 'qrcode';
 import type { Readable } from 'node:stream';
 import { readStreamWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import pino from 'pino';
-import { rmSync, mkdirSync } from 'node:fs';
+import { SessionOwnership } from './session-ownership';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
@@ -100,6 +100,8 @@ type SocketConfig = Omit<BaileysConfig, 'auth'>;
 type SocketAuthState = {
   keys?: {
     get?: (type: 'lid-mapping', ids: string[]) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    set?: AuthenticationState['keys']['set'];
+    clear?: AuthenticationState['keys']['clear'];
   };
   creds: WhatsAppSocketPort['authState']['creds'];
 };
@@ -136,12 +138,20 @@ function prepareSocket<State extends SocketAuthState>(
   loadAuth: AuthStateFactory<State>,
   createSocket: (config: SocketConfig & { auth: State }) => WhatsAppSocketPort
 ) {
-  return async (dir: string) => {
+  return async (dir: string, guardWrite: (write: () => void | Promise<void>, batched?: boolean) => Promise<void>) => {
     const { state, saveCreds } = await loadAuth(dir);
+    const keys = state.keys;
+    const setKeys = keys?.set;
+    const clearKeys = keys?.clear;
+    const guardedState: State = keys ? { ...state, keys: {
+      ...keys,
+      ...(setKeys ? { set: (data: Parameters<NonNullable<typeof setKeys>>[0]) => guardWrite(() => setKeys.call(keys, data), true) } : {}),
+      ...(clearKeys ? { clear: () => guardWrite(() => clearKeys.call(keys), true) } : {}),
+    } } : state;
     return {
-      state,
-      saveCreds,
-      connect: (config: SocketConfig) => createSocket({ ...config, auth: state })
+      state: guardedState,
+      saveCreds: () => guardWrite(saveCreds),
+      connect: (config: SocketConfig) => createSocket({ ...config, auth: guardedState })
     };
   };
 }
@@ -156,6 +166,13 @@ export class WhatsAppSocketClient {
   private sock: WhatsAppSocketPort | null = null;
   private authState: SocketAuthState | null = null;
   private sessionDir: string;
+  private sessionOwner?: SessionOwnership;
+  private activeStarts = 0;
+  private activeTeardowns = 0;
+  private uncertainTeardown = false;
+  private uncertainCredentialWrites = false;
+  private pendingLogoutPurge = false;
+  private readonly credentialWrites = new Set<Promise<void>>();
   private audioTranscriber?: AudioTranscriber;
   private onStateChange?: (state: PairingSnapshot) => void;
   private readonly onTeamProviderMessage?: (event: TeamProviderMessage) => void;
@@ -276,17 +293,65 @@ export class WhatsAppSocketClient {
     return { ...this.currentState };
   }
 
-  /**
-   * Atomically flushes the session directory to purge stale credentials
-   */
+  private ensureSessionOwnership(): SessionOwnership {
+    return this.sessionOwner ??= SessionOwnership.acquire(this.sessionDir);
+  }
+
+  private releaseSessionIfIdle(): void {
+    if (!this.isExplicitlyClosed || this.sock || this.activeStarts || this.activeTeardowns ||
+        this.credentialWrites.size || this.uncertainTeardown || this.uncertainCredentialWrites) return;
+    const purging = this.pendingLogoutPurge;
+    if (purging) {
+      try {
+        this.ensureSessionOwnership().clearCredentials();
+        this.authState = null;
+        this.pendingLogoutPurge = false;
+      } catch (error) {
+        this.uncertainCredentialWrites = true;
+        this.setState({ state: 'failed', error: error instanceof Error ? error.message : 'Session logout cleanup failed' });
+        return;
+      }
+    }
+    this.sessionOwner?.release();
+    this.sessionOwner = undefined;
+    if (purging) {
+      this.setState({ state: 'disconnected', error: 'Session logged out. Please re-pair your WhatsApp device.' });
+    }
+  }
+
+  private trackCredentialWrite(generation: number, write: () => void | Promise<void>, batched = false): Promise<void> {
+    if (generation !== this.socketGeneration || !this.sessionOwner) {
+      return Promise.reject(new Error('Retired WhatsApp socket cannot write session credentials'));
+    }
+    const pending = Promise.resolve().then(write);
+    this.credentialWrites.add(pending);
+    const settled = () => {
+      this.credentialWrites.delete(pending);
+      this.releaseSessionIfIdle();
+    };
+    void pending.then(settled, () => {
+      // Baileys batched deletions use Promise.all; a rejection may leave sibling
+      // writes running. Retain ownership until process exit rather than guessing.
+      if (batched) this.uncertainCredentialWrites = true;
+      settled();
+    });
+    return pending;
+  }
+
+  /** Clear an idle session only while holding its exclusive ownership guard. */
   public clearSession(): void {
+    if (this.sock || this.activeStarts || this.activeTeardowns || this.credentialWrites.size || this.uncertainTeardown || this.uncertainCredentialWrites) {
+      throw new Error('Cannot clear a session while its transport or credential writes are active');
+    }
+    const existing = this.sessionOwner;
+    const owner = this.ensureSessionOwnership();
     try {
-      rmSync(this.sessionDir, { recursive: true, force: true });
-      mkdirSync(this.sessionDir, { recursive: true });
+      owner.clearCredentials();
       this.authState = null;
-    } catch (err: unknown) {
-      if (!(err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT')) {
-        console.warn('[WhatsApp] Failed to cleanly clear session directory:', err);
+    } finally {
+      if (!existing) {
+        owner.release();
+        this.sessionOwner = undefined;
       }
     }
   }
@@ -322,6 +387,7 @@ export class WhatsAppSocketClient {
       this.qrCycleCount = 0;
     }
     const queuedGeneration = this.socketGeneration;
+    this.activeStarts++;
     const priorMutex = this.startMutex;
     let releaseMutex!: () => void;
     this.startMutex = new Promise<void>((resolve) => { releaseMutex = resolve; });
@@ -330,14 +396,25 @@ export class WhatsAppSocketClient {
     });
 
     try {
-      if (options?.viaReconnect && queuedGeneration !== this.socketGeneration) return;
+      if ((options?.viaReconnect || this.isExplicitlyClosed) && queuedGeneration !== this.socketGeneration) return;
       await this.internalStart(pairingPhoneNumber, options);
     } finally {
       releaseMutex();
+      this.activeStarts--;
+      this.releaseSessionIfIdle();
     }
   }
 
-  private async internalStart(pairingPhoneNumber?: string, options?: { refresh?: boolean }): Promise<void> {
+  private async internalStart(pairingPhoneNumber?: string, options?: { refresh?: boolean; viaReconnect?: boolean }): Promise<void> {
+    if (this.pendingLogoutPurge) {
+      this.setState({ state: 'failed', error: 'Session logout cleanup is still pending' });
+      return;
+    }
+    if (this.activeTeardowns) {
+      this.setState({ state: 'failed', error: 'Previous transport shutdown is still pending; retry after shutdown' });
+      return;
+    }
+    if (this.isConnecting && !options?.refresh) return;
     const generation = ++this.socketGeneration;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -345,11 +422,12 @@ export class WhatsAppSocketClient {
     }
     this.isExplicitlyClosed = false;
 
-    // Allow re-initiating if explicit refresh is requested or if not currently connecting
-    if (this.isConnecting && !options?.refresh) return;
-
-    if (options?.refresh) {
-      this.clearSession();
+    try {
+      this.ensureSessionOwnership();
+    } catch (error) {
+      this.isConnecting = false;
+      this.setState({ state: 'failed', error: error instanceof Error ? error.message : 'Session ownership unavailable' });
+      return;
     }
 
     if (pairingPhoneNumber) {
@@ -368,7 +446,18 @@ export class WhatsAppSocketClient {
     this.setState({ state: 'connecting', error: undefined });
 
     try {
-      const { state, saveCreds, connect } = await this.loadSocket(this.sessionDir);
+      if (options?.viaReconnect && this.credentialWrites.size) {
+        await Promise.allSettled(this.credentialWrites);
+        if (generation !== this.socketGeneration) return;
+      }
+      if (this.uncertainTeardown || this.uncertainCredentialWrites) throw new Error('Previous WhatsApp transport shutdown or credential writes are uncertain; restart the owning runtime');
+      if (this.credentialWrites.size) throw new Error('Previous session credential writes are pending; retry after they settle');
+      const owner = this.ensureSessionOwnership();
+      if (options?.refresh) {
+        owner.clearCredentials();
+        this.authState = null;
+      }
+      const { state, saveCreds, connect } = await this.loadSocket(owner.sessionDir, (write, batched) => this.trackCredentialWrite(generation, write, batched));
 
       // NOTE: We intentionally do NOT auto-flush credentials here based on `registered: false`.
       // After a successful QR scan, Baileys saves credentials with `me` populated but `registered: false`.
@@ -387,16 +476,22 @@ export class WhatsAppSocketClient {
       const requestedLevel = (process.env.BAILEYS_LOG_LEVEL ?? '').trim().toLowerCase();
       const logger = pino({ level: VALID_PINO_LEVELS.has(requestedLevel) ? requestedLevel : 'warn' });
 
-      const sock = connect({
-        version,
-        logger,
-        printQRInTerminal: false,
-        browser: Browsers.ubuntu('Chrome'),
-        syncFullHistory: false,
-        markOnlineOnConnect: true,
-        connectTimeoutMs: 60_000,
-        defaultQueryTimeoutMs: 60_000
-      });
+      let sock: WhatsAppSocketPort;
+      try {
+        sock = connect({
+          version,
+          logger,
+          printQRInTerminal: false,
+          browser: Browsers.ubuntu('Chrome'),
+          syncFullHistory: false,
+          markOnlineOnConnect: true,
+          connectTimeoutMs: 60_000,
+          defaultQueryTimeoutMs: 60_000
+        });
+      } catch (error) {
+        this.uncertainTeardown = true;
+        throw error;
+      }
       // A factory may synchronously re-enter disconnect(). Never attach or leak
       // a socket whose generation lost ownership during construction.
       if (!this.adoptSocket(sock, generation)) {
@@ -496,11 +591,8 @@ export class WhatsAppSocketClient {
 
           // WA-014: terminal codes never auto-retry - evading provider restrictions is not allowed.
           if (statusCode === DisconnectReason.loggedOut) {
-            this.clearSession();
-            this.setState({
-              state: 'disconnected',
-              error: 'Session logged out. Please re-pair your WhatsApp device.'
-            });
+            this.pendingLogoutPurge = true;
+            await this.disconnect();
             return;
           }
           if (kind === 'terminal') {
@@ -628,6 +720,10 @@ export class WhatsAppSocketClient {
     } catch (err: unknown) {
       if (generation !== this.socketGeneration) return;
       this.isConnecting = false;
+      if (!this.sock && !this.uncertainTeardown && !this.uncertainCredentialWrites) {
+        this.isExplicitlyClosed = true;
+        this.authState = null;
+      }
       this.setState({ state: 'failed', error: err instanceof Error ? err.message : String(err) });
     }
   }
@@ -1124,6 +1220,7 @@ export class WhatsAppSocketClient {
   }
 
   private async retireSocket(socket: WhatsAppSocketPort, warning: string): Promise<void> {
+    this.activeTeardowns++;
     try {
       socket.ev.removeAllListeners('connection.update');
       socket.ev.removeAllListeners('creds.update');
@@ -1133,7 +1230,11 @@ export class WhatsAppSocketClient {
       socket.ev.removeAllListeners('messaging-history.set');
       await socket.end(undefined);
     } catch (err) {
+      this.uncertainTeardown = true;
       console.warn(warning, err);
+    } finally {
+      this.activeTeardowns--;
+      this.releaseSessionIfIdle();
     }
   }
 
@@ -1141,32 +1242,46 @@ export class WhatsAppSocketClient {
    * Disconnects the socket
    */
   async disconnect(clearSession: boolean = false): Promise<void> {
-    // WA-013: fence first - every listener, timer and in-flight start() checkpoint is
-    // generation-guarded, so an explicit disconnect wins even while startup is blocked
-    // on a network await. Teardown then runs without waiting on the lifecycle mutex:
-    // internalStart() re-checks the generation after every await, so it can never
-    // assign or rewire a socket after this fence lands.
-    this.socketGeneration++;
+    // A non-owner cannot remove credentials even if it never started a socket.
+    if (clearSession) this.ensureSessionOwnership();
+    const generation = ++this.socketGeneration;
     this.isExplicitlyClosed = true;
+    this.activeTeardowns++;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
 
-    const teardown = this.endCurrentSocket('[WhatsApp] Error during socket disconnect:');
     try {
-      if (clearSession) {
-        this.clearSession();
+      await this.endCurrentSocket('[WhatsApp] Error during socket disconnect:');
+      if (generation !== this.socketGeneration) {
+        if (clearSession) throw new Error('Session cleanup superseded by a newer lifecycle request');
+        return;
       }
       this.isConnecting = false;
+      if (clearSession) {
+        if (this.activeStarts || this.activeTeardowns !== 1 || this.credentialWrites.size || this.uncertainTeardown || this.uncertainCredentialWrites) {
+          throw new Error('Session cleanup is unsafe while transport shutdown or credential writes are pending; retry after shutdown');
+        }
+        this.ensureSessionOwnership().clearCredentials();
+        this.authState = null;
+      }
+      const uncertain = this.uncertainTeardown || this.uncertainCredentialWrites;
       this.setState({
-        state: 'disconnected',
-        error: undefined,
+        state: uncertain ? 'failed' : 'disconnected',
+        error: uncertain ? 'Previous WhatsApp transport shutdown or credential writes are uncertain; restart the owning runtime' : undefined,
         qrDataUrl: undefined,
         pairingCode: undefined
       });
+    } catch (error) {
+      if (generation === this.socketGeneration) {
+        this.isConnecting = false;
+        this.setState({ state: 'failed', error: error instanceof Error ? error.message : 'Session shutdown failed', qrDataUrl: undefined, pairingCode: undefined });
+      }
+      throw error;
     } finally {
-      await teardown;
+      this.activeTeardowns--;
+      this.releaseSessionIfIdle();
     }
   }
 }
