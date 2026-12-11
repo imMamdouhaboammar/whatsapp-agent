@@ -36,6 +36,7 @@ import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
 import { createApiServer, type ApiDependencies } from './server/api';
 import { planVoiceDesign } from './ai/voice-design-planner';
+import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
@@ -895,6 +896,7 @@ export async function createFableWhatsAppAgent(options: {
     audioTranscriber,
     voiceSynthesizer,
     voiceDesignPlanner: brief => planVoiceDesign(geminiClient,brief),
+    fablePatchPlanner: (brief, current) => planFablePatch(geminiClient, brief, current),
     funnelEngine,
     dashboardToken,
     teamCoordinatorProductionHost: productionHost,

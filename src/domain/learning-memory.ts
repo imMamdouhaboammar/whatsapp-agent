@@ -11,6 +11,18 @@ function errorCode(error: unknown): unknown {
   return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
 }
 
+function dedupeScrubbedList(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = scrubCredentials(item.trim());
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 export { scrubCredentials };
 
 export interface FailureLogEntry {
@@ -399,6 +411,21 @@ export class DualMemoryManager {
       .filter(Boolean);
     
     this.workbookCache.enforcedRules = cleanedRules;
+    this.persistWorkbook();
+  }
+
+  /**
+   * Replaces enforcedRules and bestPractices atomically, scrubbing credentials and re-syncing the harness.
+   */
+  replaceWorkbookRules(enforcedRules?: string[], bestPractices?: string[]): void {
+    if (enforcedRules !== undefined) {
+      this.workbookCache.enforcedRules = dedupeScrubbedList(enforcedRules);
+    }
+    if (bestPractices !== undefined) {
+      this.workbookCache.bestPractices = dedupeScrubbedList(bestPractices);
+    }
+    this.harnessStore = new ContinualHarnessStore();
+    this.syncHarnessFromWorkbook();
     this.persistWorkbook();
   }
 
