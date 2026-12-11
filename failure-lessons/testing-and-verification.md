@@ -52,7 +52,7 @@ $$\text{Fixed Implementation} \xrightarrow{\text{Pass}} \text{Broken Defect Inje
 ### A. Dynamic Token Assembly for Secret Scanners
 ```typescript
 // ❌ WRONG: Triggers static security scanners (BK-AI-SEC-001, TruffleHog)
-const badSecret = "sk-live-1234567890abcdef1234567890abcdef";
+// Example omitted: do not embed a credential-shaped literal in source or documentation.
 
 // ✅ CORRECT: Assembled dynamically at runtime
 const safeSecret = ['sk', 'live', '1234567890abcdef1234567890abcdef'].join('-');
