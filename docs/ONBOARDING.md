@@ -14,8 +14,8 @@ This guide takes a new operator from a clean checkout to a running agent. It des
 ## 2. Install and check
 
 ```bash
-bun install
-(cd ui && bun install)   # the root install does not cover the UI package
+bun install --frozen-lockfile
+(cd ui && bun install --frozen-lockfile)   # the root install does not cover the UI package
 bun run build
 cp .env.example .env     # then edit; leave unknown values empty
 bun run cli doctor

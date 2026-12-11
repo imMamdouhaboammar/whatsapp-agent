@@ -34,8 +34,8 @@ See [Onboarding guide](docs/ONBOARDING.md) for initial setup, phone pairing, and
 ### Installation
 
 ```bash
-bun install
-(cd ui && bun install)
+bun install --frozen-lockfile
+(cd ui && bun install --frozen-lockfile)
 bun run build
 ```
 
@@ -311,6 +311,14 @@ bun test                         # Backend test suite
 (cd ui && bun run build)         # Frontend production bundle
 bun run security:audit           # Polyglot dependency vulnerability audit
 ```
+
+## Contributing and release workflow
+
+Create a branch for each independently reviewable change. Run the verification commands above, open a pull request, and resolve required checks and review threads before merging. For dependent changes, merge the prerequisite pull request first and update the next branch against the merged commit.
+
+Keep `.env` files, runtime databases, WhatsApp session credentials, local agent state, and private working documents out of Git. Use `.git/info/exclude` for machine-specific files that should not affect other contributors. The tracked `.env.example` files are configuration templates, not credential stores.
+
+Release Please prepares version and changelog changes from merged commits. Merge its release pull request only after verification; the release workflow publishes the corresponding tag and container image. See [GitHub releases](https://github.com/imMamdouhaboammar/whatsapp-agent/releases) for published versions.
 
 ## Self-hosting with Docker & Redis
 
