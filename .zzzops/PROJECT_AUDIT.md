@@ -1,6 +1,6 @@
 # ZzzOps project policy audit
 
-Status: complete. Reviewer: Mamdouh. Revision: 2.
+Status: complete. Reviewer: Mamdouh. Revision: 4.
 
 ## Evidence and decisions
 
@@ -113,11 +113,11 @@ Status: complete. Reviewer: Mamdouh. Revision: 2.
   - Exceptions: none
   - Unresolved: none
 - [x] `[policy:autonomy_approval_parallelism]` **Autonomy, approvals, and parallelism** (applicable)
-  - Decision: Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MB and read-only workers otherwise.
+  - Decision: Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MiB (104,857,600 bytes) and read-only workers otherwise.
   - Rationale: balances precise capture, unattended execution, authority, bounded valuable refill, and predictable repository resource cost
   - Sources: E-002: Approved Runtime Architecture specification and preceding policy review, user response 2026-12-08: معتمد، نفذ — GitHub Issues; per-goal reviewable PRs, human_at_exhaustion, structured rigor with mandatory risk escalation, tracked workflow, bounded automated design; no automatic merge or deployment.
-  - Confidence/default: medium; ZzzOps conservative fallback → accepted
-  - Provenance: adopted from the recorded ZzzOps default
+  - Confidence/default: medium; ZzzOps conservative fallback → changed
+  - Provenance: customized from a ZzzOps default
   - Settings: `{"blocker_interview": "capture_only", "blocker_order": ["safety_access_human", "cross_goal_decisions", "specification", "technical_unknown"], "capture_defaults": {"confidence": "low", "difficulty": "unknown", "priority": "P2"}, "claim_ttl_hours": 4, "dependency_implementation_gate": "stack_from_reviewed_checkpoint", "execution_reports": {"enabled": true}, "max_workers": 3, "parallelization": {"at_or_above_threshold_mode": "read_only", "below_threshold_mode": "worktrees", "measurement": "existing_git_tracked_worktree_bytes", "threshold_bytes": 104857600}, "planning": {"decompose_at": "L", "max_depth": 3}, "project_parallel_ceiling": "size_aware", "read_only_dependency_investigation": true, "refill": {"allowed_categories": ["documentation", "tests", "code_quality_non_behavioral"], "enabled": true, "max_per_run": 3}, "requirements_interview": {"capture_depth": "standard", "execution_questions": "durable_blockers_only", "mode": "adaptive", "stakeholder_model": "requesting_user_only"}, "resource_reservations": {"exclusive_prefixes": ["generated", "external"], "exclusive_resources": [], "mode": "conflict_tolerant"}, "worktree_lifecycle": {"abandoned_or_dirty": "forbidden", "after_task": "remove_or_retain_clean_for_reuse", "reuse_requires": ["clean_state", "reviewed_base", "new_goal_resources", "safe_branch_reassignment"]}}`
   - Exceptions: none
   - Unresolved: none
@@ -128,5 +128,7 @@ Status: complete. Reviewer: Mamdouh. Revision: 2.
 | --- | --- | --- | --- |
 | 2026-12-08 | ZzzOps initialization | Created pending revision 1 | Confirmed agent-generated draft; explicit policy review still required. |
 | 2026-12-08 | Mamdouh | Reviewed policy revision 2 | Approved: backend, git_review_release, execution_continuation, verification_testing, code_quality, dependencies_tooling, security_privacy_compliance, documentation_style, deployment_resources, engineering_rigor, workflow_adherence, automated_design, autonomy_approval_parallelism; source digest sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873. |
+| 2026-12-11 | ZzzOps initialization | Created pending revision 3 | Confirmed agent-generated draft; explicit policy review still required. |
+| 2026-12-11 | Mamdouh | Reviewed policy revision 4 | Approved: backend, git_review_release, execution_continuation, verification_testing, code_quality, dependencies_tooling, security_privacy_compliance, documentation_style, deployment_resources, engineering_rigor, workflow_adherence, automated_design, autonomy_approval_parallelism; source digest sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241. |
 
 The machine-readable authority is [POLICY.json](POLICY.json); this file is its human audit view.

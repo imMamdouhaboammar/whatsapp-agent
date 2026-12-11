@@ -61,10 +61,10 @@ baileys_store*.json
 session/
 sessions/
 *.qr.png
-uploads/
-temp/
-tmp/
-media/
+/uploads/
+/temp/
+/tmp/
+/media/
 
 # Python Runtime & Tests
 .venv/
@@ -80,7 +80,7 @@ htmlcov/
 .mypy_cache/
 
 # Quality, Linter & Cache Tools
-.qlty/
+# .qlty/.gitignore keeps tool caches local while allowing versioned configuration.
 .cache/
 .parcel-cache/
 
@@ -125,7 +125,7 @@ Thumbs.db
 
 # Agent Runtimes & Local Machine Artifacts
 .ai/
-.worktrees/
+/.worktrees/
 .agentic-tdd-work-order.md
 .aegis/
 .bugkiller/
@@ -162,14 +162,15 @@ docs/session-learnings/
 
 # Zero-Slop & Environment Hygiene
 agent-kernel/env-vault/
-*worktrees/
-*.worktree*/
+/worktrees/
+/.zzzops/worktrees/
+/.zzzops/cache/
+/.zzzops/memory/
+/.zzzops/runtime/
 *.wave.*
 coordinator.*/
 fable-hero-preview/
 test-session/
-*.pem
-*.key
 .anti-slop/scratch/
 .no-mistakes/
 docker-compose.override.yml

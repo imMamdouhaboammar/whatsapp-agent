@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statfsSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statfsSync, unlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -45,6 +45,14 @@ export class SessionOwnership {
     mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
     const canonical = realpathSync(sessionDir);
     assertLocalFilesystem(canonical);
+    const sessionInfo = lstatSync(canonical);
+    if (!sessionInfo.isDirectory() ||
+        (typeof process.getuid === 'function' && sessionInfo.uid !== process.getuid())) {
+      throw new Error('Session ownership requires a directory owned by this user');
+    }
+    // Existing installs may have been created with the process umask rather
+    // than 0700. Restrict access before opening any credential or guard file.
+    if ((sessionInfo.mode & 0o777) !== 0o700) chmodSync(canonical, 0o700);
     const guard = join(canonical, GUARD_DIR);
     mkdirSync(guard, { recursive: true, mode: 0o700 });
     const info = lstatSync(guard);
@@ -83,10 +91,17 @@ export class SessionOwnership {
     if (!sameGuard(lstatSync(join(this.sessionDir, GUARD_DIR)))) {
       throw new Error('Session ownership guard was replaced');
     }
-    for (const name of readdirSync(this.sessionDir)) {
+    // Baileys multi-file auth is flat. Never recursively remove a directory:
+    // it could contain another runtime's live guard. Preflight before deleting
+    // anything, then unlink only leaf entries (a raced-in directory fails closed).
+    const credentials = readdirSync(this.sessionDir).flatMap((name) => {
       const path = join(this.sessionDir, name);
-      if (!sameGuard(lstatSync(path))) rmSync(path, { recursive: true, force: true });
-    }
+      const info = lstatSync(path);
+      if (sameGuard(info)) return [];
+      if (info.isDirectory()) throw new Error('Refusing to clear a session containing a nested directory');
+      return [path];
+    });
+    for (const path of credentials) unlinkSync(path);
   }
 
   release(): void {

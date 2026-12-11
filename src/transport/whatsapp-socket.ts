@@ -138,15 +138,17 @@ function prepareSocket<State extends SocketAuthState>(
   loadAuth: AuthStateFactory<State>,
   createSocket: (config: SocketConfig & { auth: State }) => WhatsAppSocketPort
 ) {
-  return async (dir: string, guardWrite: (write: () => void | Promise<void>, batched?: boolean) => Promise<void>) => {
+  return async (dir: string, guardWrite: (write: () => void | Promise<void>) => Promise<void>) => {
     const { state, saveCreds } = await loadAuth(dir);
     const keys = state.keys;
+    const getKeys = keys?.get;
     const setKeys = keys?.set;
     const clearKeys = keys?.clear;
     const guardedState: State = keys ? { ...state, keys: {
       ...keys,
-      ...(setKeys ? { set: (data: Parameters<NonNullable<typeof setKeys>>[0]) => guardWrite(() => setKeys.call(keys, data), true) } : {}),
-      ...(clearKeys ? { clear: () => guardWrite(() => clearKeys.call(keys), true) } : {}),
+      ...(getKeys ? { get: getKeys.bind(keys) } : {}),
+      ...(setKeys ? { set: (data: Parameters<NonNullable<typeof setKeys>>[0]) => guardWrite(() => setKeys.call(keys, data)) } : {}),
+      ...(clearKeys ? { clear: () => guardWrite(() => clearKeys.call(keys)) } : {}),
     } } : state;
     return {
       state: guardedState,
@@ -297,17 +299,28 @@ export class WhatsAppSocketClient {
     return this.sessionOwner ??= SessionOwnership.acquire(this.sessionDir);
   }
 
+  private clearOwnedCredentials(): void {
+    const owner = this.ensureSessionOwnership();
+    try {
+      owner.clearCredentials();
+    } catch (error) {
+      // A partial purge may leave inconsistent credentials. Keep the lease
+      // until process exit, just as for an uncertain transport shutdown.
+      this.uncertainCredentialWrites = true;
+      throw error;
+    }
+    this.authState = null;
+  }
+
   private releaseSessionIfIdle(): void {
     if (!this.isExplicitlyClosed || this.sock || this.activeStarts || this.activeTeardowns ||
         this.credentialWrites.size || this.uncertainTeardown || this.uncertainCredentialWrites) return;
     const purging = this.pendingLogoutPurge;
     if (purging) {
       try {
-        this.ensureSessionOwnership().clearCredentials();
-        this.authState = null;
+        this.clearOwnedCredentials();
         this.pendingLogoutPurge = false;
       } catch (error) {
-        this.uncertainCredentialWrites = true;
         this.setState({ state: 'failed', error: error instanceof Error ? error.message : 'Session logout cleanup failed' });
         return;
       }
@@ -319,7 +332,7 @@ export class WhatsAppSocketClient {
     }
   }
 
-  private trackCredentialWrite(generation: number, write: () => void | Promise<void>, batched = false): Promise<void> {
+  private trackCredentialWrite(generation: number, write: () => void | Promise<void>): Promise<void> {
     if (generation !== this.socketGeneration || !this.sessionOwner) {
       return Promise.reject(new Error('Retired WhatsApp socket cannot write session credentials'));
     }
@@ -330,9 +343,9 @@ export class WhatsAppSocketClient {
       this.releaseSessionIfIdle();
     };
     void pending.then(settled, () => {
-      // Baileys batched deletions use Promise.all; a rejection may leave sibling
-      // writes running. Retain ownership until process exit rather than guessing.
-      if (batched) this.uncertainCredentialWrites = true;
+      // A failed write may leave a partial file, and batched deletions may
+      // leave sibling writes running. Retain ownership until process exit.
+      this.uncertainCredentialWrites = true;
       settled();
     });
     return pending;
@@ -346,10 +359,9 @@ export class WhatsAppSocketClient {
     const existing = this.sessionOwner;
     const owner = this.ensureSessionOwnership();
     try {
-      owner.clearCredentials();
-      this.authState = null;
+      this.clearOwnedCredentials();
     } finally {
-      if (!existing) {
+      if (!existing && !this.uncertainCredentialWrites) {
         owner.release();
         this.sessionOwner = undefined;
       }
@@ -454,10 +466,9 @@ export class WhatsAppSocketClient {
       if (this.credentialWrites.size) throw new Error('Previous session credential writes are pending; retry after they settle');
       const owner = this.ensureSessionOwnership();
       if (options?.refresh) {
-        owner.clearCredentials();
-        this.authState = null;
+        this.clearOwnedCredentials();
       }
-      const { state, saveCreds, connect } = await this.loadSocket(owner.sessionDir, (write, batched) => this.trackCredentialWrite(generation, write, batched));
+      const { state, saveCreds, connect } = await this.loadSocket(owner.sessionDir, (write) => this.trackCredentialWrite(generation, write));
 
       // NOTE: We intentionally do NOT auto-flush credentials here based on `registered: false`.
       // After a successful QR scan, Baileys saves credentials with `me` populated but `registered: false`.
@@ -1263,8 +1274,7 @@ export class WhatsAppSocketClient {
         if (this.activeStarts || this.activeTeardowns !== 1 || this.credentialWrites.size || this.uncertainTeardown || this.uncertainCredentialWrites) {
           throw new Error('Session cleanup is unsafe while transport shutdown or credential writes are pending; retry after shutdown');
         }
-        this.ensureSessionOwnership().clearCredentials();
-        this.authState = null;
+        this.clearOwnedCredentials();
       }
       const uncertain = this.uncertainTeardown || this.uncertainCredentialWrites;
       this.setState({
