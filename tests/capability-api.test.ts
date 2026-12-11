@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import {test,expect} from 'bun:test';
 import {createFableWhatsAppAgent} from '../src/index';
 
@@ -20,8 +21,7 @@ test('capability APIs protect brand data and resolve an inventory goal without s
   const bad=await agent.app.request('/api/brands/brand-a/sources',{method:'POST',headers,body:JSON.stringify({type:'text',locator:'oversize',authority:'official',content:'x'.repeat(1024*1024+1)})});
   expect(bad.status).toBe(400);
  } finally {
-  agent.capabilities.close();
-  agent.memoryStore.close();
+  await closeTestRuntime(agent);
  }
 });
 test('A03 external facts via protected API expose grounded public URL and reject unauthorized calls',async()=>{
@@ -34,7 +34,7 @@ test('A03 external facts via protected API expose grounded public URL and reject
   const body: unknown = await r.json();
   expect(body).toHaveProperty('status','grounded');
   expect(body).toHaveProperty('sources.0.url','https://www.spa.gov.sa/latest');
- }finally{agent.capabilities.close();agent.memoryStore.close();}
+ }finally{await closeTestRuntime(agent);}
 });
 
 test('A01/A04 owner uploads CSV document; source is versioned, evidenced and brand-isolated',async()=>{
@@ -53,7 +53,7 @@ test('A01/A04 owner uploads CSV document; source is versioned, evidenced and bra
   const repeated=await agent.app.request(path,{method:'POST',headers,body:JSON.stringify(payload)});
   expect(await repeated.json()).toHaveProperty('changed',false);
   expect((await agent.capabilities.knowledge.retrieve({brandId:'other',question:'SKU-42'})).evidence).toHaveLength(0);
- }finally{agent.capabilities.close();agent.memoryStore.close();}
+ }finally{await closeTestRuntime(agent);}
 });
 
 test('owner can review exact conflicting active policy sources without disclosing to another tenant',async()=>{
@@ -68,7 +68,7 @@ test('owner can review exact conflicting active policy sources without disclosin
   expect(await res.json()).toHaveProperty('conflicts.0.values',[7,14]);
   const other=await agent.app.request('/api/brands/beta/conflicts',{headers});
   expect(await other.json()).toHaveProperty('conflicts', []);
- }finally{agent.capabilities.close();agent.memoryStore.close();}
+ }finally{await closeTestRuntime(agent);}
 });
 
 test('capability mutations stay disabled without an owner token',async()=>{
@@ -76,7 +76,7 @@ test('capability mutations stay disabled without an owner token',async()=>{
  try{
   const r=await agent.app.request('/api/brands/a/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'text',locator:'x',authority:'official',content:'p'})});
   expect(r.status).toBe(503);
- } finally {agent.capabilities.close();agent.memoryStore.close();}
+ } finally {await closeTestRuntime(agent);}
 });
 
 test('owner can retire only an active source belonging to the requested brand', async () => {

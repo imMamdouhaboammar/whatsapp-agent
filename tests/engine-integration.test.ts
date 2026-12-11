@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { describe, expect, it } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
 import type { ChatMessage } from '../src/domain/types';
@@ -9,19 +10,20 @@ describe('Engine Integration & Autonomous Loop', () => {
       dataDir: ':memory:',
       autoConnect: false
     });
+    try {
+      expect(agent).toBeDefined();
+      expect(agent.memoryStore).toBeDefined();
+      expect(agent.whatsappClient).toBeDefined();
+      expect(agent.moderatorAgent).toBeDefined();
 
-    expect(agent).toBeDefined();
-    expect(agent.memoryStore).toBeDefined();
-    expect(agent.whatsappClient).toBeDefined();
-    expect(agent.moderatorAgent).toBeDefined();
-
-    // Verify REST status endpoint
-    const res = await agent.app.request('/api/status');
-    expect(res.status).toBe(200);
-    const body: unknown = await res.json();
-    expect(body).toMatchObject({ state: 'disconnected', pendingDraftsCount: 0 });
-
-    agent.memoryStore.close();
+      // Verify REST status endpoint
+      const res = await agent.app.request('/api/status');
+      expect(res.status).toBe(200);
+      const body: unknown = await res.json();
+      expect(body).toMatchObject({ state: 'disconnected', pendingDraftsCount: 0 });
+    } finally {
+      await closeTestRuntime(agent);
+    }
   });
 
   it('manages contact dossier via REST API', async () => {
@@ -30,52 +32,53 @@ describe('Engine Integration & Autonomous Loop', () => {
       dataDir: ':memory:',
       autoConnect: false
     });
+    try {
+      const chatId = '201012345678@s.whatsapp.net';
 
-    const chatId = '201012345678@s.whatsapp.net';
+      // 1. Get empty dossier
+      const getRes1 = await agent.app.request(`/api/contacts/${chatId}/dossier`);
+      expect(getRes1.status).toBe(200);
+      const body1: unknown = await getRes1.json();
+      expect(body1).toEqual(expect.objectContaining({
+        dossier: expect.objectContaining({ chatId, stage: 'lead', facts: [] })
+      }));
 
-    // 1. Get empty dossier
-    const getRes1 = await agent.app.request(`/api/contacts/${chatId}/dossier`);
-    expect(getRes1.status).toBe(200);
-    const body1: unknown = await getRes1.json();
-    expect(body1).toEqual(expect.objectContaining({
-      dossier: expect.objectContaining({ chatId, stage: 'lead', facts: [] })
-    }));
+      // 2. Add fact
+      const factRes = await agent.app.request(`/api/contacts/${chatId}/dossier/facts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fact: 'العميل مهتم بخطة النمو السنوية' })
+      });
+      expect(factRes.status).toBe(200);
+      const factBody: unknown = await factRes.json();
+      expect(factBody).toMatchObject({
+        dossier: { facts: expect.arrayContaining(['العميل مهتم بخطة النمو السنوية']) }
+      });
 
-    // 2. Add fact
-    const factRes = await agent.app.request(`/api/contacts/${chatId}/dossier/facts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fact: 'العميل مهتم بخطة النمو السنوية' })
-    });
-    expect(factRes.status).toBe(200);
-    const factBody: unknown = await factRes.json();
-    expect(factBody).toMatchObject({
-      dossier: { facts: expect.arrayContaining(['العميل مهتم بخطة النمو السنوية']) }
-    });
+      // 3. Add commitment
+      const commRes = await agent.app.request(`/api/contacts/${chatId}/dossier/commitments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commitment: 'إرسال العقد للتوقيع يوم الأحد' })
+      });
+      expect(commRes.status).toBe(200);
+      const commBody: unknown = await commRes.json();
+      expect(commBody).toMatchObject({
+        dossier: { commitments: expect.arrayContaining(['إرسال العقد للتوقيع يوم الأحد']) }
+      });
 
-    // 3. Add commitment
-    const commRes = await agent.app.request(`/api/contacts/${chatId}/dossier/commitments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commitment: 'إرسال العقد للتوقيع يوم الأحد' })
-    });
-    expect(commRes.status).toBe(200);
-    const commBody: unknown = await commRes.json();
-    expect(commBody).toMatchObject({
-      dossier: { commitments: expect.arrayContaining(['إرسال العقد للتوقيع يوم الأحد']) }
-    });
-
-    // 4. Update stage
-    const updateRes = await agent.app.request(`/api/contacts/${chatId}/dossier`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stage: 'negotiation' })
-    });
-    expect(updateRes.status).toBe(200);
-    const updateBody: unknown = await updateRes.json();
-    expect(updateBody).toMatchObject({ dossier: { stage: 'negotiation' } });
-
-    agent.memoryStore.close();
+      // 4. Update stage
+      const updateRes = await agent.app.request(`/api/contacts/${chatId}/dossier`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage: 'negotiation' })
+      });
+      expect(updateRes.status).toBe(200);
+      const updateBody: unknown = await updateRes.json();
+      expect(updateBody).toMatchObject({ dossier: { stage: 'negotiation' } });
+    } finally {
+      await closeTestRuntime(agent);
+    }
   });
 });
 
@@ -93,7 +96,7 @@ describe('S01 no automated replies to history or duplicate inbound messages',()=
    expect(agent.burstAccumulator.hasPending(inbound.chatId)).toBe(false);
    await onMessage(inbound,{historical:false});
    expect(agent.burstAccumulator.hasPending(inbound.chatId)).toBe(false);
-  }finally{agent.burstAccumulator.destroy();agent.capabilities.close();agent.memoryStore.close();}
+  }finally{await closeTestRuntime(agent);}
  });
 });
 
@@ -130,7 +133,7 @@ describe('E10 simulated WhatsApp-to-confirmed-provider round trip',()=>{
    expect(sent[0]?.text).toContain('240 SAR');
    expect(agent.memoryStore.getMessage(chatId,'simulated-sent-001')?.status).toBe('sent');
   } finally{
-   agent.burstAccumulator.destroy();agent.capabilities.close();agent.memoryStore.close();
+   await closeTestRuntime(agent);
   }
  });
 
@@ -186,9 +189,7 @@ describe('E10 simulated WhatsApp-to-confirmed-provider round trip',()=>{
     const styleBody: unknown = await getStyleRes.json();
     expect(styleBody).toMatchObject({ style: 'playful' });
   } finally {
-    agent.burstAccumulator.destroy();
-    agent.capabilities.close();
-    agent.memoryStore.close();
+    await closeTestRuntime(agent);
   }
  });
 });

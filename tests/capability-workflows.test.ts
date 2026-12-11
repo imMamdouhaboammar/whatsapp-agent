@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import {test,expect} from 'bun:test';
 import {createFableWhatsAppAgent} from '../src/index';
 
@@ -35,5 +36,5 @@ test('owner APIs persist customer lineage, guard case completion, followup opt-o
   const quality=await json('/api/brands/store/quality','GET');
   expect(quality.body).toMatchObject({scorecard:{attempts:1}});
   expect((await agent.app.request(base+'/context')).status).toBe(401);
- }finally{agent.capabilities.close();agent.memoryStore.close();}
+ }finally{await closeTestRuntime(agent);}
 });
