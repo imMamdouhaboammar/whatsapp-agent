@@ -155,11 +155,15 @@ export class ArabicNormalizer {
    * Aggressive canonicalization for BM25, deduplication, and entity matching.
    */
   normalizeForSearch(text: string): string {
+    return this.normalizeSearchText(text, true);
+  }
+
+  private normalizeSearchText(text: string, foldYaa: boolean): string {
     if (!text) return text;
     let out = text.normalize('NFKC');
     out = normalizeAlif(out, false);
     out = normalizeTaaMarbuta(out);
-    out = normalizeYaa(out);
+    if (foldYaa) out = normalizeYaa(out);
     out = normalizeNumerals(out);
     out = normalizePunctuation(out);
     out = removeTatweel(out);
@@ -235,13 +239,22 @@ export class ArabicNormalizer {
     if (!matches) return [];
     return matches.filter((token) => token.length > 1 || /^\d$/.test(token));
   }
+
+  /** Preserve standalone على for lexical stopword filtering, not entity matching. */
+  tokenizeForLexicalSearch(text: string): string[] {
+    const tokens = this.normalizeSearchText(text, false).match(TOKEN_PATTERN) ?? [];
+    return tokens
+      .filter((token) => token.length > 1 || /^\d$/.test(token))
+      .map((token) => token === 'على' ? token : normalizeYaa(token));
+  }
+
 }
 
 export const defaultArabicNormalizer = new ArabicNormalizer();
 
 const SEARCH_STOPWORDS: ReadonlySet<string> = new Set([
-  // Normalized Arabic stopwords (with both alif-maksura and yaa forms)
-  'في', 'من', 'على', 'علي', 'الى', 'الي', 'عن', 'مع', 'هذا', 'هذه',
+  // Normalized Arabic stopwords; علي is also a personal name and is not a stopword
+  'في', 'من', 'على', 'الى', 'الي', 'عن', 'مع', 'هذا', 'هذه',
   'التي', 'الذي', 'ان', 'او', 'ما', 'هو', 'هي', 'كان', 'كل', 'قد',
   // English stopwords
   'the', 'is', 'are', 'was', 'were', 'in', 'on', 'at', 'to', 'for',

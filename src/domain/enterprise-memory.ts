@@ -301,7 +301,7 @@ export function scoreBM25Plus<T>(
   b = 0.75,
   delta = 1.0
 ): BM25ScoredItem<T>[] {
-  const rawQueryTokens = normalizer.tokenizeForSearch(query);
+  const rawQueryTokens = normalizer.tokenizeForLexicalSearch(query);
   if (rawQueryTokens.length === 0 || documents.length === 0) return [];
 
   const nonStopQueryTokens = rawQueryTokens.filter((t) => !isSearchStopword(t));
@@ -332,7 +332,7 @@ export function scoreBM25Plus<T>(
   }
 
   const docEntries = documents.map((doc) => {
-    const rawTokens = normalizer.tokenizeForSearch(extractText(doc));
+    const rawTokens = normalizer.tokenizeForLexicalSearch(extractText(doc));
     const tokens = useStopwordFilter ? rawTokens.filter((t) => !isSearchStopword(t)) : rawTokens;
     const tfMap = tokens.length > 0 ? buildDocumentFeatureCounts(tokens) : new Map<string, number>();
     return { len: tokens.length, tfMap };
@@ -1639,12 +1639,13 @@ export class EnterpriseMemoryStore {
         ).map(readRelationshipRow);
 
         for (const rel of rels) {
-          collectedRels.set(rel.id, rel);
+          if (!entityById.has(rel.sourceEntityId) || !entityById.has(rel.targetEntityId)) continue;
           const neighborId = rel.sourceEntityId === eid ? rel.targetEntityId : rel.sourceEntityId;
           if (!visitedIds.has(neighborId) && entityById.has(neighborId) && visitedIds.size < boundedLimit) {
             visitedIds.add(neighborId);
             nextFrontier.push(neighborId);
           }
+          if (visitedIds.has(neighborId)) collectedRels.set(rel.id, rel);
         }
       }
       frontier = nextFrontier;
@@ -1801,7 +1802,7 @@ export class EnterpriseMemoryStore {
       const bigramPostings = new Map<string, EnterpriseMemoryRecord[]>();
 
       for (const rec of records) {
-        const uniqueBigrams = Array.from(new Set(extractTokenBigrams(this.normalizer.tokenizeForSearch(rec.text))));
+        const uniqueBigrams = Array.from(new Set(extractTokenBigrams(this.normalizer.tokenizeForLexicalSearch(rec.text))));
         recordBigrams.set(rec.id, uniqueBigrams);
         for (const bg of uniqueBigrams) {
           const list = bigramPostings.get(bg);

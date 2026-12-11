@@ -30,6 +30,16 @@ describe('Feature 1: Bilingual stopwords, stemming, consonant skeleton, bigrams 
     }
   });
 
+  it('keeps the Arabic personal name علي distinct from the preposition على in mixed lexical searches', () => {
+    const wrong = 'سامي وافق على العقد';
+    const correct = 'علي وافق العقد';
+    const ranked = scoreBM25Plus('علي العقد', [wrong, correct], (d) => d);
+    expect(ranked[0]?.item).toBe(correct);
+    expect(required(ranked[0]).score).toBeGreaterThan(required(ranked[1]).score);
+    expect(isSearchStopword('علي')).toBe(false);
+    expect(isSearchStopword('على')).toBe(true);
+  });
+
   it('stems bilingual Arabic and English tokens while preserving short-stem safety (>= 3 chars)', () => {
     expect(stemBilingualToken('التوصيل')).toBe('توصيل');
     expect(stemBilingualToken('توصيل')).toBe('توصيل');
@@ -375,6 +385,20 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
     } finally {
       store.close();
     }
+  });
+
+  it('does not return a graph edge when its endpoint is absent from the requested snapshot', () => {
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'scope-a';
+      const source = em.upsertEntity({ scopeId, name: 'Source', now: 100 });
+      const target = em.upsertEntity({ scopeId, name: 'Target', now: 300 });
+      em.resolveAndUpsertRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
+      const graph = em.getEntityNeighbors('default', scopeId, 'Source', 2, 30, 200);
+      expect(graph.entities.map((e) => e.id)).toEqual([source.id]);
+      expect(graph.relationships).toEqual([]);
+    } finally { store.close(); }
   });
 
   it('rejects invalid relationship end timestamps without mutating the active edge', () => {
