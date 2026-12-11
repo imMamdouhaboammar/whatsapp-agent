@@ -369,9 +369,10 @@ export class MemoryStore {
     scopeId: string,
     query: string,
     depth = 2,
-    limit = 30
+    limit = 30,
+    asOf?: number
   ): GraphNeighborhood {
-    return this.sqlite.getEnterpriseMemoryStore().getEntityNeighbors(brandId, scopeId, query, depth, limit);
+    return this.sqlite.getEnterpriseMemoryStore().getEntityNeighbors(brandId, scopeId, query, depth, limit, asOf);
   }
 
   getAspectMemoryStore() {
@@ -524,6 +525,14 @@ export function createPointInTimeMemoryView(memory: MemoryStore, asOfTimestamp: 
           return (chatId: string) => target.getDossier(chatId, asOfTimestamp);
         case 'getContactMemories':
           return (brandId: string, jid: string) => target.getContactMemories(brandId, jid, asOfTimestamp);
+        case 'getMemoryGraphNeighbors':
+          return (brandId: string, scopeId: string, query: string, depth = 2, limit = 30, asOf?: number) => {
+            if (asOf !== undefined && !Number.isFinite(asOf)) {
+              throw new Error('Invalid asOf timestamp');
+            }
+            const effectiveAsOf = asOf !== undefined ? Math.min(asOf, asOfTimestamp) : asOfTimestamp;
+            return target.getMemoryGraphNeighbors(brandId, scopeId, query, depth, limit, effectiveAsOf);
+          };
         default: {
           const value = Reflect.get(target, prop, receiver);
           return typeof value === 'function' ? value.bind(target) : value;

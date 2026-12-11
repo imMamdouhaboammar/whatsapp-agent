@@ -238,3 +238,103 @@ export class ArabicNormalizer {
 }
 
 export const defaultArabicNormalizer = new ArabicNormalizer();
+
+const SEARCH_STOPWORDS: ReadonlySet<string> = new Set([
+  // Normalized Arabic stopwords (with both alif-maksura and yaa forms)
+  'في', 'من', 'على', 'علي', 'الى', 'الي', 'عن', 'مع', 'هذا', 'هذه',
+  'التي', 'الذي', 'ان', 'او', 'ما', 'هو', 'هي', 'كان', 'كل', 'قد',
+  // English stopwords
+  'the', 'is', 'are', 'was', 'were', 'in', 'on', 'at', 'to', 'for',
+  'of', 'and', 'or', 'it', 'this', 'that', 'with', 'as', 'by', 'from',
+  'be', 'has', 'have', 'had', 'do', 'does', 'did',
+]);
+
+const ARABIC_PREFIXES = ['وال', 'بال', 'كال', 'فال', 'ال'] as const;
+const ARABIC_SUFFIXES = ['ون', 'ين', 'ات', 'ها', 'هم', 'هن', 'كم', 'يه', 'ه'] as const;
+const ENGLISH_SUFFIXES = ['ation', 'ing', 'ied', 'ies', 'ed', 'er', 'or', 'es', 'ly', 's'] as const;
+const ASCII_LOWER_RE = /^[a-z]+$/;
+const ASCII_SKELETON_INPUT_RE = /^[a-z]{4,}$/;
+const ASCII_VOWELS: ReadonlySet<string> = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
+const MAX_BIGRAMS_PER_DOC = 128;
+
+const RECENCY_TOKENS: ReadonlySet<string> = new Set([
+  // MSA + Egyptian/Gulf/Levantine Arabic recency cues (normalized)
+  'حاليا', 'الان', 'دلوقتي', 'الحين', 'هلق', 'اخر', 'الجديد', 'مؤخرا', 'الاخير', 'احدث',
+  // English recency cues
+  'current', 'currently', 'now', 'latest', 'recent', 'recently', 'updated', 'last', 'new', 'newest',
+]);
+
+export function isSearchStopword(token: string): boolean {
+  return SEARCH_STOPWORDS.has(token.toLowerCase());
+}
+
+export function stemBilingualToken(token: string): string {
+  if (!token) return token;
+
+  if (hasArabic(token)) {
+    let stem = token;
+    for (const prefix of ARABIC_PREFIXES) {
+      if (stem.startsWith(prefix) && stem.length - prefix.length >= 3) {
+        stem = stem.slice(prefix.length);
+        break;
+      }
+    }
+    for (const suffix of ARABIC_SUFFIXES) {
+      if (stem.endsWith(suffix) && stem.length - suffix.length >= 3) {
+        stem = stem.slice(0, stem.length - suffix.length);
+        break;
+      }
+    }
+    return stem;
+  }
+
+  if (ASCII_LOWER_RE.test(token)) {
+    for (const suffix of ENGLISH_SUFFIXES) {
+      if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
+        return token.slice(0, token.length - suffix.length);
+      }
+    }
+  }
+
+  return token;
+}
+
+export function consonantSkeleton(stem: string): string | null {
+  if (!ASCII_SKELETON_INPUT_RE.test(stem)) return null;
+
+  let skeleton = stem.charAt(0);
+  for (let i = 1; i < stem.length; i++) {
+    const ch = stem.charAt(i);
+    if (!ASCII_VOWELS.has(ch) && ch !== skeleton[skeleton.length - 1]) {
+      skeleton += ch;
+    }
+  }
+
+  return skeleton.length >= 3 ? skeleton : null;
+}
+
+export function extractTokenBigrams(tokens: ReadonlyArray<string>): string[] {
+  const filtered: string[] = [];
+  for (const token of tokens) {
+    if (!isSearchStopword(token)) {
+      filtered.push(token);
+    }
+  }
+
+  const bigrams: string[] = [];
+  const limit = Math.min(filtered.length - 1, MAX_BIGRAMS_PER_DOC);
+  for (let i = 0; i < limit; i++) {
+    bigrams.push(`${filtered[i]}_${filtered[i + 1]}`);
+  }
+  return bigrams;
+}
+
+export function hasRecencyIntent(query: string): boolean {
+  const tokens = defaultArabicNormalizer.tokenizeForSearch(query);
+  for (const token of tokens) {
+    if (RECENCY_TOKENS.has(token)) {
+      return true;
+    }
+  }
+  return false;
+}
