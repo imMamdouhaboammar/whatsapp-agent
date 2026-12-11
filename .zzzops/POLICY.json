@@ -1,17 +1,17 @@
 {
   "approval": {
-    "date": "2026-12-08",
-    "digest": "sha256:333b2f3b3698f8642f2235ea2992ea73e7262c2fc760ad00377adba2dfc31887",
+    "date": "2026-12-11",
+    "digest": "sha256:0e82cce784a862b370df5b361fd6d064a9a8b0482159f9681d106a7757851262",
     "reviewer": "Mamdouh"
   },
   "backend": "github_issues",
   "bindings": {
     "audit": {
-      "digest": "sha256:d3c806f30a668e73f0517514f974ece757839de3a503791057b9324cbd875456",
+      "digest": "sha256:e5cb7e46fb5bb3b4d81131440a2785a89f66c1e19629686545d36b0db9fa4779",
       "path": ".zzzops/PROJECT_AUDIT.md"
     },
     "project": {
-      "digest": "sha256:509e4268fddffa2ff0b3bbb2b340374b6c006f48b33aeeb0d0ce8b0bd0904623",
+      "digest": "sha256:213c39e45a6f065c4ebc2b2a2bf055f8ac9f9a44c74f39e64f7b6fe7de7e538b",
       "path": ".zzzops/PROJECT.md"
     }
   },
@@ -29,7 +29,8 @@
     "constraints": [
       "Bun, repository instructions, isolated worktrees, TDD, atomic commits and per-goal PRs",
       "Reuse existing /mcp route, ledgers, registries and persistence where suitable; no duplicate infrastructure",
-      "No live send, production mutation, merge or deployment without explicit authority"
+      "No live send, production mutation, merge or deployment without explicit authority",
+      "Charter checkboxes record defined acceptance criteria; implementation and validation remain pending until goal-specific evidence is verified."
     ],
     "kpis": [
       {
@@ -83,6 +84,18 @@
       "change": "Reviewed policy revision 2",
       "date": "2026-12-08",
       "reason": "Approved: backend, git_review_release, execution_continuation, verification_testing, code_quality, dependencies_tooling, security_privacy_compliance, documentation_style, deployment_resources, engineering_rigor, workflow_adherence, automated_design, autonomy_approval_parallelism; source digest sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873."
+    },
+    {
+      "actor": "ZzzOps initialization",
+      "change": "Created pending revision 3",
+      "date": "2026-12-11",
+      "reason": "Confirmed agent-generated draft; explicit policy review still required."
+    },
+    {
+      "actor": "Mamdouh",
+      "change": "Reviewed policy revision 4",
+      "date": "2026-12-11",
+      "reason": "Approved: backend, git_review_release, execution_continuation, verification_testing, code_quality, dependencies_tooling, security_privacy_compliance, documentation_style, deployment_resources, engineering_rigor, workflow_adherence, automated_design, autonomy_approval_parallelism; source digest sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241."
     }
   ],
   "initialized": true,
@@ -92,7 +105,7 @@
         "finding": "Existing /mcp route and services; 78 targeted tests and 114 UI tests passed, full suite initially failed; GitHub Issues enabled and viewer ADMIN; no ZzzOps goals found.",
         "id": "E-001",
         "kind": "observed",
-        "source": "G00-BASELINE-EVIDENCE-2026-12-08.md; origin/main ac3225de6e4b9f09c47c973a2b111117879f0509; native init inspect"
+        "source": "https://github.com/imMamdouhaboammar/whatsapp-agent/issues/195; baseline origin/main ac3225de6e4b9f09c47c973a2b111117879f0509; native init inspect"
       },
       {
         "finding": "GitHub Issues; per-goal reviewable PRs, human_at_exhaustion, structured rigor with mandatory risk escalation, tracked workflow, bounded automated design; no automatic merge or deployment.",
@@ -125,8 +138,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -188,8 +201,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -268,8 +281,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -347,8 +360,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -409,8 +422,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -450,8 +463,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -495,8 +508,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -544,8 +557,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -593,8 +606,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -663,8 +676,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -741,8 +754,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -832,8 +845,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -888,86 +901,18 @@
       {
         "applicable": true,
         "confidence": "medium",
-        "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MB and read-only workers otherwise.",
-        "default_disposition": "accepted",
+        "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MiB (104,857,600 bytes) and read-only workers otherwise.",
+        "default_disposition": "changed",
         "default_origin": "ZzzOps conservative fallback",
         "default_provenance": {
+          "catalog_digest": "sha256:bf65b419bf0adad31c6c897cae19d0c9c49f3831fc10bc13f6602cecc01c2e76",
           "default_id": "zzzops.policy.autonomy_approval_parallelism",
-          "digest": "sha256:bf65b419bf0adad31c6c897cae19d0c9c49f3831fc10bc13f6602cecc01c2e76",
           "schema_version": 1,
-          "snapshot": {
-            "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MB and read-only workers otherwise.",
-            "settings": {
-              "blocker_interview": "capture_only",
-              "blocker_order": [
-                "safety_access_human",
-                "cross_goal_decisions",
-                "specification",
-                "technical_unknown"
-              ],
-              "capture_defaults": {
-                "confidence": "low",
-                "difficulty": "unknown",
-                "priority": "P2"
-              },
-              "claim_ttl_hours": 4,
-              "dependency_implementation_gate": "stack_from_reviewed_checkpoint",
-              "execution_reports": {
-                "enabled": true
-              },
-              "max_workers": 3,
-              "parallelization": {
-                "at_or_above_threshold_mode": "read_only",
-                "below_threshold_mode": "worktrees",
-                "measurement": "existing_git_tracked_worktree_bytes",
-                "threshold_bytes": 104857600
-              },
-              "planning": {
-                "decompose_at": "L",
-                "max_depth": 3
-              },
-              "project_parallel_ceiling": "size_aware",
-              "read_only_dependency_investigation": true,
-              "refill": {
-                "allowed_categories": [
-                  "documentation",
-                  "tests",
-                  "code_quality_non_behavioral"
-                ],
-                "enabled": true,
-                "max_per_run": 3
-              },
-              "requirements_interview": {
-                "capture_depth": "standard",
-                "execution_questions": "durable_blockers_only",
-                "mode": "adaptive",
-                "stakeholder_model": "requesting_user_only"
-              },
-              "resource_reservations": {
-                "exclusive_prefixes": [
-                  "generated",
-                  "external"
-                ],
-                "exclusive_resources": [],
-                "mode": "conflict_tolerant"
-              },
-              "worktree_lifecycle": {
-                "abandoned_or_dirty": "forbidden",
-                "after_task": "remove_or_retain_clean_for_reuse",
-                "reuse_requires": [
-                  "clean_state",
-                  "reviewed_base",
-                  "new_goal_resources",
-                  "safe_branch_reassignment"
-                ]
-              }
-            }
-          },
           "source": {
             "revision": "e2bdb0208b611c01cf72da065f5e7ac97da4df9dfc7fa7aa775e58f43a11f1f8",
             "version": "2.1.0"
           },
-          "status": "adopted"
+          "status": "customized"
         },
         "exceptions": [],
         "id": "autonomy_approval_parallelism",
@@ -975,8 +920,8 @@
         "required": true,
         "review": {
           "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
+          "date": "2026-12-11",
+          "reviewed_digest": "sha256:227191da4996cad6853f4b7f7e7f41ece7ccb83c343226cbe30ae129cf1ed241",
           "reviewer": "Mamdouh"
         },
         "settings": {
@@ -1056,6 +1001,6 @@
     "identity": "imMamdouhaboammar/whatsapp-agent",
     "remote": "https://github.com/imMamdouhaboammar/whatsapp-agent.git"
   },
-  "revision": 2,
+  "revision": 4,
   "schema_version": 1
 }
