@@ -52,11 +52,18 @@ service-accounts.json
 *.db-journal
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
 supabase/.temp/
 
 # WhatsApp Auth Sessions & Temporary Media
 auth_info/
 auth_info_baileys/
+creds.json
 baileys_store*.json
 session/
 sessions/
