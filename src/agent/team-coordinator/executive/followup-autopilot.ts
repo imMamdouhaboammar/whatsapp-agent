@@ -1,6 +1,7 @@
 import type { MemoryStore } from '../../../domain/memory-store';
 import type { AgentDraft } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
+import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread } from './ceo-settings';
 
 export interface FollowUpAutopilotDeps {
@@ -10,6 +11,9 @@ export interface FollowUpAutopilotDeps {
   publishSse: (event: SSEEventType, data: unknown) => void;
   now?: () => number;
 }
+
+/** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
+export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
 
 function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number): boolean {
   if (quietStart === quietEnd) return false;
@@ -51,6 +55,7 @@ export class FollowUpAutopilot {
   private timer: ReturnType<typeof setInterval> | null = null;
   private isTicking = false;
   private readonly now: () => number;
+  private digestAttempts: { slot: string; count: number } | null = null;
 
   constructor(private readonly deps: FollowUpAutopilotDeps) {
     this.now = deps.now ?? Date.now;
@@ -59,7 +64,10 @@ export class FollowUpAutopilot {
   start(intervalMs = 5 * 60_000): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      void this.tick();
+      // WA-AUDIT-02: a rejected tick must never become an unhandled rejection that ends the process.
+      this.tick().catch((err: unknown) => {
+        logEvent('error', 'executive_autopilot_tick_failed', { error: describeErrorDetail(err) });
+      });
     }, intervalMs);
   }
 
@@ -209,7 +217,25 @@ export class FollowUpAutopilot {
       waiting.length ? waiting.slice(0, 5).join('\n') : '• لا يوجد',
     ].join('\n');
 
-    await this.deps.sendDirectMessage(`${settings.ceoPhone}@s.whatsapp.net`, digestText);
+    const attempts = this.digestAttempts?.slot === matchedSlot ? this.digestAttempts.count : 0;
+    if (attempts >= MAX_DIGEST_ATTEMPTS_PER_SLOT) return false;
+    this.digestAttempts = { slot: matchedSlot, count: attempts + 1 };
+
+    const ceoChatId = `${settings.ceoPhone}@s.whatsapp.net`;
+    try {
+      await this.deps.sendDirectMessage(ceoChatId, digestText);
+    } catch (err: unknown) {
+      // WA-AUDIT-02: leave lastDigestSlot unset so a later tick in the same window retries.
+      const attempt = attempts + 1;
+      logEvent('warn', 'executive_digest_failed', {
+        slot: matchedSlot.slice(11), attempt, maxAttempts: MAX_DIGEST_ATTEMPTS_PER_SLOT, error: describeErrorDetail(err)
+      });
+      this.deps.publishSse('message_delivery_failed', {
+        chatId: ceoChatId, reason: 'executive_digest_failed', slot: matchedSlot, attempt, maxAttempts: MAX_DIGEST_ATTEMPTS_PER_SLOT
+      });
+      return false;
+    }
+    this.digestAttempts = null;
     this.deps.store.updateSettings({ lastDigestSlot: matchedSlot }, nowMs);
     return true;
   }
