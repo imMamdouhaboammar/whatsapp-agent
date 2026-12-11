@@ -1,7 +1,7 @@
 {
   "approval": {
     "date": "2026-12-11",
-    "digest": "sha256:bddabbcf923c5c645f333ce330b5a631c0331ae659921e92b0f45a70c4211bb3",
+    "digest": "sha256:0e82cce784a862b370df5b361fd6d064a9a8b0482159f9681d106a7757851262",
     "reviewer": "Mamdouh"
   },
   "backend": "github_issues",
@@ -11,7 +11,7 @@
       "path": ".zzzops/PROJECT_AUDIT.md"
     },
     "project": {
-      "digest": "sha256:8b55f7f1f853abd519a675ae16e3d7506e9e8803843fb50063e938191bbe3d51",
+      "digest": "sha256:213c39e45a6f065c4ebc2b2a2bf055f8ac9f9a44c74f39e64f7b6fe7de7e538b",
       "path": ".zzzops/PROJECT.md"
     }
   },
