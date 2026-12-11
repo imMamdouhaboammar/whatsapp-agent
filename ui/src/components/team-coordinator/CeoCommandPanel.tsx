@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../../locale-context';
-import { parseSchedule, validExecutivePhone } from './executive-validation';
+import { browserTimeZone, parseSchedule, validExecutivePhone, validTimeZone } from './executive-validation';
 
 type ExecutionMode = 'approval' | 'direct';
 
@@ -121,6 +121,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [quietEnd, setQuietEnd] = useState(9);
   const [cadenceInput, setCadenceInput] = useState('180, 360, 60');
   const [digestInput, setDigestInput] = useState('10:00, 18:00');
+  const [timeZoneInput, setTimeZoneInput] = useState('');
   const [threads, setThreads] = useState<FollowUpThread[]>([]);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [conflicts, setConflicts] = useState<TeamConflict[]>([]);
@@ -206,7 +207,8 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     return () => c.abort();
   }, [section, listSection, pageOffset, pageKey, loading, loadFailed, updatePageOffset]);
 
-  const schedule = parseSchedule(cadenceInput, digestInput, quietStart, quietEnd);
+  const parsedSchedule = parseSchedule(cadenceInput, digestInput, quietStart, quietEnd);
+  const schedule = parsedSchedule && validTimeZone(timeZoneInput) ? { ...parsedSchedule, timeZone: timeZoneInput.trim() || null } : null;
   const phoneValid = !ceoPhone.trim() || validExecutivePhone(ceoPhone);
 
   const applyServerState = useCallback((data: Record<string, unknown>, patch?: Record<string, unknown>) => {
@@ -224,6 +226,8 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     if ((!patch || 'digestTimes' in patch) && Array.isArray(data.digestTimes)) {
       setDigestInput(data.digestTimes.join(', '));
     }
+    // WA-AUDIT-05: a workspace without a saved zone is pre-filled with the browser's zone.
+    if (!patch || 'timeZone' in patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : browserTimeZone());
     if ('activeThreads' in data) setThreads(parseThreads(data.activeThreads));
     if ('roster' in data) setRoster(parseRoster(data.roster));
     if ('conflicts' in data) setConflicts(parseConflicts(data.conflicts));
@@ -516,7 +520,11 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
             <input type="number" aria-label={tr('نهاية ساعات الهدوء', 'Quiet hours end')} min={0} max={23} value={Number.isNaN(quietEnd) ? '' : quietEnd} onChange={(e) => setQuietEnd(e.target.valueAsNumber)} disabled={saving} className="min-h-10 w-16 rounded-md border border-[var(--wa-border)] bg-transparent px-2 text-sm" />
           </div>
         </label>
-        {!schedule && <output className="tc-danger block text-sm">{tr('أدخل 1–5 فواصل صحيحة (5–10080 دقيقة)، و1–6 مواعيد صالحة، وساعات بين 0 و23.', 'Enter 1–5 whole intervals (5–10080 minutes), 1–6 valid times, and hours from 0 to 23.')}</output>}
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('المنطقة الزمنية', 'Time zone')}</span>
+          <input type="text" dir="ltr" value={timeZoneInput} onChange={(e) => setTimeZoneInput(e.target.value)} placeholder="Africa/Cairo" aria-invalid={!validTimeZone(timeZoneInput) || undefined} disabled={saving} className="min-h-10 w-40 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm" />
+        </label>
+        {!schedule && <output className="tc-danger block text-sm">{tr('أدخل 1–5 فواصل صحيحة (5–10080 دقيقة)، و1–6 مواعيد صالحة، وساعات بين 0 و23، ومنطقة زمنية صالحة مثل Africa/Cairo.', 'Enter 1–5 whole intervals (5–10080 minutes), 1–6 valid times, hours from 0 to 23, and a valid time zone such as Africa/Cairo.')}</output>}
         <button type="submit" disabled={saving || !schedule} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
           {tr('حفظ الجدولة', 'Save Schedule')}
         </button>
