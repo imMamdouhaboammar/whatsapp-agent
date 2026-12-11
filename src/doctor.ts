@@ -119,10 +119,19 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     }
     const provider = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
     const hasKey = provider !== 'vertex' && Boolean(probes.env.GEMINI_API_KEY);
+    let gcloudOk = false;
+    let gcloudError = '';
+    if (!providerError && (provider === 'auto' || !hasKey)) {
+      try { gcloudOk = await probes.gcloudAuthenticated(); } catch (err) {
+        gcloudError = printable(err instanceof Error ? err.message : String(err));
+      }
+    }
     if (providerError) {
       add({ id: 'model-auth', section: 'live', level: 'fail', label: 'Model provider configuration is invalid', detail: providerError });
+    } else if (gcloudOk) {
+      add({ id: 'model-auth', section: 'live', level: 'pass', label: 'gcloud account and project available' });
     } else if (hasKey && probes.verifyModelKey) {
-      // WA-011: key presence is not validity — verify against the model API.
+      // WA-011: key presence is not validity; verify against the model API.
       let keyValid = false;
       let keyError = '';
       try {
@@ -134,16 +143,9 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
         ? { id: 'model-auth', section: 'live', level: 'pass', label: 'Gemini API key verified with the model API' }
         : { id: 'model-auth', section: 'live', level: 'fail', label: 'GEMINI_API_KEY was rejected by the model API', detail: `The configured key did not authenticate.${keyError ? ` Verification error: ${keyError}` : ''}` });
     } else {
-    let gcloudOk = false;
-    let gcloudError = '';
-    if (!hasKey) {
-      try { gcloudOk = await probes.gcloudAuthenticated(); } catch (err) {
-        gcloudError = printable(err instanceof Error ? err.message : String(err));
-      }
-    }
-    add(hasKey || gcloudOk
-      ? { id: 'model-auth', section: 'live', level: 'pass', label: hasKey ? 'Gemini API key configured' : 'gcloud account and project available' }
-      : { id: 'model-auth', section: 'live', level: 'fail', label: 'No model credentials', detail: `Set GEMINI_API_KEY, or run \`gcloud auth login\` and \`gcloud config set project <id>\` (the app uses the active gcloud account and project).${gcloudError ? ` gcloud said: ${gcloudError}` : ''}` });
+      add(hasKey
+        ? { id: 'model-auth', section: 'live', level: 'pass', label: 'Gemini API key configured' }
+        : { id: 'model-auth', section: 'live', level: 'fail', label: 'No model credentials', detail: `Set GEMINI_API_KEY, or run \`gcloud auth login\` and \`gcloud config set project <id>\` (the app uses the active gcloud account and project).${gcloudError ? ` gcloud said: ${gcloudError}` : ''}` });
     }
 
     const transport = probes.env.WHATSAPP_TRANSPORT ?? 'baileys';

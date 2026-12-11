@@ -108,6 +108,26 @@ describe('doctor checks the credential the runtime resolves (WA-AUDIT-01, #241)'
     expect(keyVerified).toBe(false);
   });
 
+  it('prefers working gcloud credentials in auto mode even when the API key is rejected', async () => {
+    const calls: string[] = [];
+    const report = await runDoctor(probes({ GEMINI_PROVIDER: 'auto', GEMINI_API_KEY: fixtureKey }, {
+      gcloudAuthenticated: async () => { calls.push('gcloud'); return true; },
+      verifyModelKey: async () => { calls.push('key'); return false; }
+    }));
+    expect(report.checks.find((c) => c.id === 'model-auth')?.level).toBe('pass');
+    expect(calls).toEqual(['gcloud']);
+  });
+
+  it('falls back to verifying the API key only after gcloud fails in auto mode', async () => {
+    const calls: string[] = [];
+    const report = await runDoctor(probes({ GEMINI_PROVIDER: 'auto', GEMINI_API_KEY: fixtureKey }, {
+      gcloudAuthenticated: async () => { calls.push('gcloud'); return false; },
+      verifyModelKey: async () => { calls.push('key'); return true; }
+    }));
+    expect(report.checks.find((c) => c.id === 'model-auth')?.level).toBe('pass');
+    expect(calls).toEqual(['gcloud', 'key']);
+  });
+
   it('fails with the resolver message for an impossible configuration', async () => {
     const report = await runDoctor(probes({ GEMINI_PROVIDER: 'api_key' }));
     const check = report.checks.find((c) => c.id === 'model-auth');
