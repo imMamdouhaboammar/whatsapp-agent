@@ -15,6 +15,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Fail-Closed Model Fallback**: Fail immediately on 401/403 auth errors; never switch models on auth failures.
 
 ### 3. Harness & Tooling Governance
+
 - **Agent harness inventory**: Required for code changes: the vendored preflight, native Git hooks, and repository tests; for UI runtime faults, inspect the React error boundary and consider React Doctor when available. For large migrations or refactors, consider repository graph review and a duplication scan using configured tools; skip these for narrow documentation edits. Verify versions, trust, and permissions before installation.
 - Only install required skills; prioritize `unslop-preflight`, `lobe-icons`, `lobe-ui` for UI work and `test-guard`, `clean-code-guard` for quality.
 - **Vendored Skills Priority**: Invoke locally vendored skills in `.agents/plugins/gate0-preflight/` and `.agents/skills/` directly rather than speculative `npx skills use` network downloads ([FL-045](./failure-lessons/045-isomorphic-ssr-route-gating-and-public-funnel-isolation.md)).
