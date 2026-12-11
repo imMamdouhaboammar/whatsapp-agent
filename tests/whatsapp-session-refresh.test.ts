@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe('WhatsAppSocketClient session refresh and recovery', () => {
-  it('clearSession() atomically wipes stale session files and leaves a clean directory', () => {
+  it('clearSession() removes credentials while preserving the stable ownership guard', () => {
     const sessionDir = makeTempSessionDir();
     writeFileSync(join(sessionDir, 'creds.json'), JSON.stringify({ me: { id: 'test' } }));
     writeFileSync(join(sessionDir, 'app-state-sync-key-1.json'), '{}');
@@ -41,7 +41,7 @@ describe('WhatsAppSocketClient session refresh and recovery', () => {
     client.clearSession();
 
     expect(existsSync(sessionDir)).toBe(true);
-    expect(readdirSync(sessionDir).length).toBe(0);
+    expect(readdirSync(sessionDir)).toEqual(['.wa-session-owner']);
   });
 
   it('self-heals when credentials have me populated but registered is false', async () => {
@@ -62,7 +62,7 @@ describe('WhatsAppSocketClient session refresh and recovery', () => {
 
     // Calling clearSession or starting with refresh purges stale files
     client.clearSession();
-    expect(readdirSync(sessionDir).length).toBe(0);
+    expect(readdirSync(sessionDir)).toEqual(['.wa-session-owner']);
   });
 
   it('does NOT auto-flush session during start() when me is populated and registered is false (FL-055 post-pairing reconnect)', async () => {
@@ -105,7 +105,7 @@ describe('WhatsAppSocketClient session refresh and recovery', () => {
     // Verify session files were NOT purged
     expect(socketCreated).toBe(true);
     expect(existsSync(join(sessionDir, 'pre-key-1.json'))).toBe(true);
-    expect(readdirSync(sessionDir).length).toBe(2);
+    expect(readdirSync(sessionDir).toSorted()).toEqual(['.wa-session-owner', 'creds.json', 'pre-key-1.json']);
     await client.disconnect(false);
   });
 
@@ -117,7 +117,7 @@ describe('WhatsAppSocketClient session refresh and recovery', () => {
     expect(readdirSync(sessionDir).length).toBe(1);
 
     await client.disconnect(true);
-    expect(readdirSync(sessionDir).length).toBe(0);
+    expect(readdirSync(sessionDir)).toEqual(['.wa-session-owner']);
   });
 });
 
