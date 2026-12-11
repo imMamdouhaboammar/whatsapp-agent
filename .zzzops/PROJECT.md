@@ -4,12 +4,14 @@
 **Last reviewed:** 2026-12-08
 
 ## Overall goal
+
 - Outcome: Operate WhatsApp Agent through one authorized runtime per canonical session with durable, scoped capabilities and safe extension workflows
 - Primary beneficiaries: Account owners and operators, Authorized sales, support and team agents, Developers and integrators
 - Why it matters: Concurrent cockpit, CLI and MCP usage must observe authoritative state without competing sockets, permission drift or duplicate sends.
 - Time horizon: Incremental G00-G34 delivery; no calendar or live release commitment
 
 ## Success metrics
+
 | KPI | Why it matters | Baseline | Target / threshold | Evidence source | Review cadence |
 | --- | --- | --- | --- | --- | --- |
 | Concurrent session owners | Prevent session conflicts | Cross-process exclusion not yet demonstrated | Zero simultaneous owners for the same canonical session in synthetic contention tests | Real subprocess integration tests; no live WhatsApp session | Each ownership change |
@@ -17,11 +19,13 @@
 | MCP discovery footprint | Expose relevant capabilities without unnecessary schemas | 114 standalone tools / 44889 JSON bytes; 59 read-only / 20913 bytes; 115 with funnel / 45522 bytes | Measured scoped reduction without task-completion regression; no fabricated percentage | Versioned SDK tools/list and task benchmarks | Discovery changes |
 
 ## Project acceptance criteria
+
 - [x] One owner and concurrent cockpit/CLI/MCP access without a fallback socket
 - [x] Authorized tools, durable send intents, recovery and observable state
 - [x] Complete goal-specific acceptance tests and reviewable PRs; owner controls merge and deployment
 
 ## Value rubric
+
 - `critical`: required for project acceptance, safety, or a binding deadline.
 - `high`: materially moves a priority KPI or unlocks critical/high-value work.
 - `medium`: useful measurable contribution with limited leverage.
@@ -30,21 +34,26 @@
 When KPIs conflict, prefer: Security, data integrity, compatibility and observable correctness before convenience or speed
 
 ## Constraints and non-goals
+
 ### Constraints
+
 - Bun, repository instructions, isolated worktrees, TDD, atomic commits and per-goal PRs
 - Reuse existing /mcp route, ledgers, registries and persistence where suitable; no duplicate infrastructure
 - No live send, production mutation, merge or deployment without explicit authority
 
 ### Non-goals
+
 - Framework rewrite, global UI redesign, forced PostgreSQL cutover or multi-host HA
 - Unconsented outreach, anti-ban guarantees, arbitrary tool proxy or unauthenticated remote MCP
 
 ### Unacceptable tradeoffs
+
 - Overwriting current local Fable Patch/UI changes
 - Weakening tests, auth, tenant isolation or existing public contracts without reviewed authorization
 - Claiming production readiness or measured benefits without evidence
 
 ## Assumptions and open questions
+
 - None recorded at initialization; add evidence-backed changes with history.
 
 ## Operating policy

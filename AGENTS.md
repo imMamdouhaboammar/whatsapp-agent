@@ -79,5 +79,6 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 
 <!-- BEGIN ZZZOPS WORKFLOW ADHERENCE -->
 ## ZzzOps tracked workflow
+
 For substantial agent work, use the reviewed [project charter and policy](.zzzops/PROJECT.md) and canonical GitHub Issues goals. Check native policy/portfolio readiness, reconcile dependencies, reserve resources before source work, and record observed verification and review checkpoints. Read-only investigation and ZzzOps administration are exempt. Preserve repository rules; no merge, deployment, live provider effects or policy changes without the required authority.
 <!-- END ZZZOPS WORKFLOW ADHERENCE -->
