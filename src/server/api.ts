@@ -57,6 +57,9 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerFounderRoutes } from './founder-routes';
+import type { SalesPipelineStore } from '../sales/pipeline-store';
+import { registerFablePatchRoutes } from './fable-patch-routes';
+import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
 
 const allowedOrigins = new Set(['http://localhost:3000','http://127.0.0.1:3000','http://localhost:5173','http://127.0.0.1:5173',...((process.env.AGENT_ALLOWED_ORIGINS??'').split(',').map(v=>v.trim()).filter(Boolean))]);
 const trustedOrigin=(origin:string)=>allowedOrigins.has(origin);
@@ -88,6 +91,7 @@ export interface ApiDependencies {
   audioTranscriber?: AudioTranscriber;
   voiceSynthesizer?: VoiceSynthesizer;
   voiceDesignPlanner?: (brief: string) => Promise<VoiceDesignPlan>;
+  fablePatchPlanner?: (brief: string, current?: FablePatchConfig) => Promise<FablePatchDocument>;
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
   teamCoordinatorDigest?: TeamCoordinatorDigestRoutes;
@@ -127,6 +131,7 @@ export interface ApiDependencies {
   usageLedger?: AiUsageLedger;
   trafficRadar?: AiTrafficRadar;
   capabilities?: CapabilityEngine;
+  salesPipeline?: SalesPipelineStore;
 }
 
 export function createApiServer(deps: ApiDependencies): Hono {
@@ -1632,6 +1637,13 @@ export function createApiServer(deps: ApiDependencies): Hono {
     trafficRadar,
   });
   registerFounderRoutes(app);
+  registerFablePatchRoutes(app, {
+    moderatorAgent: deps.moderatorAgent,
+    dualMemoryManager: deps.dualMemoryManager,
+    salesPipeline: deps.salesPipeline ?? deps.capabilities?.salesPipeline,
+    dataDir: getWorkspaceDataDir(),
+    fablePatchPlanner: deps.fablePatchPlanner,
+  });
 
   const mcpDeps: Omit<McpHttpRouteDeps, 'isAuthorized'> = {
     memoryStore: deps.memoryStore,
