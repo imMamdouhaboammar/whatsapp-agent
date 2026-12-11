@@ -246,7 +246,7 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object` | Invoke a tool on a connected external MCP server by namespacedName. |
 | `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
 
-Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs.
+Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 
 ## Command-line interface
 
