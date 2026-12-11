@@ -44,8 +44,10 @@ These are examples of future internal interfaces; none is asserted to exist in t
       "workflow_id": "wf-831",
       "tool_name": "store.inventory.check",
       "input": {"sku": "X-42"},
-      "idempotency_key": "wf-831-stock-X-42"
+      "idempotency_key": "<unique-key-for-this-write>"
     }
+
+Replace the placeholder with a unique stable idempotency key for each distinct write; reuse that key only when retrying the same write.
 
 The connector must return provider receipt or error evidence; only its live output can establish stock availability.
 
