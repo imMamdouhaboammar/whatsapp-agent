@@ -836,6 +836,97 @@ export class EnterpriseMemoryStore {
         PRIMARY KEY (brand_id, scope_id, source_entity_id, relation)
       );
     `);
+    // Transaction-time versions are independent of the graph's effective dates.
+    // Legacy rows have no reliable transaction history; start at this migration.
+    const historyExists = this.db.query(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_graph_versions'"
+    ).get() !== null;
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS memory_graph_versions (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('entity', 'relationship')),
+        record_id TEXT NOT NULL,
+        brand_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mem_graph_version_lookup
+        ON memory_graph_versions(kind, brand_id, scope_id, record_id, recorded_at DESC, sequence DESC);
+      CREATE INDEX IF NOT EXISTS idx_mem_graph_recorded_at ON memory_graph_versions(recorded_at DESC);
+    `);
+    if (!historyExists) {
+      const recordedAt = Date.now();
+      for (const kind of ['entity', 'relationship'] as const) {
+        const table = kind === 'entity' ? 'memory_entities' : 'memory_relationships';
+        // Bound migration memory even when upgrading large graph tables.
+        let cursor = '';
+        for (;;) {
+          const rows = this.db.query(`SELECT id FROM ${table} WHERE id > ? ORDER BY id LIMIT 200`).all(cursor);
+          if (rows.length === 0) break;
+          for (const row of rows) {
+            if (!isRecord(row) || typeof row.id !== 'string') throw new Error('Invalid graph record ID');
+            this.recordGraphVersion(kind, row.id, recordedAt);
+            cursor = row.id;
+          }
+        }
+      }
+    }
+    // Explicit physical removal must not leave a copy of a deleted graph record.
+    this.db.run(`
+      CREATE TRIGGER IF NOT EXISTS memory_entity_history_delete AFTER DELETE ON memory_entities
+      BEGIN
+        DELETE FROM memory_graph_versions WHERE kind = 'entity' AND record_id = OLD.id
+          AND brand_id = OLD.brand_id AND scope_id = OLD.scope_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS memory_relationship_history_delete AFTER DELETE ON memory_relationships
+      BEGIN
+        DELETE FROM memory_graph_versions WHERE kind = 'relationship' AND record_id = OLD.id
+          AND brand_id = OLD.brand_id AND scope_id = OLD.scope_id;
+      END;
+    `);
+  }
+
+  private graphWrite<T>(action: () => T): T {
+    // Bun's pinned SQLite types declare immediate() as void.
+    const result: { value?: T } = {};
+    this.db.transaction(() => { result.value = action(); }).immediate();
+    if (result.value === undefined) throw new Error('Graph transaction did not return a result');
+    return result.value;
+  }
+
+  private graphRecordedAt(): number {
+    const latest = this.db.query('SELECT recorded_at FROM memory_graph_versions ORDER BY recorded_at DESC LIMIT 1').get();
+    // All rows affected by a transaction share its monotonic recorded-time cutoff.
+    return Math.max(Date.now(), isRecord(latest) && typeof latest.recorded_at === 'number' ? latest.recorded_at : 0);
+  }
+
+  private recordGraphVersion(kind: 'entity' | 'relationship', id: string, recordedAt: number): void {
+    const table = kind === 'entity' ? 'memory_entities' : 'memory_relationships';
+    const row = this.db.query(`SELECT * FROM ${table} WHERE id = ?`).get(id);
+    if (!isRecord(row) || typeof row.brand_id !== 'string' || typeof row.scope_id !== 'string') {
+      throw new Error('Invalid graph version record');
+    }
+    const snapshot = JSON.stringify(row);
+    const previous = this.db.query(`
+      SELECT recorded_at, snapshot_json FROM memory_graph_versions
+      WHERE kind = ? AND brand_id = ? AND scope_id = ? AND record_id = ?
+      ORDER BY recorded_at DESC, sequence DESC LIMIT 1
+    `).get(kind, row.brand_id, row.scope_id, id);
+    if (isRecord(previous) && previous.snapshot_json === snapshot) return;
+    // Preserve commit order even if the host clock is adjusted backward.
+    const timestamp = isRecord(previous) && typeof previous.recorded_at === 'number'
+      ? Math.max(recordedAt, previous.recorded_at) : recordedAt;
+    this.db.run(`
+      INSERT INTO memory_graph_versions (kind, record_id, brand_id, scope_id, recorded_at, snapshot_json)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, [kind, id, row.brand_id, row.scope_id, timestamp, snapshot]);
+  }
+
+  private readGraphVersion(row: unknown): unknown {
+    if (!isRecord(row) || typeof row.snapshot_json !== 'string') throw new Error('Invalid graph version');
+    const snapshot: unknown = JSON.parse(row.snapshot_json);
+    return snapshot;
   }
 
   private hashContent(brandId: string, scope: MemoryScope, scopeId: string, normalized: string): string {
@@ -1419,29 +1510,34 @@ export class EnterpriseMemoryStore {
     const now = input.now ?? Date.now();
     const entityType = input.entityType ?? 'concept';
 
-    const existing = this.db.query(`
-      SELECT * FROM memory_entities
-      WHERE brand_id = ? AND scope_id = ? AND name_normalized = ? LIMIT 1
-    `).get(brandId, input.scopeId, nameNormalized);
+    return this.graphWrite(() => {
+      const recordedAt = this.graphRecordedAt();
+      const existing = this.db.query(`
+        SELECT * FROM memory_entities
+        WHERE brand_id = ? AND scope_id = ? AND name_normalized = ? LIMIT 1
+      `).get(brandId, input.scopeId, nameNormalized);
 
-    if (existing) {
-      const entity = readEntityRow(existing);
+      if (existing) {
+        const entity = readEntityRow(existing);
+        this.db.run(`
+          UPDATE memory_entities
+          SET name = ?, entity_type = ?, summary = COALESCE(?, summary), metadata_json = ?, updated_at = ?
+          WHERE id = ?
+        `, [cleanName, entityType, input.summary ?? null, JSON.stringify({ ...entity.metadata, ...input.metadata }), now, entity.id]);
+        const updated = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(entity.id);
+        this.recordGraphVersion('entity', entity.id, recordedAt);
+        return readEntityRow(updated);
+      }
+
+      const id = crypto.randomUUID();
       this.db.run(`
-        UPDATE memory_entities
-        SET name = ?, entity_type = ?, summary = COALESCE(?, summary), metadata_json = ?, updated_at = ?
-        WHERE id = ?
-      `, [cleanName, entityType, input.summary ?? null, JSON.stringify({ ...entity.metadata, ...input.metadata }), now, entity.id]);
-      const updated = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(entity.id);
-      return readEntityRow(updated);
-    }
-
-    const id = crypto.randomUUID();
-    this.db.run(`
-      INSERT INTO memory_entities (id, brand_id, scope_id, name, name_normalized, entity_type, summary, metadata_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [id, brandId, input.scopeId, cleanName, nameNormalized, entityType, input.summary ?? null, JSON.stringify(input.metadata ?? {}), now, now]);
-    const inserted = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(id);
-    return readEntityRow(inserted);
+        INSERT INTO memory_entities (id, brand_id, scope_id, name, name_normalized, entity_type, summary, metadata_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [id, brandId, input.scopeId, cleanName, nameNormalized, entityType, input.summary ?? null, JSON.stringify(input.metadata ?? {}), now, now]);
+      const inserted = this.db.query('SELECT * FROM memory_entities WHERE id = ? LIMIT 1').get(id);
+      this.recordGraphVersion('entity', id, recordedAt);
+      return readEntityRow(inserted);
+    });
   }
 
   resolveAndUpsertRelationship(input: UpsertRelationshipInput): ResolveRelationshipResult {
@@ -1455,7 +1551,8 @@ export class EnterpriseMemoryStore {
     const confidence = Math.max(0, Math.min(1, Number.isFinite(input.confidence ?? 1) ? (input.confidence ?? 1) : 1));
     const replacesTarget = input.replacesTargetEntityId?.trim() || undefined;
 
-    const reconcile = (): ResolveRelationshipResult => {
+    const changedIds = new Set<string>();
+    const reconcile = (recordedAt: number): ResolveRelationshipResult => {
       const endpoint = this.db.query(`
         SELECT id FROM memory_entities WHERE id = ? AND brand_id = ? AND scope_id = ? LIMIT 1
       `);
@@ -1471,10 +1568,15 @@ export class EnterpriseMemoryStore {
       for (const row of legacyLabels) {
         if (!isRecord(row) || typeof row.relation !== 'string') continue;
         if (row.relation.trim().replace(/\s+/g, ' ').toLowerCase() !== relation) continue;
-        this.db.run(`
+        const normalized = this.db.query(`
           UPDATE memory_relationships SET relation = ?
           WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
-        `, [relation, brandId, input.scopeId, input.sourceEntityId, row.relation]);
+          RETURNING id
+        `).all(relation, brandId, input.scopeId, input.sourceEntityId, row.relation);
+        for (const changed of normalized) {
+          if (!isRecord(changed) || typeof changed.id !== 'string') throw new Error('Invalid graph record ID');
+          changedIds.add(changed.id);
+        }
       }
 
       // Once declared exclusive, a custom source/relation remains exclusive on redelivery.
@@ -1520,6 +1622,7 @@ export class EnterpriseMemoryStore {
           `);
           for (const cid of ids) {
             updateStmt.run(now, now, supersedingId, cid, now);
+            changedIds.add(cid);
           }
         }
         return ids;
@@ -1560,8 +1663,9 @@ export class EnterpriseMemoryStore {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
           `, [
             historicalId, brandId, input.scopeId, input.sourceEntityId, input.targetEntityId, relation,
-            confidence, input.sourceMessageId ?? null, now, newerConflict.validFrom, newerConflict.validFrom, newerConflict.id, now,
+            confidence, input.sourceMessageId ?? null, now, newerConflict.validFrom, newerConflict.validFrom, newerConflict.id, recordedAt,
           ]);
+          changedIds.add(historicalId);
           const historicalRow = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(historicalId);
           return { relationship: readRelationshipRow(historicalRow), supersededIds: supersedeEligibleConflicts(historicalId) };
         }
@@ -1582,6 +1686,7 @@ export class EnterpriseMemoryStore {
           SET confidence = ?, source_message_id = COALESCE(?, source_message_id), valid_from = MIN(valid_from, ?)
           WHERE id = ?
         `, [confidence, input.sourceMessageId ?? null, now, existing.id]);
+        changedIds.add(existing.id);
         const supersededIds = supersedeEligibleConflicts(existing.id);
         const updatedRow = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(existing.id);
         return { relationship: readRelationshipRow(updatedRow), supersededIds };
@@ -1595,16 +1700,19 @@ export class EnterpriseMemoryStore {
           id, brand_id, scope_id, source_entity_id, target_entity_id, relation,
           confidence, source_message_id, valid_from, valid_until, invalidated_at, superseded_by, is_valid, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?)
-      `, [id, brandId, input.scopeId, input.sourceEntityId, input.targetEntityId, relation, confidence, input.sourceMessageId ?? null, now, now]);
+      `, [id, brandId, input.scopeId, input.sourceEntityId, input.targetEntityId, relation, confidence, input.sourceMessageId ?? null, now, recordedAt]);
 
+      changedIds.add(id);
       const row = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(id);
       return { relationship: readRelationshipRow(row), supersededIds };
     };
 
-    let result: ResolveRelationshipResult | undefined;
-    this.db.transaction(() => { result = reconcile(); }).immediate();
-    if (!result) throw new Error('Relationship transaction did not return a result');
-    return result;
+    return this.graphWrite(() => {
+      const recordedAt = this.graphRecordedAt();
+      const result = reconcile(recordedAt);
+      for (const id of changedIds) this.recordGraphVersion('relationship', id, recordedAt);
+      return result;
+    });
   }
 
   upsertRelationship(input: UpsertRelationshipInput): MemoryRelationship {
@@ -1617,7 +1725,7 @@ export class EnterpriseMemoryStore {
 
   invalidateRelationship(brandId: string, scopeId: string, relationshipId: string, validUntil = Date.now()): boolean {
     if (!Number.isFinite(validUntil)) throw new Error('Invalid validUntil timestamp');
-    const invalidate = this.db.transaction(() => {
+    return this.graphWrite(() => {
       const row = this.db.query(`
         SELECT valid_from FROM memory_relationships
         WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
@@ -1628,21 +1736,29 @@ export class EnterpriseMemoryStore {
         UPDATE memory_relationships SET is_valid = 0, valid_until = ?, invalidated_at = ?
         WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
       `, [validUntil, validUntil, relationshipId, brandId, scopeId]);
+      if (res.changes > 0) this.recordGraphVersion('relationship', relationshipId, this.graphRecordedAt());
       return res.changes > 0;
     });
-    return invalidate();
   }
 
+  /**
+   * asOf is the effective-time axis; knownAt optionally limits transaction-time
+   * knowledge. Omitted knownAt uses the current, possibly corrected history.
+   */
   getEntityNeighbors(
     brandId: string,
     scopeId: string,
     query: string,
     depth = 2,
     limit = 30,
-    asOf?: number
+    asOf?: number,
+    knownAt?: number
   ): GraphNeighborhood {
     if (asOf !== undefined && !Number.isFinite(asOf)) {
       throw new Error('Invalid asOf timestamp');
+    }
+    if (knownAt !== undefined && !Number.isFinite(knownAt)) {
+      throw new Error('Invalid knownAt timestamp');
     }
 
     const boundedDepth = Math.max(1, Math.min(3, Math.floor(depth)));
@@ -1651,9 +1767,21 @@ export class EnterpriseMemoryStore {
     if (tokens.length === 0) return { entities: [], relationships: [] };
 
     const effectiveAt = asOf ?? Date.now();
-    const allEntities = this.db.query(`
-      SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? AND created_at <= ? LIMIT 200
-    `).all(brandId, scopeId, effectiveAt).map(readEntityRow);
+    const allEntities = knownAt === undefined
+      ? this.db.query(`
+          SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? AND created_at <= ? LIMIT 200
+        `).all(brandId, scopeId, effectiveAt).map(readEntityRow)
+      : this.db.query(`
+          SELECT v.snapshot_json FROM memory_entities e
+          JOIN memory_graph_versions v ON v.sequence = (
+            SELECT sequence FROM memory_graph_versions
+            WHERE kind = 'entity' AND brand_id = e.brand_id AND scope_id = e.scope_id
+              AND record_id = e.id AND recorded_at <= ?
+            ORDER BY recorded_at DESC, sequence DESC LIMIT 1
+          )
+          WHERE e.brand_id = ? AND e.scope_id = ? AND e.created_at <= ?
+          LIMIT 200
+        `).all(knownAt, brandId, scopeId, effectiveAt).map(row => readEntityRow(this.readGraphVersion(row)));
 
     const seedEntities = allEntities.filter((e) =>
       tokens.some((tok) => e.nameNormalized.includes(tok) || tok.includes(e.nameNormalized))
@@ -1668,12 +1796,29 @@ export class EnterpriseMemoryStore {
     for (let d = 0; d < boundedDepth && frontier.length > 0 && visitedIds.size < boundedLimit; d++) {
       const nextFrontier: string[] = [];
       for (const eid of frontier) {
-        const rels = this.db.query(`
-          SELECT * FROM memory_relationships
-          WHERE brand_id = ? AND scope_id = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
-            AND (source_entity_id = ? OR target_entity_id = ?)
-          LIMIT 25
-        `).all(brandId, scopeId, effectiveAt, effectiveAt, eid, eid).map(readRelationshipRow);
+        const rels = knownAt === undefined
+          ? this.db.query(`
+              SELECT * FROM memory_relationships
+              WHERE brand_id = ? AND scope_id = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
+                AND (source_entity_id = ? OR target_entity_id = ?)
+              LIMIT 25
+            `).all(brandId, scopeId, effectiveAt, effectiveAt, eid, eid).map(readRelationshipRow)
+          : this.db.query(`
+              SELECT v.snapshot_json FROM memory_relationships r
+              JOIN memory_graph_versions v ON v.sequence = (
+                SELECT sequence FROM memory_graph_versions
+                WHERE kind = 'relationship' AND brand_id = r.brand_id AND scope_id = r.scope_id
+                  AND record_id = r.id AND recorded_at <= ?
+                ORDER BY recorded_at DESC, sequence DESC LIMIT 1
+              )
+              WHERE r.brand_id = ? AND r.scope_id = ?
+                AND (r.source_entity_id = ? OR r.target_entity_id = ?)
+                AND json_extract(v.snapshot_json, '$.valid_from') <= ?
+                AND (json_extract(v.snapshot_json, '$.valid_until') IS NULL
+                  OR json_extract(v.snapshot_json, '$.valid_until') > ?)
+              LIMIT 25
+            `).all(knownAt, brandId, scopeId, eid, eid, effectiveAt, effectiveAt)
+            .map(row => readRelationshipRow(this.readGraphVersion(row)));
 
         for (const rel of rels) {
           if (!entityById.has(rel.sourceEntityId) || !entityById.has(rel.targetEntityId)) continue;

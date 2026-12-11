@@ -84,6 +84,12 @@ describe('WhatsApp MCP Server', () => {
     try {
       const result: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 200 }));
       expect(result).toMatchObject({ relationships: [] });
+      const effective: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 400 }));
+      expect(effective).toMatchObject({ relationships: [expect.objectContaining({ targetEntityId: target.id })] });
+      const previous: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 400, knownAt: 0 }));
+      expect(previous).toMatchObject({ relationships: [] });
+      const invalidKnownAt: unknown = await client.callTool({ name: 'whatsapp_get_memory_graph', arguments: { scopeId, query: 'Person', knownAt: '200' } }).then(() => undefined, (error: unknown) => error);
+      expect(invalidKnownAt).toMatchObject({ message: expect.stringContaining('knownAt') });
       const invalid: unknown = await client.callTool({ name: 'whatsapp_get_memory_graph', arguments: { scopeId, query: 'Person', asOf: '200' } }).then(() => undefined, (error: unknown) => error);
       expect(invalid).toMatchObject({ message: expect.stringContaining('asOf') });
     } finally { await client.close(); await server.close(); memory.close(); }

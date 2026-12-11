@@ -135,7 +135,7 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
 | `whatsapp_consolidate_memory` | `scopeId: string`, `text: string`, `scope?: string`, `category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
-| `whatsapp_get_memory_graph` | `scopeId: string`, `query: string`, `depth?: number`, `asOf?: number` | Traverse the temporal entity-relationship graph for a contact or chat at an optional Unix timestamp (milliseconds). |
+| `whatsapp_get_memory_graph` | `scopeId: string`, `query: string`, `depth?: number`, `asOf?: number`, `knownAt?: number` | Traverse the temporal entity-relationship graph. Both cutoffs are Unix milliseconds: `asOf` selects effective time, `knownAt` selects knowledge recorded by that time (omitted: current knowledge). |
 | `whatsapp_get_chat_folds` | `chatId: string`, `tier?: number` | List historical session, milestone, and archival fold summaries for one chat. |
 | `whatsapp_get_context_status` | `chatId: string` | Retrieve real-time Dynamic Context Window and Active Context Pruning (ACP) budget status, token usage, compression ratio, active folds count per tier, and pruning recommendations. |
 | `whatsapp_compress_context_now` | `chatId: string` | Trigger immediate active context pruning and hierarchical folding for a chat to reclaim context window headroom. |
@@ -245,6 +245,8 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_external_mcp` | *(none)* | List connected external MCP servers and their available tools. |
 | `whatsapp_call_external_mcp_tool` | `namespacedName: string`, `args?: object` | Invoke a tool on a connected external MCP server by namespacedName. |
 | `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
+
+Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs.
 
 ## Command-line interface
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -358,6 +358,106 @@ describe('Feature 3: Bilingual recency intent & recency trace boost', () => {
 });
 
 describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idempotency & asOf time-travel', () => {
+  it('does not expose later-recorded backdated assertions to replay', () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'late-recorded';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const target = em.upsertEntity({ scopeId, name: 'Company', now: 100 });
+      clock.mockReturnValue(3000);
+      const late = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
+      expect(late.createdAt).toBe(3000);
+      expect(createPointInTimeMemoryView(store, 2000).getMemoryGraphNeighbors('default', scopeId, 'Person').relationships).toEqual([]);
+      expect(createPointInTimeMemoryView(store, 3500).getMemoryGraphNeighbors('default', scopeId, 'Person').relationships.map(r => r.id)).toEqual([late.id]);
+      // Effective-time analysis using all current knowledge remains available.
+      expect(store.getMemoryGraphNeighbors('default', scopeId, 'Person', 2, 20, 200).relationships.map(r => r.id)).toEqual([late.id]);
+    } finally { store.close(); clock.mockRestore(); }
+  });
+
+  it('reconstructs entity and relationship details as they were known before subsequent corrections', () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'recorded-history';
+      const source = em.upsertEntity({ scopeId, name: 'Person', summary: 'Original', metadata: { status: 'old' }, now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Alpha', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'Beta', now: 100 });
+      const first = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100, confidence: 0.5, sourceMessageId: 'original' });
+      clock.mockReturnValue(2000);
+      em.upsertEntity({ scopeId, name: 'Person', summary: 'Updated', metadata: { status: 'new' }, now: 100 });
+      em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100, confidence: 0.9, sourceMessageId: 'correction' });
+      clock.mockReturnValue(3000);
+      const second = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: 150 });
+      const oldView = createPointInTimeMemoryView(store, 1500).getMemoryGraphNeighbors('default', scopeId, 'Person');
+      expect(oldView.entities.find(e => e.id === source.id)).toMatchObject({ summary: 'Original', metadata: { status: 'old' } });
+      expect(oldView.relationships).toEqual([expect.objectContaining({ id: first.id, confidence: 0.5, sourceMessageId: 'original', isValid: true })]);
+      expect(oldView.relationships[0]?.validUntil).toBeUndefined();
+      const corrected = createPointInTimeMemoryView(store, 2500).getMemoryGraphNeighbors('default', scopeId, 'Person');
+      expect(corrected.entities.find(e => e.id === source.id)).toMatchObject({ summary: 'Updated', metadata: { status: 'new' } });
+      expect(corrected.relationships).toEqual([expect.objectContaining({ id: first.id, confidence: 0.9, sourceMessageId: 'correction' })]);
+      expect(createPointInTimeMemoryView(store, 3500).getMemoryGraphNeighbors('default', scopeId, 'Person').relationships.map(r => r.id)).toEqual([second.id]);
+      clock.mockReturnValue(4000);
+      em.invalidateRelationship('default', scopeId, second.id, 175);
+      expect(createPointInTimeMemoryView(store, 3500).getMemoryGraphNeighbors('default', scopeId, 'Person').relationships.map(r => r.id)).toEqual([second.id]);
+      expect(createPointInTimeMemoryView(store, 4500).getMemoryGraphNeighbors('default', scopeId, 'Person').relationships).toEqual([]);
+    } finally { store.close(); clock.mockRestore(); }
+  });
+
+  it('starts legacy transaction history at migration and preserves versions across reopen', () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    const dir = mkdtempSync(join(tmpdir(), 'wa-graph-history-'));
+    const path = join(dir, 'graph.db');
+    let db = new Database(path);
+    try {
+      const legacy = new EnterpriseMemoryStore(db);
+      const scopeId = 'legacy-history';
+      const source = legacy.upsertEntity({ scopeId, name: 'Person', summary: 'Legacy', now: 100 });
+      const target = legacy.upsertEntity({ scopeId, name: 'Company', now: 100 });
+      const edge = legacy.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
+      // Reconstruct the schema before transaction-time versioning.
+      db.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+      db.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+      db.run('DROP TABLE memory_graph_versions');
+      db.close();
+      clock.mockReturnValue(3000);
+      db = new Database(path);
+      const upgraded = new EnterpriseMemoryStore(db);
+      expect(upgraded.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 2500)).toEqual({ entities: [], relationships: [] });
+      expect(upgraded.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 3000).relationships.map(r => r.id)).toEqual([edge.id]);
+      clock.mockReturnValue(4000);
+      upgraded.upsertEntity({ scopeId, name: 'Person', summary: 'Revised', now: 100 });
+      db.close();
+      db = new Database(path);
+      const reopened = new EnterpriseMemoryStore(db);
+      expect(reopened.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 3500).entities.find(e => e.id === source.id)?.summary).toBe('Legacy');
+      expect(reopened.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 4500).entities.find(e => e.id === source.id)?.summary).toBe('Revised');
+      expect(reopened.getEntityNeighbors('other-brand', scopeId, 'Person', 2, 20, 500, 4500)).toEqual({ entities: [], relationships: [] });
+      db.run('DELETE FROM memory_relationships WHERE id = ?', [edge.id]);
+      expect(db.query("SELECT COUNT(*) AS n FROM memory_graph_versions WHERE kind = 'relationship' AND record_id = ?").get(edge.id)).toEqual({ n: 0 });
+    } finally { db.close(); clock.mockRestore(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('keeps all versions of a replacement at one recorded-time cutoff after clock rollback', () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(3000);
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'clock-rollback';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Alpha', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'Beta', now: 100 });
+      em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100 });
+      clock.mockReturnValue(2000);
+      const second = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: 150 });
+      expect(second.createdAt).toBe(3000);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 2500).relationships).toEqual([]);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 500, 3500).relationships.map(r => r.id)).toEqual([second.id]);
+    } finally { db.close(); clock.mockRestore(); }
+  });
+
   it('serializes concurrent upgrades of a legacy relationship schema', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'wa-memless-migration-'));
     const path = join(dir, 'legacy.db');
@@ -863,67 +963,71 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
   });
 
   it('enforces strict asOf time-travel (created_at <= asOf, valid interval, non-finite throw) across store and PointInTimeMemoryView', () => {
-    const store = new MemoryStore({ dataDir: ':memory:' });
-    const em = store.getEnterpriseMemoryStore();
-    const chatId = '201011110015@s.whatsapp.net';
     const t1 = 1_700_000_001_000;
     const t2 = 1_700_000_002_000;
     const t3 = 1_700_000_003_000;
+    const clock = spyOn(Date, 'now').mockReturnValue(t1);
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const chatId = '201011110015@s.whatsapp.net';
 
-    const person = em.upsertEntity({ scopeId: chatId, name: 'خالد', entityType: 'person', now: t1 });
-    const org1 = em.upsertEntity({ scopeId: chatId, name: 'شركة البداية', entityType: 'org', now: t1 });
-    const rel1 = em.resolveAndUpsertRelationship({
-      scopeId: chatId,
-      sourceEntityId: person.id,
-      targetEntityId: org1.id,
-      relation: 'works_at',
-      validFrom: t1,
-    });
+      const person = em.upsertEntity({ scopeId: chatId, name: 'خالد', entityType: 'person', now: t1 });
+      const org1 = em.upsertEntity({ scopeId: chatId, name: 'شركة البداية', entityType: 'org', now: t1 });
+      const rel1 = em.resolveAndUpsertRelationship({
+        scopeId: chatId,
+        sourceEntityId: person.id,
+        targetEntityId: org1.id,
+        relation: 'works_at',
+        validFrom: t1,
+      });
 
-    const org2 = em.upsertEntity({ scopeId: chatId, name: 'شركة التطور', entityType: 'org', now: t2 });
-    const rel2 = em.resolveAndUpsertRelationship({
-      scopeId: chatId,
-      sourceEntityId: person.id,
-      targetEntityId: org2.id,
-      relation: 'works_at',
-      validFrom: t2,
-    });
+      clock.mockReturnValue(t2);
+      const org2 = em.upsertEntity({ scopeId: chatId, name: 'شركة التطور', entityType: 'org', now: t2 });
+      const rel2 = em.resolveAndUpsertRelationship({
+        scopeId: chatId,
+        sourceEntityId: person.id,
+        targetEntityId: org2.id,
+        relation: 'works_at',
+        validFrom: t2,
+      });
 
-    const futureOrg = em.upsertEntity({ scopeId: chatId, name: 'شركة الغد', entityType: 'org', now: t3 });
-    em.resolveAndUpsertRelationship({
-      scopeId: chatId,
-      sourceEntityId: person.id,
-      targetEntityId: futureOrg.id,
-      relation: 'advises',
-      validFrom: t3,
-    });
+      clock.mockReturnValue(t3);
+      const futureOrg = em.upsertEntity({ scopeId: chatId, name: 'شركة الغد', entityType: 'org', now: t3 });
+      em.resolveAndUpsertRelationship({
+        scopeId: chatId,
+        sourceEntityId: person.id,
+        targetEntityId: futureOrg.id,
+        relation: 'advises',
+        validFrom: t3,
+      });
 
-    // At t1: only person & org1 exist, and rel1 is valid
-    const snapT1 = store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t1);
-    expect(snapT1.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
-    expect(snapT1.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
+      // At t1: only person & org1 exist, and rel1 is valid
+      const snapT1 = store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t1);
+      expect(snapT1.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
+      expect(snapT1.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
 
-    // At t2: org2 exists, futureOrg does NOT exist, rel2 is valid and rel1 is superseded
-    const snapT2 = store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t2);
-    expect(snapT2.entities.some((e) => e.id === futureOrg.id)).toBe(false);
-    expect(snapT2.relationships.map((r) => r.id)).toEqual([rel2.relationship.id]);
+      // At t2: org2 exists, futureOrg does NOT exist, rel2 is valid and rel1 is superseded
+      const snapT2 = store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t2);
+      expect(snapT2.entities.some((e) => e.id === futureOrg.id)).toBe(false);
+      expect(snapT2.relationships.map((r) => r.id)).toEqual([rel2.relationship.id]);
 
-    // Direct non-finite asOf throws fail-closed
-    expect(() => em.getEntityNeighbors('default', chatId, 'خالد', 2, 20, Number.NaN)).toThrow();
-    expect(() => store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, Number.POSITIVE_INFINITY)).toThrow();
+      // Direct non-finite asOf throws fail-closed
+      expect(() => em.getEntityNeighbors('default', chatId, 'خالد', 2, 20, Number.NaN)).toThrow();
+      expect(() => store.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, Number.POSITIVE_INFINITY)).toThrow();
 
-    // Point-in-Time view enforces asOfTimestamp and clamps later caller asOf
-    const pitView = createPointInTimeMemoryView(store, t1);
-    const pitSnap = pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20);
-    expect(pitSnap.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
-    expect(pitSnap.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
+      // Point-in-Time view enforces asOfTimestamp and clamps later caller asOf
+      const pitView = createPointInTimeMemoryView(store, t1);
+      const pitSnap = pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20);
+      expect(pitSnap.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
+      expect(pitSnap.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
 
-    const clampedSnap = pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t3);
-    expect(clampedSnap.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
-    expect(clampedSnap.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
+      const clampedSnap = pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, t3);
+      expect(clampedSnap.entities.map((e) => e.id).toSorted()).toEqual([person.id, org1.id].toSorted());
+      expect(clampedSnap.relationships.map((r) => r.id)).toEqual([rel1.relationship.id]);
 
-    expect(() => pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, Number.NaN)).toThrow();
+      expect(() => pitView.getMemoryGraphNeighbors('default', chatId, 'خالد', 2, 20, Number.NaN)).toThrow();
 
-    store.close();
+    } finally { store.close(); clock.mockRestore(); }
   });
 });

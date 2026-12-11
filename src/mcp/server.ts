@@ -154,7 +154,8 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               scopeId: { type: 'string', description: 'Chat JID or scope identifier' },
               query: { type: 'string', description: 'Entity or topic query' },
               depth: { type: 'number', description: 'Traversal depth (1-3)' },
-              asOf: { type: 'number', description: 'Optional Unix timestamp in milliseconds for the graph snapshot' }
+              asOf: { type: 'number', description: 'Optional effective-time Unix timestamp in milliseconds' },
+              knownAt: { type: 'number', description: 'Optional transaction-time cutoff in Unix milliseconds; omit for current knowledge' }
             },
             required: ['scopeId', 'query']
           }
@@ -628,7 +629,11 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         if (asOf !== undefined && (typeof asOf !== 'number' || !Number.isFinite(asOf))) {
           throw new Error('Invalid asOf timestamp');
         }
-        const neighborhood = deps.memoryStore.getMemoryGraphNeighbors('default', scopeId, query, depth, 30, asOf);
+        const knownAt = args?.knownAt;
+        if (knownAt !== undefined && (typeof knownAt !== 'number' || !Number.isFinite(knownAt))) {
+          throw new Error('Invalid knownAt timestamp');
+        }
+        const neighborhood = deps.memoryStore.getMemoryGraphNeighbors('default', scopeId, query, depth, 30, asOf, knownAt);
         return {
           content: [{ type: 'text', text: JSON.stringify(neighborhood) }]
         };

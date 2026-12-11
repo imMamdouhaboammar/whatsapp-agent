@@ -555,11 +555,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (rawAsOf !== undefined && (!rawAsOf.trim() || !Number.isFinite(asOf))) {
       return c.json({ error: 'Invalid asOf timestamp' }, 400);
     }
+    const rawKnownAt = c.req.query('knownAt');
+    const knownAt = rawKnownAt === undefined ? undefined : Number(rawKnownAt);
+    if (rawKnownAt !== undefined && (!rawKnownAt.trim() || !Number.isFinite(knownAt))) {
+      return c.json({ error: 'Invalid knownAt timestamp' }, 400);
+    }
     c.header('Cache-Control', 'no-store');
     return c.json({
       chatId,
       query,
-      graph: deps.memoryStore.getMemoryGraphNeighbors('default', chatId, query, depth, 30, asOf)
+      graph: deps.memoryStore.getMemoryGraphNeighbors('default', chatId, query, depth, 30, asOf, knownAt)
     });
   });
 
