@@ -1448,6 +1448,13 @@ export class EnterpriseMemoryStore {
     const hasConflictScope = isExclusive || (replacesTarget !== undefined && replacesTarget !== input.targetEntityId);
 
     const runTx = this.db.transaction((): ResolveRelationshipResult => {
+      const endpoint = this.db.query(`
+        SELECT id FROM memory_entities WHERE id = ? AND brand_id = ? AND scope_id = ? LIMIT 1
+      `);
+      if (!endpoint.get(input.sourceEntityId, brandId, input.scopeId) ||
+          !endpoint.get(input.targetEntityId, brandId, input.scopeId)) {
+        throw new Error('Relationship endpoints must belong to the requested memory scope');
+      }
       // 1. Backdated / out-of-order guard (prevent inverted [valid_from, valid_until) intervals)
       if (hasConflictScope) {
         const newerConflictRow = isExclusive
@@ -1560,11 +1567,21 @@ export class EnterpriseMemoryStore {
   }
 
   invalidateRelationship(brandId: string, scopeId: string, relationshipId: string, validUntil = Date.now()): boolean {
-    const res = this.db.run(`
-      UPDATE memory_relationships SET is_valid = 0, valid_until = ?, invalidated_at = ?
-      WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
-    `, [validUntil, validUntil, relationshipId, brandId, scopeId]);
-    return res.changes > 0;
+    if (!Number.isFinite(validUntil)) throw new Error('Invalid validUntil timestamp');
+    const invalidate = this.db.transaction(() => {
+      const row = this.db.query(`
+        SELECT valid_from FROM memory_relationships
+        WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
+      `).get(relationshipId, brandId, scopeId);
+      if (!isRecord(row) || typeof row.valid_from !== 'number') return false;
+      if (validUntil < row.valid_from) throw new Error('validUntil must not precede validFrom');
+      const res = this.db.run(`
+        UPDATE memory_relationships SET is_valid = 0, valid_until = ?, invalidated_at = ?
+        WHERE id = ? AND brand_id = ? AND scope_id = ? AND is_valid = 1
+      `, [validUntil, validUntil, relationshipId, brandId, scopeId]);
+      return res.changes > 0;
+    });
+    return invalidate();
   }
 
   getEntityNeighbors(

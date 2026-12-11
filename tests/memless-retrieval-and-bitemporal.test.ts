@@ -361,6 +361,39 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
     }
   });
 
+  it('rejects cross-scope and cross-brand relationship endpoints', () => {
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const source = em.upsertEntity({ brandId: 'tenant-a', scopeId: 'scope-a', name: 'Source' });
+      const otherScope = em.upsertEntity({ brandId: 'tenant-a', scopeId: 'scope-b', name: 'Other scope' });
+      const otherBrand = em.upsertEntity({ brandId: 'tenant-b', scopeId: 'scope-a', name: 'Other brand' });
+      for (const target of [otherScope, otherBrand]) {
+        expect(() => em.resolveAndUpsertRelationship({ brandId: 'tenant-a', scopeId: 'scope-a', sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at' })).toThrow();
+      }
+      expect(em.getEntityNeighbors('tenant-a', 'scope-a', 'Source').relationships).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rejects invalid relationship end timestamps without mutating the active edge', () => {
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'scope-a';
+      const source = em.upsertEntity({ scopeId, name: 'Source', now: 100 });
+      const target = em.upsertEntity({ scopeId, name: 'Target', now: 100 });
+      const rel = em.resolveAndUpsertRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 }).relationship;
+      for (const end of [99, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(() => em.invalidateRelationship('default', scopeId, rel.id, end)).toThrow();
+      }
+      expect(em.getEntityNeighbors('default', scopeId, 'Source').relationships[0]?.id).toBe(rel.id);
+    } finally {
+      store.close();
+    }
+  });
+
   it('canonicalizes relation casing/whitespace and atomically supersedes prior exclusive edges', () => {
     const store = new MemoryStore({ dataDir: ':memory:' });
     const em = store.getEnterpriseMemoryStore();
