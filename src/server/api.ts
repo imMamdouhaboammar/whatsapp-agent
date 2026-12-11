@@ -550,11 +550,16 @@ export function createApiServer(deps: ApiDependencies): Hono {
     }
     const query = (c.req.query('query') ?? c.req.query('q') ?? '').trim();
     const depth = Math.max(1, Math.min(3, Number(c.req.query('depth') ?? 2)));
+    const rawAsOf = c.req.query('asOf');
+    const asOf = rawAsOf === undefined ? undefined : Number(rawAsOf);
+    if (rawAsOf !== undefined && (!rawAsOf.trim() || !Number.isFinite(asOf))) {
+      return c.json({ error: 'Invalid asOf timestamp' }, 400);
+    }
     c.header('Cache-Control', 'no-store');
     return c.json({
       chatId,
       query,
-      graph: deps.memoryStore.getMemoryGraphNeighbors('default', chatId, query, depth, 30)
+      graph: deps.memoryStore.getMemoryGraphNeighbors('default', chatId, query, depth, 30, asOf)
     });
   });
 

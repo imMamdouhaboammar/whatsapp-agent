@@ -537,6 +537,39 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
     store.close();
   });
 
+  it('keeps the currently effective relationship until a scheduled future replacement begins', () => {
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'future-edge';
+      const past = Date.now() - 10000;
+      const future = Date.now() + 86400000;
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: past });
+      const a = em.upsertEntity({ scopeId, name: 'Current', now: past });
+      const b = em.upsertEntity({ scopeId, name: 'Future', now: past });
+      const current = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: past });
+      const scheduled = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: future });
+      expect(em.getEntityNeighbors('default', scopeId, 'Person').relationships.map(r => r.id)).toEqual([current.id]);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, future).relationships.map(r => r.id)).toEqual([scheduled.id]);
+    } finally { store.close(); }
+  });
+
+  it('reuses an identical historical assertion on redelivery', () => {
+    const store = new MemoryStore({ dataDir: ':memory:' });
+    try {
+      const em = store.getEnterpriseMemoryStore();
+      const scopeId = 'retry-history';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Old', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'New', now: 100 });
+      em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: 300 });
+      const input = { scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100, sourceMessageId: 'event-1' };
+      const first = em.addRelationship(input);
+      expect(em.addRelationship(input).id).toBe(first.id);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 200).relationships.map(r => r.id)).toEqual([first.id]);
+    } finally { store.close(); }
+  });
+
   it('handles backdated validFrom safely without inverted intervals and rejects non-finite validFrom', () => {
     const store = new MemoryStore({ dataDir: ':memory:' });
     const em = store.getEnterpriseMemoryStore();

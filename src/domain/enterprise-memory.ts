@@ -1447,7 +1447,7 @@ export class EnterpriseMemoryStore {
     const replacesTarget = input.replacesTargetEntityId?.trim() || undefined;
     const hasConflictScope = isExclusive || (replacesTarget !== undefined && replacesTarget !== input.targetEntityId);
 
-    const runTx = this.db.transaction((): ResolveRelationshipResult => {
+    const reconcile = (): ResolveRelationshipResult => {
       const endpoint = this.db.query(`
         SELECT id FROM memory_entities WHERE id = ? AND brand_id = ? AND scope_id = ? LIMIT 1
       `);
@@ -1473,6 +1473,15 @@ export class EnterpriseMemoryStore {
 
         if (newerConflictRow) {
           const newerConflict = readRelationshipRow(newerConflictRow);
+          const priorAssertion = this.db.query(`
+            SELECT * FROM memory_relationships
+            WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
+              AND target_entity_id = ? AND valid_from = ? AND valid_until = ?
+              AND source_message_id IS ? AND confidence = ?
+            LIMIT 1
+          `).get(brandId, input.scopeId, input.sourceEntityId, relation, input.targetEntityId,
+            now, newerConflict.validFrom, input.sourceMessageId ?? null, confidence);
+          if (priorAssertion) return { relationship: readRelationshipRow(priorAssertion), supersededIds: [] };
           const historicalId = crypto.randomUUID();
           this.db.run(`
             INSERT INTO memory_relationships (
@@ -1553,9 +1562,12 @@ export class EnterpriseMemoryStore {
 
       const row = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(id);
       return { relationship: readRelationshipRow(row), supersededIds };
-    });
+    };
 
-    return runTx();
+    let result: ResolveRelationshipResult | undefined;
+    this.db.transaction(() => { result = reconcile(); }).immediate();
+    if (!result) throw new Error('Relationship transaction did not return a result');
+    return result;
   }
 
   upsertRelationship(input: UpsertRelationshipInput): MemoryRelationship {
@@ -1601,14 +1613,10 @@ export class EnterpriseMemoryStore {
     const tokens = this.normalizer.tokenizeForSearch(query);
     if (tokens.length === 0) return { entities: [], relationships: [] };
 
-    const allEntities = (asOf !== undefined
-      ? this.db.query(`
-          SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? AND created_at <= ? LIMIT 200
-        `).all(brandId, scopeId, asOf)
-      : this.db.query(`
-          SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? LIMIT 200
-        `).all(brandId, scopeId)
-    ).map(readEntityRow);
+    const effectiveAt = asOf ?? Date.now();
+    const allEntities = this.db.query(`
+      SELECT * FROM memory_entities WHERE brand_id = ? AND scope_id = ? AND created_at <= ? LIMIT 200
+    `).all(brandId, scopeId, effectiveAt).map(readEntityRow);
 
     const seedEntities = allEntities.filter((e) =>
       tokens.some((tok) => e.nameNormalized.includes(tok) || tok.includes(e.nameNormalized))
@@ -1623,20 +1631,12 @@ export class EnterpriseMemoryStore {
     for (let d = 0; d < boundedDepth && frontier.length > 0 && visitedIds.size < boundedLimit; d++) {
       const nextFrontier: string[] = [];
       for (const eid of frontier) {
-        const rels = (asOf !== undefined
-          ? this.db.query(`
-              SELECT * FROM memory_relationships
-              WHERE brand_id = ? AND scope_id = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
-                AND (source_entity_id = ? OR target_entity_id = ?)
-              LIMIT 25
-            `).all(brandId, scopeId, asOf, asOf, eid, eid)
-          : this.db.query(`
-              SELECT * FROM memory_relationships
-              WHERE brand_id = ? AND scope_id = ? AND is_valid = 1
-                AND (source_entity_id = ? OR target_entity_id = ?)
-              LIMIT 25
-            `).all(brandId, scopeId, eid, eid)
-        ).map(readRelationshipRow);
+        const rels = this.db.query(`
+          SELECT * FROM memory_relationships
+          WHERE brand_id = ? AND scope_id = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
+            AND (source_entity_id = ? OR target_entity_id = ?)
+          LIMIT 25
+        `).all(brandId, scopeId, effectiveAt, effectiveAt, eid, eid).map(readRelationshipRow);
 
         for (const rel of rels) {
           if (!entityById.has(rel.sourceEntityId) || !entityById.has(rel.targetEntityId)) continue;
