@@ -237,8 +237,17 @@ export function registerFablePatchRoutes(app: Hono, deps: FablePatchRouteDeps): 
   });
 
   app.post('/api/fable-patch/rollback', async (c) => {
-    const body: unknown = await c.req.json().catch(() => ({}));
-    const requestedId = isRecord(body) && typeof body.snapshotId === 'string' ? body.snapshotId.trim() : '';
+    let body: unknown;
+    try {
+      body = JSON.parse(await readRequestBodyTextWithCap(c.req.raw, GENERATE_BODY_CAP_BYTES));
+    } catch (err) {
+      return c.json({ error: 'Invalid rollback request' }, err instanceof MediaTooLargeError ? 413 : 400);
+    }
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'snapshotId') ||
+        ('snapshotId' in body && (typeof body.snapshotId !== 'string' || !body.snapshotId.trim()))) {
+      return c.json({ error: 'Invalid snapshot identifier' }, 400);
+    }
+    const requestedId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : undefined;
     const target = requestedId ? snapshots.get(requestedId) : snapshots.latest();
     if (!target) {
       return c.json({ error: 'No snapshot found to restore' }, 404);

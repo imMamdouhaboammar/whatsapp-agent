@@ -199,6 +199,23 @@ test('API export, preview, apply, snapshots, and 1-click rollback restore all 4 
   const snapsBody = await snapsRes.json();
   expect(snapsBody.snapshots).toHaveLength(1);
 
+  for (const invalidBody of ['{', '[]', '{"snapshotId":42}', '{"snapshotId":""}']) {
+    const response = await app.request('/api/fable-patch/rollback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: invalidBody,
+    });
+    expect(response.status).toBe(400);
+    expect(h.moderatorAgent.getPersona().name).toBe('Closer Bot');
+  }
+  const oversized = await app.request('/api/fable-patch/rollback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ snapshotId: 'x'.repeat(9000) }),
+  });
+  expect(oversized.status).toBe(413);
+  expect(h.moderatorAgent.getPersona().name).toBe('Closer Bot');
+
   const rollbackRes = await app.request('/api/fable-patch/rollback', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
