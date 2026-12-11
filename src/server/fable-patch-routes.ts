@@ -62,6 +62,15 @@ function captureCurrentConfig(deps: FablePatchRouteDeps): FablePatchConfig {
   };
 }
 
+function unavailableSections(deps: FablePatchRouteDeps, config: FablePatchConfig): string[] {
+  const missing: string[] = [];
+  if (config.learning && !(deps.dualMemoryManager ?? deps.moderatorAgent.getDualMemoryManager())) {
+    missing.push('learning');
+  }
+  if (config.sales && !deps.salesPipeline) missing.push('sales');
+  return missing;
+}
+
 function applyEffectiveConfig(
   deps: FablePatchRouteDeps,
   effective: FablePatchConfig,
@@ -208,6 +217,11 @@ export function registerFablePatchRoutes(app: Hono, deps: FablePatchRouteDeps): 
       return c.json({ error: computed.errors.join('; '), errors: computed.errors }, 400);
     }
 
+    const missing = unavailableSections(deps, computed.effective);
+    if (missing.length) {
+      return c.json({ error: 'Required configuration stores unavailable', sections: missing }, 503);
+    }
+
     const snapshot = snapshots.save({
       label: `Before "${parsed.patch.metadata.name}" (${mode})`,
       config: current,
@@ -251,6 +265,11 @@ export function registerFablePatchRoutes(app: Hono, deps: FablePatchRouteDeps): 
     const target = requestedId ? snapshots.get(requestedId) : snapshots.latest();
     if (!target) {
       return c.json({ error: 'No snapshot found to restore' }, 404);
+    }
+
+    const missing = unavailableSections(deps, target.config);
+    if (missing.length) {
+      return c.json({ error: 'Required configuration stores unavailable', sections: missing }, 503);
     }
 
     const current = captureCurrentConfig(deps);
@@ -305,7 +324,7 @@ export function registerFablePatchRoutes(app: Hono, deps: FablePatchRouteDeps): 
         body.prompt.trim(),
         includeCurrent ? current : undefined,
       );
-      const computed = computeEffectivePatchConfig(current, patch.config, 'merge');
+      const computed = computeEffectivePatchConfig(captureCurrentConfig(deps), patch.config, 'merge');
       return c.json({
         patch,
         preview: {

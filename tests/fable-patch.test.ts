@@ -317,3 +317,40 @@ test('raw patch policy strings and model-bound context are credential scrubbed',
   expect(sent).toContain('billing [REDACTED_CREDENTIAL]');
   expect(rule.intent).toContain(dummyKey);
 });
+
+test('apply rejects an unavailable sales store before modifying persona or snapshots', async () => {
+  const h = createHarness();
+  const original = h.moderatorAgent.getPersona().name;
+  const app = createApiServer({
+    memoryStore: h.memoryStore, moderatorAgent: h.moderatorAgent, dataDir: h.dir, sse: h.sse,
+  });
+  const patch = buildFablePatchDocument({ persona: { name: 'Changed' }, sales: { enabled: true } });
+  const response = await app.request('/api/fable-patch/apply', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ patch, mode: 'merge' }),
+  });
+  expect(response.status).toBe(503);
+  expect(h.moderatorAgent.getPersona().name).toBe(original);
+  const snapshots = await app.request('/api/fable-patch/snapshots');
+  expect((await snapshots.json()).snapshots).toHaveLength(0);
+});
+
+test('generated preview compares against current settings after the asynchronous planner completes', async () => {
+  const h = createHarness();
+  h.moderatorAgent.updateSettings({ persona: { name: 'Original' } });
+  const app = createApiServer({
+    memoryStore: h.memoryStore, moderatorAgent: h.moderatorAgent, dataDir: h.dir, sse: h.sse,
+    fablePatchPlanner: async () => {
+      h.moderatorAgent.updateSettings({ persona: { name: 'Newer' } });
+      return buildFablePatchDocument({ persona: { name: 'Proposed' } });
+    },
+  });
+  const response = await app.request('/api/fable-patch/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Rename assistant', includeCurrentContext: true }),
+  });
+  expect(response.status).toBe(200);
+  const result = await response.json();
+  expect(result.preview.diff).toContainEqual({
+    path: 'persona.name', section: 'persona', kind: 'changed', before: 'Newer', after: 'Proposed',
+  });
+});
