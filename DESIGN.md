@@ -35,7 +35,7 @@ Canonical palette: ui/src/components/layout/product-tokens.css. Tailwind v4 util
 - Brand primary: #047857; hover: #065F46. Outgoing bubbles: #ECFDF5 with #D1FAE5 borders and #064E3B text.
 - Auto-Pilot: #047857 / #ECFDF5 / #A7F3D0. Co-Pilot: #B45309 / #FFFBEB / #FDE68A. Human: #6D28D9 / #F5F3FF / #DDD6FE (text / background / border).
 - Light mode is primary. White is reserved for content surfaces, not the main page canvas. Use charcoal rather than black text.
-- Inter 400/500/600; Noto Sans Arabic 400/500/600; JetBrains Mono 400/500 for technical output. Self-host fonts. English is the fresh-session default; preserve saved Arabic preference and bidirectional behavior.
+- Inter 400/500/600; Noto Sans Arabic 400/500/600; Use the canonical `--font-product-mono` family in `ui/src/components/layout/product-tokens.css`, weights 400/500, for technical output. Self-host fonts. English is the fresh-session default; preserve saved Arabic preference and bidirectional behavior.
 - Preserve existing layout, component structure, SSE streaming, keyboard focus and responsive behavior. No template-wide geometry changes as part of palette updates.
 - Legacy fy and wa aliases are compatibility mappings, not independent themes.
 
@@ -154,10 +154,6 @@ The application enforces a disciplined z-index stacking plan with zero blind z-i
 
 <!-- unslop:end missing-form-validation -->
 
-<!-- unslop:start no-brain-icons -->
-
 ## Anti-AI-Slop Guidelines
 
-- Never use "brain" icons; they are known AI slop patterns. Replace them with standard UI icons.
-
-<!-- unslop:end no-brain-icons -->
+- Use only task-specific vector symbols for navigation and actions. Do not use decorative anatomical motifs or generic AI glyphs; select standard icons that describe the action or destination.
