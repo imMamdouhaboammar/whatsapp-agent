@@ -1,7 +1,7 @@
 import type { MemoryStore } from '../../../domain/memory-store';
 import type { AgentDraft } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
-import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
+import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread } from './ceo-settings';
 
 export interface FollowUpAutopilotDeps {
@@ -14,6 +14,8 @@ export interface FollowUpAutopilotDeps {
 
 /** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
 export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
+/** A nudge that could not be delivered is retried after this delay without counting as a nudge. */
+export const NUDGE_RETRY_BACKOFF_MINUTES = 15;
 
 function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number): boolean {
   if (quietStart === quietEnd) return false;
@@ -139,15 +141,32 @@ export class FollowUpAutopilot {
               this.deps.memoryStore.saveDraft(draft);
               this.deps.publishSse('new_draft', draft);
             } else {
-              await this.deps.sendDirectMessage(thread.chatId, nudgeText).catch((err) => {
-                console.warn('[FollowUpAutopilot] Nudge send failed:', err);
-              });
+              try {
+                await this.deps.sendDirectMessage(thread.chatId, nudgeText);
+              } catch (err: unknown) {
+                // WA-AUDIT-03: an undelivered nudge keeps the thread due and never counts toward escalation.
+                const failures = thread.deliveryFailureCount + 1;
+                const lastDeliveryError = describeError(err);
+                this.deps.store.updateFollowUpThreadState(thread.chatId, {
+                  deliveryFailureCount: failures,
+                  lastDeliveryError,
+                  nextNudgeAt: nowMs + NUDGE_RETRY_BACKOFF_MINUTES * 60_000,
+                }, nowMs);
+                logEvent('warn', 'executive_nudge_failed', { nudge: nextNudgeNumber, failures, error: lastDeliveryError });
+                this.deps.publishSse('message_delivery_failed', {
+                  chatId: thread.chatId, reason: 'executive_nudge_failed', nudge: nextNudgeNumber, failures,
+                });
+                this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+                continue;
+              }
             }
 
             this.deps.store.updateFollowUpThreadState(thread.chatId, {
               nudgeCount: nextNudgeNumber,
               nextNudgeAt: nowMs + nextIntervalMin * 60_000,
               etaAt: null,
+              deliveryFailureCount: 0,
+              lastDeliveryError: null,
             }, nowMs);
             this.deps.publishSse('chat_updated', { chatId: thread.chatId });
             nudged++;

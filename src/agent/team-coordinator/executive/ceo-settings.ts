@@ -41,6 +41,10 @@ export interface CeoFollowUpThread {
   blockerReason: string | null;
   waitingOnMemberId: string | null;
   lastEmployeeReplyAt: number | null;
+  /** Consecutive nudge sends that failed since the last delivered one; never counts toward escalation. */
+  deliveryFailureCount: number;
+  /** Identifier-shaped summary of the last failed nudge send (no message content). */
+  lastDeliveryError: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -231,6 +235,8 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_followup_threads', 'blocker_reason', 'blocker_reason TEXT');
     addIfMissing('ceo_followup_threads', 'waiting_on_member_id', 'waiting_on_member_id TEXT');
     addIfMissing('ceo_followup_threads', 'last_employee_reply_at', 'last_employee_reply_at INTEGER');
+    addIfMissing('ceo_followup_threads', 'delivery_failure_count', 'delivery_failure_count INTEGER NOT NULL DEFAULT 0');
+    addIfMissing('ceo_followup_threads', 'last_delivery_error', 'last_delivery_error TEXT');
   }
 
   getSettings(): CeoExecutiveSettings {
@@ -474,6 +480,8 @@ export class CeoExecutiveSettingsStore {
           snoozed_until = NULL,
           blocker_reason = NULL,
           waiting_on_member_id = NULL,
+          delivery_failure_count = 0,
+          last_delivery_error = NULL,
           updated_at = excluded.updated_at
       `)
       .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, now, now);
@@ -492,6 +500,8 @@ export class CeoExecutiveSettingsStore {
     blockerReason?: string | null;
     waitingOnMemberId?: string | null;
     lastEmployeeReplyAt?: number | null;
+    deliveryFailureCount?: number;
+    lastDeliveryError?: string | null;
   }, now = Date.now()): CeoFollowUpThread | undefined {
     const existing = this.getFollowUpThread(chatId);
     if (!existing) return undefined;
@@ -504,17 +514,19 @@ export class CeoExecutiveSettingsStore {
     const blockerReason = patch.blockerReason !== undefined ? patch.blockerReason : existing.blockerReason;
     const waitingOnMemberId = patch.waitingOnMemberId !== undefined ? patch.waitingOnMemberId : existing.waitingOnMemberId;
     const lastEmployeeReplyAt = patch.lastEmployeeReplyAt !== undefined ? patch.lastEmployeeReplyAt : existing.lastEmployeeReplyAt;
+    const deliveryFailureCount = patch.deliveryFailureCount ?? existing.deliveryFailureCount;
+    const lastDeliveryError = patch.lastDeliveryError !== undefined ? patch.lastDeliveryError : existing.lastDeliveryError;
 
     this.db.prepare(`
       UPDATE ceo_followup_threads
       SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
           snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
-          last_employee_reply_at = ?, updated_at = ?
+          last_employee_reply_at = ?, delivery_failure_count = ?, last_delivery_error = ?, updated_at = ?
       WHERE chat_id = ?
     `).run(
       status, state, etaAt, nudgeCount, nextNudgeAt,
       snoozedUntil, blockerReason, waitingOnMemberId,
-      lastEmployeeReplyAt, now, chatId
+      lastEmployeeReplyAt, deliveryFailureCount, lastDeliveryError, now, chatId
     );
     return this.getFollowUpThread(chatId);
   }
@@ -543,6 +555,8 @@ export class CeoExecutiveSettingsStore {
       blockerReason: typeof row.blocker_reason === 'string' ? row.blocker_reason : null,
       waitingOnMemberId: typeof row.waiting_on_member_id === 'string' ? row.waiting_on_member_id : null,
       lastEmployeeReplyAt: typeof row.last_employee_reply_at === 'number' ? row.last_employee_reply_at : null,
+      deliveryFailureCount: typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
+      lastDeliveryError: typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
