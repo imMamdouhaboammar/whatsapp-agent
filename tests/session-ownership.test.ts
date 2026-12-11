@@ -128,7 +128,12 @@ describe('G02 exclusive canonical session ownership', () => {
     const uppercase = join(session, '.WA-SESSION-OWNER');
     const lowercase = join(session, '.wa-session-owner');
     mkdirSync(uppercase, { mode: 0o700 });
-    const guard = existsSync(lowercase) ? uppercase : lowercase;
+    // On case-sensitive filesystems the alternate spelling is a separate
+    // directory, not the guard. Do not leave an unrelated directory in this
+    // successful-cleanup fixture (nested directories are rejected separately).
+    const aliasesGuard = existsSync(lowercase);
+    if (!aliasesGuard) rmSync(uppercase);
+    const guard = aliasesGuard ? uppercase : lowercase;
     const owner = SessionOwnership.acquire(session);
     let contender: Worker | undefined;
     try {
