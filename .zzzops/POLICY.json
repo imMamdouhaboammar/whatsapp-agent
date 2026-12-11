@@ -11,7 +11,7 @@
       "path": ".zzzops/PROJECT_AUDIT.md"
     },
     "project": {
-      "digest": "sha256:509e4268fddffa2ff0b3bbb2b340374b6c006f48b33aeeb0d0ce8b0bd0904623",
+      "digest": "sha256:86f1f5717fea88915130a69529d20594e1bfaec3d4c7a410e9111b34c2cd56dd",
       "path": ".zzzops/PROJECT.md"
     }
   },
@@ -98,7 +98,7 @@
         "finding": "GitHub Issues; per-goal reviewable PRs, human_at_exhaustion, structured rigor with mandatory risk escalation, tracked workflow, bounded automated design; no automatic merge or deployment.",
         "id": "E-002",
         "kind": "proposed",
-        "source": "Approved Runtime Architecture specification and preceding policy review, user response 2026-12-08: معتمد، نفذ"
+        "source": "Approved Runtime Architecture specification and preceding policy review, user response 2026-12-08: \u0645\u0639\u062a\u0645\u062f\u060c \u0646\u0641\u0630"
       }
     ],
     "schema_version": 1,
