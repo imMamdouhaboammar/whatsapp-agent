@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { createHmac, randomUUID } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
@@ -118,10 +119,7 @@ describe('Meta runtime outbound composition', () => {
       const failed = ledger().getIntent(second.intentId);
       expect(failed?.state).toBe('failed');
     } finally {
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   }, 15_000);
 });

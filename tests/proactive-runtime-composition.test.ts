@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
@@ -87,10 +88,7 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
       expect(transportRequests).toHaveLength(1);
     } finally {
       agent.inboundPlanner?.close();
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   });
 
@@ -147,10 +145,7 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
       expect(intent?.state).toBe('failed');
     } finally {
       agent.stopProactiveScheduler();
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   });
 
@@ -207,10 +202,7 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
       })).toThrow(/opted out/i);
     } finally {
       agent.stopProactiveScheduler();
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   });
 
@@ -225,10 +217,7 @@ describe('B2 A08 to S01 official Meta runtime composition', () => {
     try {
       expect(agent.proactiveScheduler).toBeUndefined();
     } finally {
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   });
 });
