@@ -55,13 +55,14 @@ import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selectio
 import { isAbsolute, join } from 'node:path';
 import { describeBurst, describeError, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
-import { bootWithRuntimeAttach, readRuntimeAttachConfig } from './server/runtime-attach';
+import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
 
 export async function createFableWhatsAppAgent(options: {
   port?: number;
   dataDir?: string;
   autoConnect?: boolean;
+  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
   baileys?: Pick<Extract<WhatsAppSocketOptions,{socketFactory:unknown}>,'socketFactory'|'authStateFactory'|'versionProvider'>;
   capabilityToken?: string;
   dashboardToken?: string;
@@ -881,6 +882,7 @@ export async function createFableWhatsAppAgent(options: {
 
   // Create API App
   const app = createApiServer({
+    registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
     moderatorAgent,
@@ -1059,8 +1061,8 @@ if (import.meta.main) {
   const attachConfig = readRuntimeAttachConfig(process.env);
   defaultLifecycle.attachSignalHandlers();
   try {
-    await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort) => {
-      const agent = await createFableWhatsAppAgent({ autoConnect: true });
+    await bootWithRuntimeAttach(attachConfig, defaultLifecycle, async (attachPort, registerRuntimeReadMcp) => {
+      const agent = await createFableWhatsAppAgent({ autoConnect: true, registerRuntimeReadMcp });
       const server = Bun.serve({
         fetch: agent.app.fetch,
         port: agent.port,

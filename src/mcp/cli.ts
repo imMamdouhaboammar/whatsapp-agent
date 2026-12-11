@@ -1,13 +1,13 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { GeminiClient } from '../ai/gemini-client';
-import { ModeratorAgent } from '../ai/moderator-agent';
-import { MemoryStore } from '../domain/memory-store';
-import { resolveDataDir, resolveDataPath } from '../domain/data-dir';
-import { WhatsAppSocketClient } from '../transport/whatsapp-socket';
-import { createMcpRuntime } from './runtime';
-import { resolveRuntimeDatastore } from '../persistence/postgres/runtime-selection';
-
-async function main() {
+async function createStandaloneRuntime() {
+  // Keep datastore/provider modules out of the attached client's startup path.
+  const { GeminiClient } = await import('../ai/gemini-client');
+  const { ModeratorAgent } = await import('../ai/moderator-agent');
+  const { MemoryStore } = await import('../domain/memory-store');
+  const { resolveDataDir, resolveDataPath } = await import('../domain/data-dir');
+  const { WhatsAppSocketClient } = await import('../transport/whatsapp-socket');
+  const { createMcpRuntime } = await import('./runtime');
+  const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
   resolveRuntimeDatastore();
   const dataDir = resolveDataDir();
   const memoryStore = new MemoryStore({ dataDir });
@@ -17,7 +17,7 @@ async function main() {
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
   // The default starts a managed socket from the saved session: do not run it while
   // the main app holds the same session (DATA_DIR/session), WhatsApp allows one live socket per session.
-  const runtime = await createMcpRuntime({
+  return createMcpRuntime({
     memoryStore,
     moderatorAgent,
     channelMode: process.env.MCP_WHATSAPP_CHANNEL === 'none' ? 'none' : 'managed',
@@ -35,15 +35,28 @@ async function main() {
     connectTimeoutMs: Number(process.env.MCP_CONNECT_TIMEOUT_MS) || undefined
   });
 
+}
+
+async function main() {
+  const mode = process.env.MCP_WHATSAPP_CHANNEL;
+  if (mode !== undefined && mode !== 'none' && mode !== 'managed' && mode !== 'attach') {
+    throw new Error('Unsupported MCP_WHATSAPP_CHANNEL');
+  }
+  const runtime = mode === 'attach'
+    ? await import('./runtime-attach-client').then(({ createAttachedMcpRuntime, readRuntimeAttachClientConfig }) =>
+        createAttachedMcpRuntime(readRuntimeAttachClientConfig(process.env)))
+    : await createStandaloneRuntime();
   const transport = new StdioServerTransport();
   await runtime.server.connect(transport);
   // A host that closes stdio without a signal must not leave the WhatsApp socket running.
-  Object.assign(runtime.server, {
-    onclose: () => { void runtime.shutdown().finally(() => process.exit(0)); }
-  });
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void runtime.shutdown().then(() => process.exit(0), () => process.exit(1));
+  };
+  Object.assign(runtime.server, { onclose: stop });
   console.error('[Fable Agentic WhatsApp] MCP Server listening on stdio');
-
-  const stop = () => { void runtime.shutdown().finally(() => process.exit(0)); };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 }

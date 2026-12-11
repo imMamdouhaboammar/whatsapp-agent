@@ -1,15 +1,19 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { ProcessLifecycleCoordinator } from './lifecycle';
 
 const MAX_BODY_BYTES = 4096;
 const PROTOCOL_VERSION = 1;
 const ATTACH_PATH = '/internal/runtime/v1/attach';
 const ATTACH_SCOPE = 'runtime:attach';
+export const READ_MCP_PATH = '/internal/runtime/v1/mcp';
+export type RuntimeReadMcpHandler = (request: Request) => Promise<Response>;
 
 export interface RuntimeAttachConfig {
   token: string;
   runtimeId: string;
   port: number;
+  tls?: { cert: string; key: string };
 }
 
 function validateConfig(config: RuntimeAttachConfig, allowEphemeral: boolean): void {
@@ -23,13 +27,19 @@ function validateConfig(config: RuntimeAttachConfig, allowEphemeral: boolean): v
 /** Opt-in only. Partial configuration must not silently enable or disable access. */
 export function readRuntimeAttachConfig(env: Readonly<Record<string, string | undefined>>): RuntimeAttachConfig | undefined {
   const { RUNTIME_ATTACH_TOKEN: token, RUNTIME_ATTACH_ID: runtimeId, RUNTIME_ATTACH_PORT: port } = env;
-  if (token === undefined && runtimeId === undefined && port === undefined) return undefined;
-  const config = { token: token ?? '', runtimeId: runtimeId ?? '', port: Number(port ?? '') };
+  const certFile = env.RUNTIME_ATTACH_CERT_FILE;
+  const keyFile = env.RUNTIME_ATTACH_KEY_FILE;
+  if (token === undefined && runtimeId === undefined && port === undefined && certFile === undefined && keyFile === undefined) return undefined;
+  const config: RuntimeAttachConfig = { token: token ?? '', runtimeId: runtimeId ?? '', port: Number(port ?? '') };
   validateConfig(config, false);
   if (config.token === env.AGENT_DASHBOARD_TOKEN || config.token === env.AGENT_CAPABILITIES_OWNER_TOKEN) {
     throw new Error('Runtime attach requires a separate credential');
   }
   if (!port || !/^\d+$/.test(port)) throw new Error('Invalid runtime attach port');
+  if (certFile !== undefined || keyFile !== undefined) {
+    if (!certFile || !keyFile) throw new Error('Runtime attach TLS requires both certificate and key files');
+    config.tls = { cert: readFileSync(certFile, 'utf8'), key: readFileSync(keyFile, 'utf8') };
+  }
   return config;
 }
 
@@ -52,7 +62,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * G03 admits only the handshake, not tool execution or account access.
  * The token is supplied out of band and is never echoed or persisted here.
  */
-export function startRuntimeAttachGateway(config: RuntimeAttachConfig, isReady: () => boolean = () => true) {
+export function startRuntimeAttachGateway(
+  config: RuntimeAttachConfig,
+  isReady: () => boolean = () => true,
+  readMcp?: RuntimeReadMcpHandler,
+) {
   validateConfig(config, true);
   const expected = digest(config.token);
   const runtimeId = config.runtimeId;
@@ -61,6 +75,7 @@ export function startRuntimeAttachGateway(config: RuntimeAttachConfig, isReady: 
     port: config.port,
     maxRequestBodySize: MAX_BODY_BYTES,
     idleTimeout: 5,
+    ...(config.tls ? { tls: config.tls } : {}),
     async fetch(request, server) {
       const url = new URL(request.url);
       const authority = `127.0.0.1:${server.port}`;
@@ -70,8 +85,9 @@ export function startRuntimeAttachGateway(config: RuntimeAttachConfig, isReady: 
           Array.from(request.headers.keys()).some((name) => name.startsWith('x-forwarded-'))) {
         return denial(403, 'FORBIDDEN');
       }
-      if (url.pathname !== ATTACH_PATH) return denial(404, 'NOT_FOUND');
-      if (url.search || request.method !== 'POST') return denial(400, 'INVALID_ARGUMENT');
+      const isReadMcp = url.pathname === READ_MCP_PATH;
+      if (url.pathname !== ATTACH_PATH && !isReadMcp) return denial(404, 'NOT_FOUND');
+      if (url.search || request.method !== 'POST') return denial(isReadMcp ? 405 : 400, 'INVALID_ARGUMENT');
       const authorization = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(request.headers.get('authorization') ?? '');
       if (!authorization?.[1] || !timingSafeEqual(digest(authorization[1]), expected)) {
         return denial(401, 'UNAUTHENTICATED');
@@ -82,6 +98,14 @@ export function startRuntimeAttachGateway(config: RuntimeAttachConfig, isReady: 
       const length = request.headers.get('content-length');
       if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_BODY_BYTES)) {
         return denial(413, 'INVALID_ARGUMENT');
+      }
+      if (isReadMcp) {
+        // No account data is served on the legacy plaintext handshake listener.
+        if (!config.tls || !readMcp) return denial(404, 'NOT_FOUND');
+        if (request.headers.get('x-runtime-id') !== runtimeId) return denial(403, 'FORBIDDEN');
+        if (request.headers.get('x-runtime-protocol-version') !== String(PROTOCOL_VERSION)) return denial(409, 'VERSION_MISMATCH');
+        if (!isReady()) return denial(503, 'UNAVAILABLE');
+        return readMcp(request);
       }
       let body: unknown;
       try {
@@ -115,18 +139,23 @@ export function startRuntimeAttachGateway(config: RuntimeAttachConfig, isReady: 
 export async function bootWithRuntimeAttach<T>(
   config: RuntimeAttachConfig | undefined,
   lifecycle: Pick<ProcessLifecycleCoordinator, 'register'>,
-  boot: (attachPort?: number) => Promise<T>
+  boot: (attachPort?: number, registerReadMcp?: (handler: RuntimeReadMcpHandler) => void) => Promise<T>
 ): Promise<T> {
   if (!config) return boot();
   let ready = false;
-  const server = startRuntimeAttachGateway(config, () => ready);
+  let readMcp: RuntimeReadMcpHandler | undefined;
+  const server = startRuntimeAttachGateway(config, () => ready, (request) =>
+    readMcp ? readMcp(request) : Promise.resolve(denial(503, 'UNAVAILABLE')));
   const stop = async () => {
     ready = false;
     await server.stop(true);
   };
   const unregister = lifecycle.register('runtime_attach_gateway', 'stop_ingestion', stop);
   try {
-    const result = await boot(server.port);
+    const result = await boot(server.port, config.tls ? (handler) => {
+      if (readMcp) throw new Error('Runtime MCP handler already registered');
+      readMcp = handler;
+    } : undefined);
     ready = true;
     return result;
   } catch (error) {
