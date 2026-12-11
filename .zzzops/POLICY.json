@@ -1,17 +1,13 @@
 {
-  "approval": {
-    "date": "2026-12-08",
-    "digest": "sha256:333b2f3b3698f8642f2235ea2992ea73e7262c2fc760ad00377adba2dfc31887",
-    "reviewer": "Mamdouh"
-  },
+  "approval": null,
   "backend": "github_issues",
   "bindings": {
     "audit": {
-      "digest": "sha256:d3c806f30a668e73f0517514f974ece757839de3a503791057b9324cbd875456",
+      "digest": "sha256:d0a682ef5cd8f91f70873657b1f63fe4deec560ffb6146f107c1bc32b8be0167",
       "path": ".zzzops/PROJECT_AUDIT.md"
     },
     "project": {
-      "digest": "sha256:86f1f5717fea88915130a69529d20594e1bfaec3d4c7a410e9111b34c2cd56dd",
+      "digest": "sha256:074347a237367b0187fd408eab533fce6f5f4a17938bea7061fe6d4513039791",
       "path": ".zzzops/PROJECT.md"
     }
   },
@@ -29,7 +25,8 @@
     "constraints": [
       "Bun, repository instructions, isolated worktrees, TDD, atomic commits and per-goal PRs",
       "Reuse existing /mcp route, ledgers, registries and persistence where suitable; no duplicate infrastructure",
-      "No live send, production mutation, merge or deployment without explicit authority"
+      "No live send, production mutation, merge or deployment without explicit authority",
+      "Charter checkboxes record defined acceptance criteria; implementation and validation remain pending until goal-specific evidence is verified."
     ],
     "kpis": [
       {
@@ -83,22 +80,28 @@
       "change": "Reviewed policy revision 2",
       "date": "2026-12-08",
       "reason": "Approved: backend, git_review_release, execution_continuation, verification_testing, code_quality, dependencies_tooling, security_privacy_compliance, documentation_style, deployment_resources, engineering_rigor, workflow_adherence, automated_design, autonomy_approval_parallelism; source digest sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873."
+    },
+    {
+      "actor": "ZzzOps initialization",
+      "change": "Created pending revision 3",
+      "date": "2026-12-11",
+      "reason": "Confirmed agent-generated draft; explicit policy review still required."
     }
   ],
-  "initialized": true,
+  "initialized": false,
   "policy": {
     "evidence": [
       {
         "finding": "Existing /mcp route and services; 78 targeted tests and 114 UI tests passed, full suite initially failed; GitHub Issues enabled and viewer ADMIN; no ZzzOps goals found.",
         "id": "E-001",
         "kind": "observed",
-        "source": "G00-BASELINE-EVIDENCE-2026-12-08.md; origin/main ac3225de6e4b9f09c47c973a2b111117879f0509; native init inspect"
+        "source": "https://github.com/imMamdouhaboammar/whatsapp-agent/issues/195; baseline origin/main ac3225de6e4b9f09c47c973a2b111117879f0509; native init inspect"
       },
       {
         "finding": "GitHub Issues; per-goal reviewable PRs, human_at_exhaustion, structured rigor with mandatory risk escalation, tracked workflow, bounded automated design; no automatic merge or deployment.",
         "id": "E-002",
         "kind": "proposed",
-        "source": "Approved Runtime Architecture specification and preceding policy review, user response 2026-12-08: \u0645\u0639\u062a\u0645\u062f\u060c \u0646\u0641\u0630"
+        "source": "Approved Runtime Architecture specification and preceding policy review, user response 2026-12-08: معتمد، نفذ"
       }
     ],
     "schema_version": 1,
@@ -888,96 +891,25 @@
       {
         "applicable": true,
         "confidence": "medium",
-        "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MB and read-only workers otherwise.",
-        "default_disposition": "accepted",
+        "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MiB (104,857,600 bytes) and read-only workers otherwise.",
+        "default_disposition": "changed",
         "default_origin": "ZzzOps conservative fallback",
         "default_provenance": {
+          "catalog_digest": "sha256:bf65b419bf0adad31c6c897cae19d0c9c49f3831fc10bc13f6602cecc01c2e76",
           "default_id": "zzzops.policy.autonomy_approval_parallelism",
-          "digest": "sha256:bf65b419bf0adad31c6c897cae19d0c9c49f3831fc10bc13f6602cecc01c2e76",
           "schema_version": 1,
-          "snapshot": {
-            "decision": "Interview adaptively during goal capture; execute unattended by persisting consequential questions as durable blockers; refill valuable bounded work; use up to three worktree workers below 100 MB and read-only workers otherwise.",
-            "settings": {
-              "blocker_interview": "capture_only",
-              "blocker_order": [
-                "safety_access_human",
-                "cross_goal_decisions",
-                "specification",
-                "technical_unknown"
-              ],
-              "capture_defaults": {
-                "confidence": "low",
-                "difficulty": "unknown",
-                "priority": "P2"
-              },
-              "claim_ttl_hours": 4,
-              "dependency_implementation_gate": "stack_from_reviewed_checkpoint",
-              "execution_reports": {
-                "enabled": true
-              },
-              "max_workers": 3,
-              "parallelization": {
-                "at_or_above_threshold_mode": "read_only",
-                "below_threshold_mode": "worktrees",
-                "measurement": "existing_git_tracked_worktree_bytes",
-                "threshold_bytes": 104857600
-              },
-              "planning": {
-                "decompose_at": "L",
-                "max_depth": 3
-              },
-              "project_parallel_ceiling": "size_aware",
-              "read_only_dependency_investigation": true,
-              "refill": {
-                "allowed_categories": [
-                  "documentation",
-                  "tests",
-                  "code_quality_non_behavioral"
-                ],
-                "enabled": true,
-                "max_per_run": 3
-              },
-              "requirements_interview": {
-                "capture_depth": "standard",
-                "execution_questions": "durable_blockers_only",
-                "mode": "adaptive",
-                "stakeholder_model": "requesting_user_only"
-              },
-              "resource_reservations": {
-                "exclusive_prefixes": [
-                  "generated",
-                  "external"
-                ],
-                "exclusive_resources": [],
-                "mode": "conflict_tolerant"
-              },
-              "worktree_lifecycle": {
-                "abandoned_or_dirty": "forbidden",
-                "after_task": "remove_or_retain_clean_for_reuse",
-                "reuse_requires": [
-                  "clean_state",
-                  "reviewed_base",
-                  "new_goal_resources",
-                  "safe_branch_reassignment"
-                ]
-              }
-            }
-          },
           "source": {
             "revision": "e2bdb0208b611c01cf72da065f5e7ac97da4df9dfc7fa7aa775e58f43a11f1f8",
             "version": "2.1.0"
           },
-          "status": "adopted"
+          "status": "customized"
         },
         "exceptions": [],
         "id": "autonomy_approval_parallelism",
         "rationale": "balances precise capture, unattended execution, authority, bounded valuable refill, and predictable repository resource cost",
         "required": true,
         "review": {
-          "approved": true,
-          "date": "2026-12-08",
-          "reviewed_digest": "sha256:371ac286f9ee83fbd3f017434f128a7f0e8137f18059a35719be1da323be1873",
-          "reviewer": "Mamdouh"
+          "approved": false
         },
         "settings": {
           "blocker_interview": "capture_only",
@@ -1056,6 +988,6 @@
     "identity": "imMamdouhaboammar/whatsapp-agent",
     "remote": "https://github.com/imMamdouhaboammar/whatsapp-agent.git"
   },
-  "revision": 2,
+  "revision": 3,
   "schema_version": 1
 }
