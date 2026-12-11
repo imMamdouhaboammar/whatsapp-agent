@@ -711,7 +711,8 @@ export class EnterpriseMemoryStore {
     this.normalizer = normalizer ?? defaultArabicNormalizer;
     this.cache = new SemanticMemoryCache<AUDNDecision>();
     this.redisCache = redisCache ?? new RedisMemoryCache();
-    this.initSchema();
+    // Serialize schema probes and ALTER statements across SQLite connections.
+    this.db.transaction(() => this.initSchema()).immediate();
   }
 
   private initSchema(): void {

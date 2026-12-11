@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   consonantSkeleton,
   extractTokenBigrams,
@@ -355,6 +358,53 @@ describe('Feature 3: Bilingual recency intent & recency trace boost', () => {
 });
 
 describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idempotency & asOf time-travel', () => {
+  it('serializes concurrent upgrades of a legacy relationship schema', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-memless-migration-'));
+    const path = join(dir, 'legacy.db');
+    const db = new Database(path);
+    const children: Array<{ exited: Promise<number>; kill(): void }> = [];
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'migration';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const target = em.upsertEntity({ scopeId, name: 'Company', now: 100 });
+      const rel = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
+      db.run('ALTER TABLE memory_relationships DROP COLUMN invalidated_at');
+      db.run('ALTER TABLE memory_relationships DROP COLUMN superseded_by');
+      // Hold a writer lock while each child reaches the schema probe.
+      db.run('PRAGMA journal_mode = WAL');
+      db.run('BEGIN IMMEDIATE');
+      const gate = join(dir, 'go');
+      const script = `
+        import { Database } from 'bun:sqlite';
+        import { existsSync } from 'node:fs';
+        import { EnterpriseMemoryStore } from './src/domain/enterprise-memory';
+        const db = new Database(process.argv[1]);
+        db.run('PRAGMA busy_timeout = 5000');
+        while (!existsSync(process.argv[2])) await Bun.sleep(2);
+        try { new EnterpriseMemoryStore(db); } finally { db.close(); }
+      `;
+      for (let i = 0; i < 8; i++) {
+        children.push(Bun.spawn([process.execPath, '--no-env-file', '-e', script, path, gate], { stdout: 'ignore', stderr: 'ignore' }));
+      }
+      await Bun.write(gate, 'go');
+      await Bun.sleep(150);
+      db.run('COMMIT');
+      expect(await Promise.all(children.map(child => child.exited))).toEqual(Array(8).fill(0));
+      const reopened = new EnterpriseMemoryStore(db);
+      expect(reopened.getEntityNeighbors('default', scopeId, 'Person', 2, 20, 150).relationships.map(r => r.id)).toEqual([rel.id]);
+      expect(db.query('PRAGMA table_info(memory_relationships)').all()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'invalidated_at' }), expect.objectContaining({ name: 'superseded_by' }),
+      ]));
+    } finally {
+      if (db.inTransaction) db.run('ROLLBACK');
+      for (const child of children) child.kill();
+      await Promise.allSettled(children.map(child => child.exited));
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15000);
+
   it('supersedes a legacy noncanonical exclusive relationship without crossing scopes', () => {
     const db = new Database(':memory:');
     try {
