@@ -4,7 +4,7 @@
 - **Truth State:** Confirmed root cause
 - **Enforcement Rung:** Structure & Git Push Policy
 - **Primary Source:** `src/server/supabase.ts`, `ui/src/utils/supabase.ts`, GitHub PR #10
-- **Quote:** `"1 secret were uncovered from the scan of 6 commits in your pull request. ❌ Secret: PostgreSQL Credentials Commit: d7fc9a63e6719f4b903af5e51925b6ac78e191c4 Filename: src/server/supabase.ts"` - GitGuardian Bot
+- **Incident:** GitGuardian reported a PostgreSQL credential finding in a pull request. The original quoted credential fragment is omitted.
 
 ---
 
