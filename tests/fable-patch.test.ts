@@ -291,3 +291,29 @@ test('POST /api/fable-patch/generate returns 503 when planner absent and generat
   expect(genBody.preview.valid).toBe(true);
   expect(genBody.preview.diff.length).toBeGreaterThan(0);
 });
+
+
+test('raw patch policy strings and model-bound context are credential scrubbed', async () => {
+  const dummyKey = ['sk', 'live', '1234567890abcdefghijklmno'].join('-');
+  const rule = { id: 'rule-1', intent: 'billing ' + dummyKey, effect: 'deny' as const };
+  const parsed = parseFablePatchDocument({
+    format: 'fable-patch', schemaVersion: 1, metadata: { name: 'Raw' },
+    config: { policy: { rules: [rule] } },
+  });
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) {
+    expect(parsed.patch.config.policy?.rules?.[0]?.intent).toBe('billing [REDACTED_CREDENTIAL]');
+    expect(parsed.patch.config.policy?.rules?.[0]?.effect).toBe('deny');
+  }
+  let sent = '';
+  await planFablePatch({
+    generateContent: async (messages) => {
+      sent = JSON.stringify(messages);
+      return { text: JSON.stringify({ name: 'Preset', config: { persona: { name: 'Assistant' } } }) };
+    },
+  }, 'Configure ' + dummyKey, { policy: { rules: [rule] }, persona: { tone: dummyKey } });
+  expect(sent).not.toContain(dummyKey);
+  expect(sent).toContain('Configure [REDACTED_CREDENTIAL]');
+  expect(sent).toContain('billing [REDACTED_CREDENTIAL]');
+  expect(rule.intent).toContain(dummyKey);
+});
