@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import {
   consonantSkeleton,
   extractTokenBigrams,
@@ -8,6 +9,7 @@ import {
 } from '../src/domain/arabic-normalizer';
 import {
   EXCLUSIVE_RELATIONS,
+  EnterpriseMemoryStore,
   scoreBM25Plus,
 } from '../src/domain/enterprise-memory';
 import { MemoryStore, createPointInTimeMemoryView } from '../src/domain/memory-store';
@@ -353,6 +355,94 @@ describe('Feature 3: Bilingual recency intent & recency trace boost', () => {
 });
 
 describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idempotency & asOf time-travel', () => {
+  it('supersedes a legacy noncanonical exclusive relationship without crossing scopes', () => {
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'legacy-label';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Old', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'New', now: 100 });
+      const old = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100 });
+      db.run('UPDATE memory_relationships SET relation = ? WHERE id = ?', ['  Works_At  ', old.id]);
+      const replacement = em.resolveAndUpsertRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: 200 });
+      expect(replacement.supersededIds).toEqual([old.id]);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 250).relationships.map(r => r.id)).toEqual([replacement.relationship.id]);
+    } finally { db.close(); }
+  });
+
+  it('persists custom exclusivity across store reopen and omitted flags', () => {
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'custom-exclusive';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Old', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'New', now: 100 });
+      const first = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'Primary Owner', validFrom: 100, exclusive: true });
+      const reopened = new EnterpriseMemoryStore(db);
+      const next = reopened.resolveAndUpsertRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'primary owner', validFrom: 200 });
+      expect(next.supersededIds).toEqual([first.id]);
+      expect(reopened.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 250).relationships.map(r => r.id)).toEqual([next.relationship.id]);
+    } finally { db.close(); }
+  });
+
+  it('does not resurrect an older assertion after a newer relationship was invalidated', () => {
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'late-assertion';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Old', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'New', now: 100 });
+      const newer = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: b.id, relation: 'works_at', validFrom: 200 });
+      em.invalidateRelationship('default', scopeId, newer.id, 300);
+      const older = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: a.id, relation: 'works_at', validFrom: 100 });
+      expect(older.validUntil).toBe(200);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 350).relationships).toEqual([]);
+    } finally { db.close(); }
+  });
+
+  it('clips an overlapping prior historical interval when a late exclusive assertion arrives', () => {
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'historical-overlap';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const [a, b, c, d] = ['Alpha', 'Beta', 'Gamma', 'Delta'].map(name => em.upsertEntity({ scopeId, name, now: 100 }));
+      const add = (targetEntityId: string, validFrom: number) =>
+        em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId, relation: 'works_at', validFrom });
+      const first = add(required(a).id, 100);
+      const second = add(required(b).id, 200);
+      const current = add(required(c).id, 300);
+      const late = add(required(d).id, 150);
+      expect(late.validUntil).toBe(200);
+      for (const [at, id] of [[125, first.id], [175, late.id], [250, second.id], [350, current.id]] as const) {
+        expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, at).relationships.map(r => r.id)).toEqual([id]);
+      }
+    } finally { db.close(); }
+  });
+
+  it('extends an active same-target edge earlier and clips the conflicting former target', () => {
+    const db = new Database(':memory:');
+    try {
+      const em = new EnterpriseMemoryStore(db);
+      const scopeId = 'earlier-confirmation';
+      const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+      const a = em.upsertEntity({ scopeId, name: 'Alpha', now: 100 });
+      const b = em.upsertEntity({ scopeId, name: 'Beta', now: 100 });
+      const add = (targetEntityId: string, validFrom: number) =>
+        em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId, relation: 'works_at', validFrom });
+      const first = add(a.id, 100);
+      const current = add(b.id, 300);
+      const late = add(b.id, 200);
+      expect(late.id).toBe(current.id);
+      expect(late.validFrom).toBe(200);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 150).relationships.map(r => r.id)).toEqual([first.id]);
+      expect(em.getEntityNeighbors('default', scopeId, 'Person', 2, 30, 250).relationships.map(r => r.id)).toEqual([current.id]);
+    } finally { db.close(); }
+  });
+
   it('exports canonical EXCLUSIVE_RELATIONS set', () => {
     for (const rel of [
       'works_at',

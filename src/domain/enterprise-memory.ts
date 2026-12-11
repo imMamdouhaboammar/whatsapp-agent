@@ -826,6 +826,15 @@ export class EnterpriseMemoryStore {
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_source ON memory_relationships(brand_id, scope_id, source_entity_id, is_valid);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_target ON memory_relationships(brand_id, scope_id, target_entity_id, is_valid);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_temporal ON memory_relationships(brand_id, scope_id, source_entity_id, relation, is_valid, valid_from, valid_until);');
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS memory_exclusive_relations (
+        brand_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        source_entity_id TEXT NOT NULL REFERENCES memory_entities(id),
+        relation TEXT NOT NULL,
+        PRIMARY KEY (brand_id, scope_id, source_entity_id, relation)
+      );
+    `);
   }
 
   private hashContent(brandId: string, scope: MemoryScope, scopeId: string, normalized: string): string {
@@ -1443,9 +1452,7 @@ export class EnterpriseMemoryStore {
     const relation = canonicalizeRelation(input.relation);
     const now = input.validFrom ?? Date.now();
     const confidence = Math.max(0, Math.min(1, Number.isFinite(input.confidence ?? 1) ? (input.confidence ?? 1) : 1));
-    const isExclusive = input.exclusive === true || EXCLUSIVE_RELATIONS.has(relation);
     const replacesTarget = input.replacesTargetEntityId?.trim() || undefined;
-    const hasConflictScope = isExclusive || (replacesTarget !== undefined && replacesTarget !== input.targetEntityId);
 
     const reconcile = (): ResolveRelationshipResult => {
       const endpoint = this.db.query(`
@@ -1455,19 +1462,81 @@ export class EnterpriseMemoryStore {
           !endpoint.get(input.targetEntityId, brandId, input.scopeId)) {
         throw new Error('Relationship endpoints must belong to the requested memory scope');
       }
+      // Normalize only matching legacy labels within this source's authorized scope.
+      const legacyLabels = this.db.query(`
+        SELECT DISTINCT relation FROM memory_relationships
+        WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation != ?
+      `).all(brandId, input.scopeId, input.sourceEntityId, relation);
+      for (const row of legacyLabels) {
+        if (!isRecord(row) || typeof row.relation !== 'string') continue;
+        if (row.relation.trim().replace(/\s+/g, ' ').toLowerCase() !== relation) continue;
+        this.db.run(`
+          UPDATE memory_relationships SET relation = ?
+          WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
+        `, [relation, brandId, input.scopeId, input.sourceEntityId, row.relation]);
+      }
+
+      // Once declared exclusive, a custom source/relation remains exclusive on redelivery.
+      // No implicit downgrade when callers omit the flag.
+      if (input.exclusive === true && !EXCLUSIVE_RELATIONS.has(relation)) {
+        this.db.run(`
+          INSERT OR IGNORE INTO memory_exclusive_relations (brand_id, scope_id, source_entity_id, relation)
+          VALUES (?, ?, ?, ?)
+        `, [brandId, input.scopeId, input.sourceEntityId, relation]);
+      }
+      const isExclusive = EXCLUSIVE_RELATIONS.has(relation) || input.exclusive === true ||
+        this.db.query(`
+          SELECT 1 FROM memory_exclusive_relations
+          WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
+        `).get(brandId, input.scopeId, input.sourceEntityId, relation) !== null;
+      const hasConflictScope = isExclusive || (replacesTarget !== undefined && replacesTarget !== input.targetEntityId);
+
+      const supersedeEligibleConflicts = (supersedingId: string): string[] => {
+        if (!hasConflictScope) return [];
+        const conflictRows = isExclusive
+          ? this.db.query(`
+              SELECT id FROM memory_relationships
+              WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
+                AND target_entity_id != ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
+            `).all(brandId, input.scopeId, input.sourceEntityId, relation, input.targetEntityId, now, now)
+          : this.db.query(`
+              SELECT id FROM memory_relationships
+              WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
+                AND target_entity_id = ? AND valid_from <= ? AND (valid_until IS NULL OR valid_until > ?)
+            `).all(brandId, input.scopeId, input.sourceEntityId, relation, replacesTarget ?? null, now, now);
+
+        const ids: string[] = [];
+        for (const row of conflictRows) {
+          if (isRecord(row) && typeof row.id === 'string') {
+            ids.push(row.id);
+          }
+        }
+        if (ids.length > 0) {
+          const updateStmt = this.db.prepare(`
+            UPDATE memory_relationships
+            SET is_valid = 0, valid_until = ?, invalidated_at = ?, superseded_by = ?
+            WHERE id = ? AND (valid_until IS NULL OR valid_until > ?)
+          `);
+          for (const cid of ids) {
+            updateStmt.run(now, now, supersedingId, cid, now);
+          }
+        }
+        return ids;
+      };
+
       // 1. Backdated / out-of-order guard (prevent inverted [valid_from, valid_until) intervals)
       if (hasConflictScope) {
         const newerConflictRow = isExclusive
           ? this.db.query(`
               SELECT * FROM memory_relationships
               WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
-                AND is_valid = 1 AND target_entity_id != ? AND valid_from > ?
+                AND target_entity_id != ? AND valid_from > ?
               ORDER BY valid_from ASC LIMIT 1
             `).get(brandId, input.scopeId, input.sourceEntityId, relation, input.targetEntityId, now)
           : this.db.query(`
               SELECT * FROM memory_relationships
               WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
-                AND is_valid = 1 AND target_entity_id = ? AND valid_from > ?
+                AND target_entity_id = ? AND valid_from > ?
               ORDER BY valid_from ASC LIMIT 1
             `).get(brandId, input.scopeId, input.sourceEntityId, relation, replacesTarget ?? null, now);
 
@@ -1493,42 +1562,9 @@ export class EnterpriseMemoryStore {
             confidence, input.sourceMessageId ?? null, now, newerConflict.validFrom, newerConflict.validFrom, newerConflict.id, now,
           ]);
           const historicalRow = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(historicalId);
-          return { relationship: readRelationshipRow(historicalRow), supersededIds: [] };
+          return { relationship: readRelationshipRow(historicalRow), supersededIds: supersedeEligibleConflicts(historicalId) };
         }
       }
-
-      const supersedeEligibleConflicts = (supersedingId: string): string[] => {
-        if (!hasConflictScope) return [];
-        const conflictRows = isExclusive
-          ? this.db.query(`
-              SELECT id FROM memory_relationships
-              WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
-                AND is_valid = 1 AND target_entity_id != ? AND valid_from <= ?
-            `).all(brandId, input.scopeId, input.sourceEntityId, relation, input.targetEntityId, now)
-          : this.db.query(`
-              SELECT id FROM memory_relationships
-              WHERE brand_id = ? AND scope_id = ? AND source_entity_id = ? AND relation = ?
-                AND is_valid = 1 AND target_entity_id = ? AND valid_from <= ?
-            `).all(brandId, input.scopeId, input.sourceEntityId, relation, replacesTarget ?? null, now);
-
-        const ids: string[] = [];
-        for (const row of conflictRows) {
-          if (isRecord(row) && typeof row.id === 'string') {
-            ids.push(row.id);
-          }
-        }
-        if (ids.length > 0) {
-          const updateStmt = this.db.prepare(`
-            UPDATE memory_relationships
-            SET is_valid = 0, valid_until = ?, invalidated_at = ?, superseded_by = ?
-            WHERE id = ? AND is_valid = 1
-          `);
-          for (const cid of ids) {
-            updateStmt.run(now, now, supersedingId, cid);
-          }
-        }
-        return ids;
-      };
 
       // 2. Idempotent active-edge reuse
       const existingRow = this.db.query(`
@@ -1542,9 +1578,9 @@ export class EnterpriseMemoryStore {
         const existing = readRelationshipRow(existingRow);
         this.db.run(`
           UPDATE memory_relationships
-          SET confidence = ?, source_message_id = COALESCE(?, source_message_id)
+          SET confidence = ?, source_message_id = COALESCE(?, source_message_id), valid_from = MIN(valid_from, ?)
           WHERE id = ?
-        `, [confidence, input.sourceMessageId ?? null, existing.id]);
+        `, [confidence, input.sourceMessageId ?? null, now, existing.id]);
         const supersededIds = supersedeEligibleConflicts(existing.id);
         const updatedRow = this.db.query('SELECT * FROM memory_relationships WHERE id = ? LIMIT 1').get(existing.id);
         return { relationship: readRelationshipRow(updatedRow), supersededIds };
