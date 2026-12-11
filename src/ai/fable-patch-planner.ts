@@ -1,7 +1,9 @@
 import type { GeminiClient } from './gemini-client';
 import { isRecord } from './response-validation';
+import { scrubCredentials } from '../domain/credential-scrubber';
 import {
   parseFablePatchDocument,
+  scrubPatchConfig,
   type FablePatchConfig,
   type FablePatchDocument,
 } from '../domain/fable-patch';
@@ -19,8 +21,8 @@ export async function planFablePatch(
   currentConfig?: FablePatchConfig,
 ): Promise<FablePatchDocument> {
   const payload = {
-    brief: brief.trim(),
-    ...(currentConfig ? { currentConfig } : {}),
+    brief: scrubCredentials(brief.trim()),
+    ...(currentConfig ? { currentConfig: scrubPatchConfig(currentConfig) } : {}),
   };
 
   const response = await client.generateContent(

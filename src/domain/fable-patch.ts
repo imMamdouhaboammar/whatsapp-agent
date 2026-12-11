@@ -129,7 +129,7 @@ export function scrubPatchConfig(config: FablePatchConfig): FablePatchConfig {
   if (config.policy) {
     next.policy = {
       ...config.policy,
-      ...(config.policy.rules ? { rules: config.policy.rules.map((r) => ({ ...r })) } : {}),
+      ...(config.policy.rules ? { rules: config.policy.rules.map((r) => ({ ...r, id: scrubCredentials(r.id.trim()), intent: scrubCredentials(r.intent.trim()) })) } : {}),
     };
   }
 
