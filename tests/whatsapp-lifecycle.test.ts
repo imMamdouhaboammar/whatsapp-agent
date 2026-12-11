@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import type { BaileysEventMap, WAMessage } from '@whiskeysockets/baileys';
+import { SessionOwnership } from '../src/transport/session-ownership';
 import { FakeSocketEvents } from './fixtures/fake-socket-events';
 import { WhatsAppSocketClient, classifyDisconnect, type WhatsAppSocketPort } from '../src/transport/whatsapp-socket';
 
@@ -187,6 +188,93 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     expect(client.getState().state).toBe('disconnected');
   });
 
+  it('preserves prototype key-store get with its original receiver', async () => {
+    class KeyStore {
+      #value = 'synthetic';
+      async get() { return { key: this.#value }; }
+    }
+    let received: unknown;
+    const client = new WhatsAppSocketClient({
+      sessionDir: tmp(),
+      versionProvider: async () => ({ version: [2, 3000, 0] }),
+      authStateFactory: async () => ({
+        state: { creds: registeredCreds, keys: new KeyStore() },
+        saveCreds: async () => {}
+      }),
+      socketFactory: (config) => {
+        received = config.auth.keys?.get?.('lid-mapping', ['key']);
+        return new FakeSocket(registeredCreds);
+      }
+    });
+    try {
+      await client.start();
+      expect(await received).toEqual({ key: 'synthetic' });
+    } finally { await client.disconnect(); }
+  });
+
+  for (const mode of ['idle', 'refresh', 'disconnect']) {
+    it('retains exclusive ownership when credential cleanup fails: ' + mode, async () => {
+      const owner = makeClient();
+      const contender = makeClient({ sessionDir: owner.sessionDir });
+      const guard = join(owner.sessionDir, '.wa-session-owner');
+      // Force cleanup failure without touching real credentials.
+      await owner.client.start();
+      await owner.client.disconnect();
+      const clear = spyOn(SessionOwnership.prototype, 'clearCredentials').mockImplementation(() => {
+        throw new Error('synthetic partial cleanup failure');
+      });
+      try {
+        if (mode === 'idle') expect(() => owner.client.clearSession()).toThrow('synthetic partial cleanup failure');
+        else if (mode === 'refresh') await owner.client.start(undefined, { refresh: true });
+        else {
+          const failure = await owner.client.disconnect(true).then(() => null, (error: unknown) => error);
+          if (!(failure instanceof Error)) throw new Error('Expected cleanup rejection');
+          expect(failure.message).toBe('synthetic partial cleanup failure');
+        }
+        expect(existsSync(guard)).toBe(true);
+        await contender.client.start();
+        expect(contender.sockets).toHaveLength(0);
+        expect(contender.client.getState().error).toContain('Session is already owned');
+      } finally {
+        clear.mockRestore();
+        await owner.client.disconnect();
+        await contender.client.disconnect();
+      }
+    });
+  }
+
+  it('blocks automatic reconnect and ownership transfer after an ordinary credential write rejects', async () => {
+    const gate = deferred<void>();
+    const entered = deferred<void>();
+    const owner = makeClient({
+      authFactory: async () => ({
+        state: { creds: registeredCreds },
+        saveCreds: async () => { entered.resolve(undefined); await gate.promise; }
+      })
+    });
+    const contender = makeClient({ sessionDir: owner.sessionDir });
+    try {
+      await owner.client.start();
+      const socket = owner.sockets[0];
+      if (!socket) throw new Error('Expected owner socket');
+      const write = socket.ev.emit('creds.update', {});
+      await entered.promise;
+      await socket.emitAndFlush('connection.update', closeWith(503));
+      gate.reject(new Error('synthetic partial write'));
+      await write;
+      await sleep(60);
+      expect(owner.sockets).toHaveLength(1);
+      expect(owner.client.getState().state).toBe('failed');
+      await owner.client.disconnect();
+      await contender.client.start();
+      expect(contender.sockets).toHaveLength(0);
+    } finally {
+      gate.resolve(undefined);
+      await owner.client.disconnect();
+      await contender.client.disconnect();
+    }
+  });
+
   it('handles asynchronous credential save rejection and fences retired callbacks', async () => {
     const failure = new Error('credential write failed');
     let saves = 0;
@@ -212,7 +300,8 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
       await client.disconnect();
       for (const callback of callbacks) await callback({});
       expect(saves).toBe(1);
-      expect(client.getState().state).toBe('disconnected');
+      expect(client.getState().state).toBe('failed');
+      expect(client.getState().error).toContain('credential writes are uncertain');
     } finally {
       warn.mockRestore();
     }

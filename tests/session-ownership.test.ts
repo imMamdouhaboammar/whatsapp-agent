@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,40 @@ describe('G02 exclusive canonical session ownership', () => {
       expect((await result(successor)).created).toBe(1);
     } finally { for (const child of children) { if (child.exitCode === null) child.kill(); await child.exited; } }
   }, 15000);
+
+  it('makes an existing owner-controlled session directory private before opening its guard', () => {
+    const session = join(root(), 'session');
+    mkdirSync(session);
+    chmodSync(session, 0o755);
+    const owner = SessionOwnership.acquire(session);
+    try {
+      expect(statSync(session).mode & 0o777).toBe(0o700);
+    } finally { owner.release(); }
+  });
+
+  it('refuses to purge a nested session while preserving the child guard and credentials', async () => {
+    const parent = join(root(), 'parent');
+    const child = join(parent, 'child');
+    const owner = SessionOwnership.acquire(parent);
+    const nested = startWorker(child);
+    let contender: Worker | undefined;
+    try {
+      expect((await result(nested)).created).toBe(1);
+      writeFileSync(join(child, 'creds.json'), 'synthetic');
+      const guard = join(child, '.wa-session-owner');
+      const before = statSync(guard).ino;
+      expect(() => owner.clearCredentials()).toThrow();
+      expect(readFileSync(join(child, 'creds.json'), 'utf8')).toBe('synthetic');
+      expect(statSync(guard).ino).toBe(before);
+      contender = startWorker(child);
+      expect((await result(contender)).created).toBe(0);
+    } finally {
+      owner.release();
+      for (const childProcess of [nested, contender]) {
+        if (childProcess) { if (childProcess.exitCode === null) childProcess.kill(); await childProcess.exited; }
+      }
+    }
+  }, 10000);
 
   it('preserves the guard inode when clearing credentials, including alternate casing on case-insensitive filesystems', async () => {
     const session = join(root(), 'session');
