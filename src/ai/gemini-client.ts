@@ -113,13 +113,16 @@ async function readGeminiResponse(response: Response): Promise<{
 export class GeminiClient {
   private apiKey?: string;
   private readonly vertexOnly: boolean;
+  private readonly apiKeyOnly: boolean;
   private project?: string;
   private location = 'global';
   private accessToken?: string;
   private tokenExpiresAt = 0;
 
-  constructor(options: { apiKey?: string; project?: string; location?: string; provider?: 'vertex' | 'auto' } = {}) {
-    this.vertexOnly = (options.provider ?? process.env.GEMINI_PROVIDER) === 'vertex';
+  constructor(options: { apiKey?: string; project?: string; location?: string; provider?: 'vertex' | 'api_key' | 'auto' } = {}) {
+    const provider = options.provider ?? process.env.GEMINI_PROVIDER;
+    this.vertexOnly = provider === 'vertex';
+    this.apiKeyOnly = provider === 'api_key';
     this.apiKey = this.vertexOnly ? undefined : options.apiKey || process.env.GEMINI_API_KEY;
     this.project = options.project || process.env.GOOGLE_CLOUD_PROJECT;
     this.location = options.location || process.env.GOOGLE_CLOUD_LOCATION || 'global';
@@ -129,6 +132,11 @@ export class GeminiClient {
    * Lazily fetches or refreshes access token from gcloud CLI
    */
   private async ensureAuth(): Promise<{ type: 'api_key' | 'vertex'; tokenOrKey: string; project?: string }> {
+    // api_key mode (the Docker contract) never depends on a gcloud binary being present.
+    if (this.apiKeyOnly) {
+      if (!this.apiKey) throw new Error('GEMINI_PROVIDER=api_key requires GEMINI_API_KEY to be set.');
+      return { type: 'api_key', tokenOrKey: this.apiKey };
+    }
     const now = Date.now();
     if (this.accessToken && now < this.tokenExpiresAt - 60_000) {
       return { type: 'vertex', tokenOrKey: this.accessToken, project: this.project };

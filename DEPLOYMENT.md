@@ -21,6 +21,12 @@ docker compose up -d
 fails fast with an explicit message when they are missing, so the container can
 never boot without dashboard auth or a model credential.
 
+The image sets `GEMINI_PROVIDER=api_key`, so every model call authenticates with
+`GEMINI_API_KEY`; the slim image ships no `gcloud`. Check it with
+`docker exec whatsapp-agent bun run cli doctor`, which reports the same credential
+the server uses. Vertex AI (`GEMINI_PROVIDER=vertex`) is not supported in the
+stock image, and voice notes (which use Google Cloud TTS) need Vertex credentials.
+
 ## Runtime properties (verified on a clean Linux daemon)
 
 - Non-root: the process runs as the `bun` user (uid 1000).
@@ -48,7 +54,7 @@ Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsap
 1. **Image & Port**: `ghcr.io/immamdouhaboammar/whatsapp-agent:latest`, container port `3000`, healthcheck path `GET /health`.
 2. **Persistent Volume**: Mount a persistent volume to `/app/data` (`DATA_DIR=/app/data`) so SQLite databases and `./data/session` Baileys credentials survive restarts and redeploys.
 3. **Required Environment Variables**:
-   - `GEMINI_API_KEY`: Your Google Gemini API key.
+   - `GEMINI_API_KEY`: Your Google Gemini API key (the image defaults to `GEMINI_PROVIDER=api_key`).
    - `AGENT_DASHBOARD_TOKEN`: Random secret (`>= 24` chars, e.g. `openssl rand -hex 32`) required because `HOST=0.0.0.0`.
    - `HOST=0.0.0.0`, `PORT=3000`, `DATA_DIR=/app/data`.
 4. **Reverse Proxy**: RepoCloud's HTTPS proxy forwards `X-Forwarded-Proto` and `X-Forwarded-Host`, which the server honors for `Secure` `HttpOnly` `SameSite=Strict` session cookies and same-origin requests. If using an additional custom domain, add it to `AGENT_ALLOWED_ORIGINS`.

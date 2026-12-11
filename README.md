@@ -77,7 +77,8 @@ Set environment variables in `.env`. See [`.env.example`](.env.example) for defa
 | `HOST` | string | `127.0.0.1` | Network interface to bind |
 | `DATA_DIR` | string | `./data` | Runtime data directory for SQLite databases and WhatsApp session state |
 | `GOOGLE_CLOUD_ACCOUNT` | string | | Optional explicit gcloud account; defaults to active account |
-| `GEMINI_PROVIDER` | string | vertex | Runtime model calls use Vertex AI; no Developer API fallback |
+| `GEMINI_PROVIDER` | string | vertex | `vertex`: gcloud/Vertex AI only (local default). `api_key`: `GEMINI_API_KEY` only, no gcloud needed (default in the Docker image). `auto`: gcloud first, then the key |
+| `GEMINI_API_KEY` | string | | Gemini Developer API key; required when `GEMINI_PROVIDER=api_key` |
 | `GOOGLE_CLOUD_PROJECT` | string | | Google Cloud project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | string | `us-central1` | Regional location for Vertex AI endpoints |
 | `GEMINI_MODEL` | string | `gemini-4-argon` | Primary model identifier (`gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-4-neon`, etc.) |

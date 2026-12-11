@@ -1,4 +1,4 @@
-import { GeminiClient } from './ai/gemini-client';
+import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
@@ -18,13 +18,23 @@ function runGcloud(gcloudArgs: string[]) {
   return Promise.all([Bun.readableStreamToText(proc.stdout), proc.exited]);
 }
 
+/** The runtime's resolved provider; an invalid value is passed through so `doctor` reports it instead of crashing. */
+function doctorModelProvider(): string | undefined {
+  try {
+    return resolveGeminiProviderConfig(process.env).provider;
+  } catch {
+    return process.env.GEMINI_PROVIDER;
+  }
+}
+
 async function doctor(flags: string[]) {
   console.log('🔍 [Fable Agentic WhatsApp Doctor] Diagnosing environment...\n');
   const preflightOnly = flags.includes('--preflight');
   const dataDir = resolveDataDir();
   const report = await runDoctor({
     bunVersion: Bun.version,
-    env: { ...process.env, GEMINI_PROVIDER: 'vertex' },
+    // WA-AUDIT-01: probe the same credential the runtime resolves, never a forced provider.
+    env: { ...process.env, GEMINI_PROVIDER: doctorModelProvider() },
     openStorage: () => new MemoryStore({ dataDir }).listChats().length,
     // WA-011: prove a write commits instead of trusting a stats read.
     testStorageWrite: () => new MemoryStore({ dataDir }).verifyWriteCommit(),
@@ -115,7 +125,7 @@ async function simulate(rawArgs: string[]) {
     const visibleFolds = memory.getFolds(chatId).length;
     console.log(`⏱️  Point-in-Time Replay <= ${new Date(asOfTimestamp).toISOString()} (messages=${visibleMessages}, memories=${visibleMemories}, folds=${visibleFolds})`);
   }
-  const gemini = new GeminiClient({ provider: 'vertex' });
+  const gemini = createGeminiClient(process.env);
   const mcpManager = new McpClientManager();
   await mcpManager.initialize();
   const agent = new ModeratorAgent(gemini, memory, { mcpClientManager: mcpManager });

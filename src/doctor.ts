@@ -1,3 +1,5 @@
+import { resolveGeminiProviderConfig } from './ai/provider-config';
+
 export type CheckLevel = 'pass' | 'warn' | 'fail';
 export interface DoctorCheck {
   id: string;
@@ -108,8 +110,18 @@ export async function runDoctor(probes: DoctorProbes, options: { preflightOnly?:
     : { id: 'ui', section: 'preflight', level: 'warn', label: 'Web cockpit not built', detail: 'Run `bun run build` to serve the dashboard.' });
 
   if (!options.preflightOnly) {
-    const hasKey = probes.env.GEMINI_PROVIDER !== 'vertex' && Boolean(probes.env.GEMINI_API_KEY);
-    if (hasKey && probes.verifyModelKey) {
+    // WA-AUDIT-01: an explicit GEMINI_PROVIDER is validated with the runtime's own resolver.
+    let providerError = '';
+    if (probes.env.GEMINI_PROVIDER?.trim()) {
+      try { resolveGeminiProviderConfig(probes.env); } catch (err) {
+        providerError = printable(err instanceof Error ? err.message : String(err));
+      }
+    }
+    const provider = probes.env.GEMINI_PROVIDER?.trim().toLowerCase();
+    const hasKey = provider !== 'vertex' && Boolean(probes.env.GEMINI_API_KEY);
+    if (providerError) {
+      add({ id: 'model-auth', section: 'live', level: 'fail', label: 'Model provider configuration is invalid', detail: providerError });
+    } else if (hasKey && probes.verifyModelKey) {
       // WA-011: key presence is not validity — verify against the model API.
       let keyValid = false;
       let keyError = '';
