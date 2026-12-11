@@ -27,8 +27,8 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          bun install
-          cd ui && bun install
+          bun install --frozen-lockfile
+          cd ui && bun install --frozen-lockfile
           if [ -f ../changelog-site/package.json ]; then (cd ../changelog-site && bun install --frozen-lockfile); fi
 
       - name: Run Backend Test Suite
