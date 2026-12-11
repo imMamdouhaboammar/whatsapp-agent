@@ -18,7 +18,7 @@ React 19, TypeScript, Vite 8 and Tailwind 4 frontend for WhatsApp Agent. The wor
 From the repository root, run the backend according to the root README, then in this directory:
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run dev
 ```
 
