@@ -745,3 +745,54 @@
   .wa-premium-settings :is(.wa-ps-section-intro,.wa-ps-primary-column > .wa-ps-card > .wa-ps-card-head) h2 { font-size: 20px; }
   .wa-premium-settings .wa-ps-edit-footer .wa-ps-button { flex: 1; }
 }
+
+.wa-fp-stack { display: flex; flex-direction: column; gap: 32px; }
+.wa-fp-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.wa-fp-mode-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.wa-fp-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--muted);
+}
+.wa-fp-preview-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.wa-fp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.wa-fp-badge.is-ok { background: var(--fy-soft); color: var(--fy-text); }
+.wa-fp-badge.is-warn { background: var(--fy-rose-bg); color: var(--fy-warning-text); }
+.wa-fp-warnings { margin: 0; padding-inline-start: 18px; font-size: 12px; color: var(--fy-warning-text); }
+.wa-fp-empty { margin: 0; font-size: 13px; color: var(--ps-muted); }
+.wa-fp-diff-table-wrap { overflow-x: auto; }
+.wa-fp-diff-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.wa-fp-diff-table th,
+.wa-fp-diff-table td {
+  padding: 8px 10px;
+  text-align: start;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  word-break: break-word;
+}
+.wa-fp-diff-table th { font-weight: 600; color: var(--ps-muted); }
+.wa-fp-snapshots { display: flex; flex-direction: column; gap: 10px; }
+.wa-fp-snapshot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.wa-fp-snapshot-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.wa-fp-snapshot-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.wa-fp-snapshot-copy strong { font-size: 13px; }
+.wa-fp-snapshot-copy span { font-size: 12px; color: var(--ps-muted); }

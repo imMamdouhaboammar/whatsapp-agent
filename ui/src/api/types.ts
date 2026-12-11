@@ -385,3 +385,84 @@ export interface EligibleBroadcastContact {
 }
 
 export interface BroadcastAudienceFilter {chatIds?: string[]; query?: string; stages?: string[]; activeWithinDays?: number; inactiveAtLeastDays?: number; chatMode?: 'autopilot' | 'copilot' | 'human'; skipActiveHours?: number; limit?: number}
+
+export type FablePatchMode = 'merge' | 'replace';
+export type FablePatchSection = 'persona' | 'policy' | 'learning' | 'sales';
+
+export interface FablePatchDocumentDto {
+  format: 'fable-patch';
+  schemaVersion: 1;
+  metadata: {
+    id: string;
+    name: string;
+    description?: string;
+    author?: string;
+    tags: string[];
+    createdAt: string;
+    appVersion?: string;
+    source: 'export' | 'ai' | 'manual';
+    checksum: string;
+  };
+  config: {
+    persona?: Partial<ModeratorPersona>;
+    policy?: Partial<PolicyConfig>;
+    learning?: { enforcedRules?: string[]; bestPractices?: string[] };
+    sales?: {
+      enabled?: boolean;
+      personaStyle?: 'consultative_closer' | 'warm_advisor' | 'direct_deal_maker';
+      dialect?: 'ar-EG' | 'ar-SA' | 'en';
+      maxDiscountPct?: number;
+      requireApprovalAboveCents?: number;
+      autoFollowUpHours?: number;
+      valueProposition?: string;
+      guaranteeStatement?: string;
+    };
+  };
+}
+
+export interface FablePatchDiffEntryDto {
+  path: string;
+  section: FablePatchSection;
+  kind: 'added' | 'changed' | 'removed';
+  before: unknown;
+  after: unknown;
+}
+
+export interface FablePatchPreviewResponse {
+  valid: boolean;
+  mode: FablePatchMode;
+  checksumVerified: boolean;
+  warnings: string[];
+  errors: string[];
+  metadata?: FablePatchDocumentDto['metadata'];
+  sections?: FablePatchSection[];
+  diff: FablePatchDiffEntryDto[];
+}
+
+export interface FablePatchApplyResponse {
+  success: boolean;
+  snapshotId: string;
+  appliedSections: FablePatchSection[];
+  diff: FablePatchDiffEntryDto[];
+  warnings: string[];
+  persona: ModeratorPersona;
+  policy: PolicyConfig;
+}
+
+export interface FablePatchSnapshotSummary {
+  id: string;
+  createdAt: string;
+  label: string;
+  sections: FablePatchSection[];
+}
+
+export interface FablePatchSchemaResponse {
+  schemaVersion: 1;
+  jsonSchema: Record<string, unknown>;
+  aiPromptTemplate: string;
+}
+
+export interface FablePatchGenerateResponse {
+  patch: FablePatchDocumentDto;
+  preview: FablePatchPreviewResponse;
+}
