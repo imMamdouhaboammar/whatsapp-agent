@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync, statSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,7 +132,7 @@ describe('G02 exclusive canonical session ownership', () => {
     // directory, not the guard. Do not leave an unrelated directory in this
     // successful-cleanup fixture (nested directories are rejected separately).
     const aliasesGuard = existsSync(lowercase);
-    if (!aliasesGuard) rmSync(uppercase);
+    if (!aliasesGuard) rmdirSync(uppercase);
     const guard = aliasesGuard ? uppercase : lowercase;
     const owner = SessionOwnership.acquire(session);
     let contender: Worker | undefined;
