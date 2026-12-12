@@ -90,5 +90,6 @@ This run does not establish a live database, WhatsApp, Meta or model connection.
 When in-flight feature PRs are merged, update this inventory against the new `main` SHA and attach test/CI evidence. A PR opening alone does not change the status here
 
 ## Recent Issues & Fixes
+
 - **Message Splitter Integrity (Issue #328)**: Addressed boundary truncation anomalies where decimals and dates were improperly split during message chunking. The reply boundary engine now slices directly by verified positional anchors, guaranteeing zero-text loss and ensuring exact compliance with the agent's generated outputs.
 
