@@ -11,6 +11,13 @@ export const MACRO_F1_FLOOR = 0.85;
  * cases fails CI. The packs are never tuned against this set.
  */
 export const HOLDOUT_MACRO_F1_FLOOR = 0.42;
+/**
+ * Lowest share of calibration fixtures on which computePredictiveScore itself
+ * lands on the fixture label (0.697 to 0.703 when this was set). It is lower
+ * than the message-level score because the chat cutoffs wait for silence
+ * before calling a single exit churn_risk.
+ */
+export const DASHBOARD_AGREEMENT_FLOOR = 0.65;
 
 export interface LabeledUtterance {
   readonly text: string;

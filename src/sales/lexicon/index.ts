@@ -52,7 +52,7 @@ const AMPLIFIER_CUES: ReadonlySet<IntentCue> = new Set(['urgency']);
 const FLIP_ON_NEGATION: ReadonlySet<IntentCue> = new Set(['purchase_intent']);
 /** A negation before these cancels them ("مش غالي", "not a scam", "I don't want to cancel"). */
 const DROP_ON_NEGATION: ReadonlySet<IntentCue> = new Set([
-  'evaluation', 'price_objection', 'complaint', 'trust_concern', 'competitor', 'deferral', 'cancellation'
+  'urgency', 'evaluation', 'price_objection', 'complaint', 'trust_concern', 'competitor', 'deferral', 'cancellation'
 ]);
 const CONCERN_CUES: ReadonlySet<IntentCue> = new Set(['complaint', 'trust_concern', 'cancellation']);
 
@@ -172,14 +172,57 @@ interface Token {
   readonly start: number;
 }
 
-function isNegator(tokens: readonly Token[], position: number, question: boolean): boolean {
-  const token = tokens[position]?.text ?? '';
-  if (!NEGATORS.has(token)) return false;
+/** "ومش", "فما": the negation with "and/so" attached. Returns "" for any other word. */
+function bareNegator(token: string): string {
+  if (NEGATORS.has(token)) return token;
+  const stripped = token.replace(/^[وف]/u, '');
+  return stripped !== token && NEGATORS.has(stripped) ? stripped : '';
+}
+
+/** Words after which "لا" is the interjection "no", not a negated verb ("لا انا عايز"). */
+const LA_INTERJECTION_BEFORE: ReadonlySet<string> = new Set([
+  'انا', 'احنا', 'انت', 'انتو', 'انتي', 'هو', 'هي', 'خلاص', 'يا', 'والله', 'طبعا', 'شكرا'
+]);
+const HYPOTHETICAL: ReadonlySet<string> = new Set(['لو', 'اذا', 'ان', 'بعدين', 'لاحقا', 'if', 'later', 'incase']);
+
+function tokensOf(text: string, offset = 0): Token[] {
+  return [...text.matchAll(/\S+/g)].map((match) => ({ text: match[0], start: match.index + offset }));
+}
+
+function isEdge(token: Token): boolean {
+  return token.text === BOUNDARY || token.text === '?';
+}
+
+interface Clause {
+  readonly words: readonly string[];
+  readonly question: boolean;
+}
+
+/** The clause around `index`: from the last boundary before it to the first one after it. */
+function clauseAt(normalized: string, index: number): Clause {
+  const tokens = tokensOf(normalized);
+  const start = tokens.findLastIndex((token) => token.start < index && isEdge(token)) + 1;
+  const endIndex = tokens.findIndex((token) => token.start >= index && isEdge(token));
+  const end = endIndex === -1 ? tokens.length : endIndex;
+  const words = tokens.slice(start, end).map((token) => token.text);
+  const question = tokens[end]?.text === '?' || QUESTION_OPENERS.has(words[0] ?? '');
+  return { words, question };
+}
+
+/**
+ * Whether the word at `position` negates what follows. For an order the bare
+ * "no" never does, and "لا" only does before a verb ("لا اريد", not "لا عايز").
+ * "ما" asks "what" when it opens a question or comes before a noun with the
+ * article ("ما الفرق"), and means "before/until" after a conjunction.
+ */
+function isNegator(tokens: readonly Token[], position: number, next: string, question: boolean, forOrder: boolean): boolean {
+  const token = bareNegator(tokens[position]?.text ?? '');
+  if (!token) return false;
+  if (forOrder && token === 'no') return false;
+  if (forOrder && token === 'لا') return /^[اينت]/u.test(next) && !LA_INTERJECTION_BEFORE.has(next);
   if (token !== 'ما') return true;
-  // "ما" opening a question asks "what" ("ما رقم الحساب؟"), as does "ما" before a
-  // noun with the article ("ما الفرق", "ما السعر"); a negated verb takes no article.
   if (position === 0 && question) return false;
-  if ((tokens[position + 1]?.text ?? '').startsWith('ال')) return false;
+  if (next.startsWith('ال')) return false;
   return !MA_CONJUNCTIONS.has(tokens[position - 1]?.text ?? '');
 }
 
@@ -188,47 +231,42 @@ function isNegator(tokens: readonly Token[], position: number, question: boolean
  * before it once wanting, articles and intensifiers are passed, or, for an
  * order, a wide negation one word further back. Never across a clause.
  */
-function negationBefore(normalized: string, index: number, reachFurther: boolean): Token | undefined {
-  const tokens: Token[] = [...normalized.slice(0, index).matchAll(/\S+/g)].map((match) => ({ text: match[0], start: match.index }));
-  const clauseStart = tokens.findLastIndex((token) => token.text === BOUNDARY || token.text === '?') + 1;
-  const clause = tokens.slice(clauseStart);
-  const question = isQuestion(normalized);
+function negationBefore(normalized: string, index: number, phrase: string, forOrder: boolean): Token | undefined {
+  const tokens = tokensOf(normalized.slice(0, index));
+  const clause = tokens.slice(tokens.findLastIndex(isEdge) + 1);
+  const { question } = clauseAt(normalized, index);
+  const nextAfter = (position: number): string => clause[position + 1]?.text ?? phrase.split(' ')[0] ?? '';
   let position = clause.length - 1;
   while (position >= 0 && PASS_THROUGH.has(clause[position]?.text ?? '')) position -= 1;
   if (position < 0) return undefined;
-  if (isNegator(clause, position, question)) return clause[position];
+  if (isNegator(clause, position, nextAfter(position), question, forOrder)) return clause[position];
   const further = position - 1;
-  if (reachFurther && further >= 0 && WIDE_NEGATORS.has(clause[further]?.text ?? '') && isNegator(clause, further, question)) {
+  if (
+    forOrder &&
+    further >= 0 &&
+    WIDE_NEGATORS.has(bareNegator(clause[further]?.text ?? '')) &&
+    isNegator(clause, further, nextAfter(further), question, forOrder)
+  ) {
     return clause[further];
   }
   return undefined;
 }
 
 function startsWithNegator(phrase: string): boolean {
-  const first = phrase.split(' ')[0] ?? '';
-  return NEGATORS.has(first) || NEGATORS.has(first.replace(/^[وف]/u, ''));
-}
-
-function isQuestion(normalized: string): boolean {
-  if (normalized.includes('?')) return true;
-  const first = normalized.split(' ')[0] ?? '';
-  return QUESTION_OPENERS.has(first);
+  return bareNegator(phrase.split(' ')[0] ?? '') !== '';
 }
 
 interface CueHit {
   readonly cue: IntentCue;
   readonly dialect: LexiconDialect;
   readonly phrase: string;
+  readonly start: number;
 }
 
 function evidenceFor(hit: CueHit): IntentEvidence[] {
   return CUE_WEIGHTS[hit.cue].map(({ label, weight, sign }) => ({ label, weight, sign, cue: hit.cue, dialect: hit.dialect, phrase: hit.phrase }));
 }
 
-/**
- * Signed evidence for one customer message. Each cue counts once per message,
- * through its longest matching phrase.
- */
 interface RawMatch {
   readonly cue: IntentCue;
   readonly dialect: LexiconDialect;
@@ -238,6 +276,10 @@ interface RawMatch {
   readonly negation?: Token;
 }
 
+/**
+ * Signed evidence for one customer message. Each cue counts once per message,
+ * through its longest matching phrase.
+ */
 export function extractIntentEvidence(text: string): IntentEvidence[] {
   const normalized = normalizeIntentText(text).replace(NO_PROBLEM, BOUNDARY);
   if (!normalized) return [];
@@ -246,14 +288,16 @@ export function extractIntentEvidence(text: string): IntentEvidence[] {
   for (const { dialect, cue, pattern } of COMPILED) {
     for (const match of normalized.matchAll(pattern)) {
       const ownNegation = startsWithNegator(match[0]);
-      const negation = ownNegation ? undefined : negationBefore(normalized, match.index, FLIP_ON_NEGATION.has(cue));
+      const negation = ownNegation ? undefined : negationBefore(normalized, match.index, match[0], FLIP_ON_NEGATION.has(cue));
       matches.push({ cue, dialect, phrase: match[0], start: match.index, ownNegation, negation });
     }
   }
-  // "مش عايز الغي": the negation belongs to the cancel, so "مش عايز" is no withdrawal either.
+  // "مش عايز الغي": the negation belongs to the cancel, so "مش عايز" is no
+  // withdrawal either, and "مش غالي عايز اطلب" keeps the order.
   const spentNegations = new Set(
     matches.filter((match) => match.negation && DROP_ON_NEGATION.has(match.cue)).map((match) => match.negation?.start)
   );
+  const concerned = matches.some((match) => CONCERN_CUES.has(match.cue) && match.cue !== 'cancellation' && !match.negation);
 
   const hits = new Map<IntentCue, CueHit>();
   const record = (hit: CueHit): void => {
@@ -262,20 +306,30 @@ export function extractIntentEvidence(text: string): IntentEvidence[] {
     if (!current || hit.phrase.length > current.phrase.length) hits.set(hit.cue, hit);
   };
   for (const match of matches) {
-    if (match.cue === 'soft_exit' && match.ownNegation && spentNegations.has(match.start)) continue;
-    if (match.negation && DROP_ON_NEGATION.has(match.cue)) continue;
-    if (match.negation && FLIP_ON_NEGATION.has(match.cue)) {
-      record({ cue: 'soft_exit', dialect: match.dialect, phrase: `${match.negation.text} ${match.phrase}` });
+    const { cue, dialect, phrase, start } = match;
+    if (cue === 'soft_exit' && match.ownNegation && spentNegations.has(start)) continue;
+    const negation = FLIP_ON_NEGATION.has(cue) && spentNegations.has(match.negation?.start) ? undefined : match.negation;
+    if (negation && DROP_ON_NEGATION.has(cue)) continue;
+    if (negation && FLIP_ON_NEGATION.has(cue)) {
+      record({ cue: 'soft_exit', dialect, phrase: `${negation.text} ${phrase}`, start: negation.start });
       continue;
     }
-    record({ cue: match.cue, dialect: match.dialect, phrase: match.phrase });
+    if ((cue === 'cancellation' || cue === 'deferral') && !concerned) {
+      // "can I cancel later if I need to?" asks about the policy before buying.
+      const clause = clauseAt(normalized, start);
+      if (clause.question && clause.words.some((word) => HYPOTHETICAL.has(word))) {
+        if (cue === 'cancellation') record({ cue: 'evaluation', dialect, phrase, start });
+        continue;
+      }
+    }
+    record({ cue, dialect, phrase, start });
   }
 
   // Warranty and returns: a question is evaluation; next to a complaint it is a concern.
   const assurance = hits.get('assurance');
   if (assurance) {
-    const concerned = [...hits.keys()].some((cue) => CONCERN_CUES.has(cue));
-    if (concerned || !isQuestion(normalized)) hits.delete('assurance');
+    const concernHit = [...hits.keys()].some((cue) => CONCERN_CUES.has(cue));
+    if (concernHit || !clauseAt(normalized, assurance.start).question) hits.delete('assurance');
   }
 
   const evidence = [...hits.values()].flatMap(evidenceFor);

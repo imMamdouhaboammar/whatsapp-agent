@@ -249,3 +249,52 @@ describe('intent lexicon: second review round', () => {
     expect(() => parseFixture('{"text":"a","label":"buy"}\n\n{"text":"b","label":"x"}', 'f.jsonl')).toThrow('f.jsonl:3');
   });
 });
+
+describe('intent lexicon: third review round', () => {
+  it('sees a negation with "and" glued on', () => {
+    expect(cues('ومش عايز الغي الطلب')).not.toContain('cancellation');
+    expect(cues('ومش عايز الغي الطلب')).not.toContain('soft_exit');
+    expect(cues('ابي احجز وما ابي الغي')).not.toContain('cancellation');
+  });
+
+  it('does not spend one negation twice', () => {
+    expect(cues('مش غالي عايز اطلب')).toContain('purchase_intent');
+    expect(cues('مش غالي عايز اطلب')).not.toContain('soft_exit');
+  });
+
+  it('decides "ما" by its own clause, not by a question elsewhere', () => {
+    expect(cues('ما ابي اطلب، كم سعر الشحن؟')).toContain('soft_exit');
+    expect(cues('ما ابي اطلب، كم سعر الشحن؟')).not.toContain('purchase_intent');
+  });
+
+  it.each([['ما التفاصيل'], ['ما مواصفات الجهاز؟'], ['ما المقاسات المتاحه']])('reads "ما" before a noun as "what": %s', (text) => {
+    expect(cues(text)).toContain('evaluation');
+  });
+
+  it.each([['no i want to order'], ['لا عايز اطلب'], ['لا انا عايز اطلب']])('does not flip an order after an interjection: %s', (text) => {
+    expect(cues(text)).toContain('purchase_intent');
+    expect(cues(text)).not.toContain('soft_exit');
+  });
+
+  it('still flips an order after a verbal negation with "لا"', () => {
+    expect(cues('لا اريد الشراء')).toContain('soft_exit');
+  });
+
+  it.each([['can I cancel later if I need to?'], ['هل اقدر الغي بعدين لو احتجت؟']])(
+    'reads a "what if I cancel" question as evaluation: %s',
+    (text) => {
+      expect(cues(text)).not.toContain('cancellation');
+      expect(cues(text)).not.toContain('deferral');
+      expect(cues(text)).toContain('evaluation');
+    }
+  );
+
+  it('still reads a refund request as a cancellation', () => {
+    expect(cues('can I get my money back?')).toContain('cancellation');
+    expect(cues('ممكن ترجعولي الفلوس؟')).toContain('cancellation');
+  });
+
+  it('drops a negated urgency', () => {
+    expect(cues('not today, maybe I want to order later')).not.toContain('urgency');
+  });
+});

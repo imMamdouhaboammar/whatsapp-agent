@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { INTENT_THRESHOLDS, type IntentLabel } from '../src/sales/lexicon';
 import { computePredictiveScore, type PredictiveClassification } from '../src/sales/predictive-scorer';
 import {
+  DASHBOARD_AGREEMENT_FLOOR,
   GRID_MAX,
   GRID_MIN,
   HOLDOUT_MACRO_F1_FLOOR,
@@ -138,8 +139,15 @@ function main(): number {
     }
   }
 
-  console.log('Dashboard view: share of fixtures where computePredictiveScore lands on the same label (reported only)');
-  for (const [dialect, rows] of Object.entries(datasets)) console.log(`  ${dialect.padEnd(6)} ${scorerAgreement(rows)}`);
+  console.log('Dashboard view: share of fixtures where computePredictiveScore lands on the same label');
+  for (const [dialect, rows] of Object.entries(datasets)) {
+    const agreement = scorerAgreement(rows);
+    console.log(`  ${dialect.padEnd(6)} ${agreement}`);
+    if (agreement < DASHBOARD_AGREEMENT_FLOOR) {
+      console.error(`  ${dialect} agreement ${agreement} is under the floor ${DASHBOARD_AGREEMENT_FLOOR}`);
+      failed = true;
+    }
+  }
   console.log('');
 
   if (mode === 'write') {
