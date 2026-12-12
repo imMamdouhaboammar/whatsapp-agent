@@ -60,7 +60,7 @@ describe('structured runtime logging (#264)', () => {
     }, now - 60_000);
     store.updateFollowUpThreadState(`${phone}@s.whatsapp.net`, { nudgeCount: 1 }, now - 60_000);
     const autopilot = new FollowUpAutopilot({
-      store, memoryStore: { saveDraft: () => {} }, publishSse: () => {}, now: () => now,
+      store, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => now,
       sendDirectMessage: async () => { throw leakyError(); },
     });
     const warn = spyOn(console, 'warn').mockImplementation(() => {});

@@ -1,3 +1,4 @@
+import type { DraftOutcome } from '../../../domain/send-ledger';
 import { Database } from 'bun:sqlite';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
@@ -54,6 +55,10 @@ export interface CeoFollowUpThread {
   blockerReason: string | null;
   waitingOnMemberId: string | null;
   lastEmployeeReplyAt: number | null;
+  /** #303: when the private check-in after a missed commitment went out (or was drafted); cleared by any reply. */
+  checkInSentAt: number | null;
+  /** #303: agreed times that passed on the current task; a reply does not reset it. */
+  missedCommitments: number;
   /** Consecutive nudge sends that failed since the last delivered one; never counts toward escalation. */
   deliveryFailureCount: number;
   /** Identifier-shaped summary of the last failed nudge send (no message content). */
@@ -193,6 +198,15 @@ export class CeoExecutiveSettingsStore {
         last_digest_slot TEXT,
         updated_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS ceo_pending_commands (
+        draft_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        employee_name TEXT,
+        task_summary TEXT NOT NULL,
+        ceo_chat_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_ceo_pending_commands_chat ON ceo_pending_commands(chat_id);
       CREATE TABLE IF NOT EXISTS ceo_followup_threads (
         chat_id TEXT PRIMARY KEY,
         employee_name TEXT,
@@ -260,6 +274,8 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_followup_threads', 'next_nudge_at', 'next_nudge_at INTEGER');
     addIfMissing('ceo_followup_threads', 'snoozed_until', 'snoozed_until INTEGER');
     addIfMissing('ceo_followup_threads', 'blocker_reason', 'blocker_reason TEXT');
+    addIfMissing('ceo_followup_threads', 'check_in_sent_at', 'check_in_sent_at INTEGER');
+    addIfMissing('ceo_followup_threads', 'missed_commitments', 'missed_commitments INTEGER NOT NULL DEFAULT 0');
     addIfMissing('ceo_followup_threads', 'waiting_on_member_id', 'waiting_on_member_id TEXT');
     addIfMissing('ceo_followup_threads', 'last_employee_reply_at', 'last_employee_reply_at INTEGER');
     addIfMissing('ceo_followup_threads', 'delivery_failure_count', 'delivery_failure_count INTEGER NOT NULL DEFAULT 0');
@@ -519,6 +535,8 @@ export class CeoExecutiveSettingsStore {
     taskSummary: string;
     ceoChatId: string;
     nextNudgeAt?: number | null;
+    /** When the follow-up began, if before now (a command that waited for approval). */
+    startedAt?: number;
   }, now = Date.now()): CeoFollowUpThread {
     const settings = this.getSettings();
     const firstIntervalMin = settings.nudgeIntervalsMinutes[0] ?? 180;
@@ -544,12 +562,17 @@ export class CeoExecutiveSettingsStore {
           next_nudge_at = excluded.next_nudge_at,
           snoozed_until = NULL,
           blocker_reason = NULL,
+          eta_at = NULL,
+          last_employee_reply_at = NULL,
+          check_in_sent_at = NULL,
+          missed_commitments = 0,
+          created_at = excluded.created_at,
           waiting_on_member_id = NULL,
           delivery_failure_count = 0,
           last_delivery_error = NULL,
           updated_at = excluded.updated_at
       `)
-      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, crypto.randomUUID(), now, now);
+      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, crypto.randomUUID(), input.startedAt ?? now, now);
     const saved = this.getFollowUpThread(input.chatId);
     if (!saved) throw new Error('Failed to persist follow-up thread');
     return saved;
@@ -565,6 +588,8 @@ export class CeoExecutiveSettingsStore {
     blockerReason?: string | null;
     waitingOnMemberId?: string | null;
     lastEmployeeReplyAt?: number | null;
+    checkInSentAt?: number | null;
+    missedCommitments?: number;
     deliveryFailureCount?: number;
     lastDeliveryError?: string | null;
   }, now = Date.now()): CeoFollowUpThread | undefined {
@@ -579,6 +604,8 @@ export class CeoExecutiveSettingsStore {
     const blockerReason = patch.blockerReason !== undefined ? patch.blockerReason : existing.blockerReason;
     const waitingOnMemberId = patch.waitingOnMemberId !== undefined ? patch.waitingOnMemberId : existing.waitingOnMemberId;
     const lastEmployeeReplyAt = patch.lastEmployeeReplyAt !== undefined ? patch.lastEmployeeReplyAt : existing.lastEmployeeReplyAt;
+    const checkInSentAt = patch.checkInSentAt !== undefined ? patch.checkInSentAt : existing.checkInSentAt;
+    const missedCommitments = patch.missedCommitments ?? existing.missedCommitments;
     const deliveryFailureCount = patch.deliveryFailureCount ?? existing.deliveryFailureCount;
     const lastDeliveryError = patch.lastDeliveryError !== undefined ? patch.lastDeliveryError : existing.lastDeliveryError;
 
@@ -586,12 +613,12 @@ export class CeoExecutiveSettingsStore {
       UPDATE ceo_followup_threads
       SET status = ?, state = ?, eta_at = ?, nudge_count = ?, next_nudge_at = ?,
           snoozed_until = ?, blocker_reason = ?, waiting_on_member_id = ?,
-          last_employee_reply_at = ?, delivery_failure_count = ?, last_delivery_error = ?, updated_at = ?
+          last_employee_reply_at = ?, check_in_sent_at = ?, missed_commitments = ?, delivery_failure_count = ?, last_delivery_error = ?, updated_at = ?
       WHERE chat_id = ?
     `).run(
       status, state, etaAt, nudgeCount, nextNudgeAt,
       snoozedUntil, blockerReason, waitingOnMemberId,
-      lastEmployeeReplyAt, deliveryFailureCount, lastDeliveryError, now, chatId
+      lastEmployeeReplyAt, checkInSentAt, missedCommitments, deliveryFailureCount, lastDeliveryError, now, chatId
     );
     return this.getFollowUpThread(chatId);
   }
@@ -624,11 +651,53 @@ export class CeoExecutiveSettingsStore {
       blockerReason: typeof row.blocker_reason === 'string' ? row.blocker_reason : null,
       waitingOnMemberId: typeof row.waiting_on_member_id === 'string' ? row.waiting_on_member_id : null,
       lastEmployeeReplyAt: typeof row.last_employee_reply_at === 'number' ? row.last_employee_reply_at : null,
+      checkInSentAt: typeof row.check_in_sent_at === 'number' ? row.check_in_sent_at : null,
+      missedCommitments: typeof row.missed_commitments === 'number' ? row.missed_commitments : 0,
       deliveryFailureCount: typeof row.delivery_failure_count === 'number' ? row.delivery_failure_count : 0,
       lastDeliveryError: typeof row.last_delivery_error === 'string' ? row.last_delivery_error : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
+  }
+
+  /** Approval mode: the follow-up a CEO command will start once its draft is sent. */
+  savePendingCommand(input: { draftId: string; chatId: string; employeeName: string | null; taskSummary: string; ceoChatId: string }, now = Date.now()): void {
+    this.db
+      .query('INSERT OR IGNORE INTO ceo_pending_commands (draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(input.draftId, input.chatId, input.employeeName, input.taskSummary, input.ceoChatId, now);
+  }
+
+  hasPendingCommand(chatId: string): boolean {
+    return this.db.query('SELECT 1 FROM ceo_pending_commands WHERE chat_id = ? LIMIT 1').get(chatId) !== null;
+  }
+
+  /**
+   * Starts the follow-up of each command whose draft went out, timed from the command, and forgets
+   * the commands whose draft never will. Each command starts once; returns the threads started now.
+   */
+  syncPendingCommands(outcomeOf: (draftId: string) => DraftOutcome, now = Date.now()): CeoFollowUpThread[] {
+    const pending = this.db
+      .query<{ draft_id: string; chat_id: string; employee_name: string | null; task_summary: string; ceo_chat_id: string; created_at: number }, []>(
+        'SELECT draft_id, chat_id, employee_name, task_summary, ceo_chat_id, created_at FROM ceo_pending_commands ORDER BY created_at'
+      )
+      .all();
+    const started: CeoFollowUpThread[] = [];
+    for (const command of pending) {
+      const outcome = outcomeOf(command.draft_id);
+      if (outcome === 'waiting') continue;
+      this.db.transaction(() => {
+        const claimed = this.db.query('DELETE FROM ceo_pending_commands WHERE draft_id = ?').run(command.draft_id).changes === 1;
+        if (!claimed || outcome === 'dropped') return;
+        started.push(this.upsertFollowUpThread({
+          chatId: command.chat_id,
+          employeeName: command.employee_name,
+          taskSummary: command.task_summary,
+          ceoChatId: command.ceo_chat_id,
+          startedAt: command.created_at,
+        }, now));
+      }).immediate();
+    }
+    return started;
   }
 
   getFollowUpThread(chatId: string): CeoFollowUpThread | undefined {

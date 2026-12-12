@@ -32,7 +32,7 @@ function autopilotWith(store: CeoExecutiveSettingsStore, nudgeCount = 0) {
   if (nudgeCount) store.updateFollowUpThreadState(EMPLOYEE, { nudgeCount }, NOW - 60_000);
   const sent: { chatId: string; text: string }[] = [];
   const autopilot = new FollowUpAutopilot({
-    store, memoryStore: { saveDraft: () => {} }, publishSse: () => {}, now: () => NOW,
+    store, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => NOW,
     sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
   });
   return { autopilot, sent };
@@ -46,7 +46,7 @@ describe('executive message catalog (#268)', () => {
         messages.nudge({ nudgeNumber: 1, employeeName: 'Sara', task: 'Copy' }),
         messages.nudge({ nudgeNumber: 2, employeeName: null, task: 'Copy' }),
         messages.nudge({ nudgeNumber: 3, employeeName: 'Sara', task: 'Copy' }),
-        messages.escalation({ label: 'Sara', count: 3, task: 'Copy' }),
+        messages.escalation({ label: 'Sara', count: 3, task: 'Copy', sentAt: '09:00', lastReplyAt: '11:30', blocker: 'design', missedCommitment: { eta: '12:00', misses: 1, checkInAt: '12:31' }, draftsOnly: true }),
         messages.digest({ time: '10:00', done: ['• a'], blocked: [], waiting: ['• b', '• c'] }),
       ];
       for (const text of texts) {
@@ -55,7 +55,12 @@ describe('executive message catalog (#268)', () => {
       }
       expect(texts[0]).toContain('Sara');
       expect(texts[0]).toContain('"Copy"');
-      expect(texts[3]).toContain('3');
+      expect(texts[3]).toContain('12:31');
+      expect(executiveMessages(locale).escalation({ label: 'Sara', count: 3, task: 'Copy', sentAt: '09:00', lastReplyAt: null, blocker: null, draftsOnly: false })).toContain('3');
+      expect(executiveMessages(locale).checkIn({ employeeName: 'Sara', task: 'Copy', eta: '12:00' })).toContain('12:00');
+      const repeated = executiveMessages(locale).escalation({ label: 'Sara', count: 3, task: 'Copy', sentAt: '09:00', lastReplyAt: '11:30', blocker: null, missedCommitment: { eta: '15:00', misses: 3 }, draftsOnly: false });
+      expect(repeated).toContain('15:00');
+      expect(repeated).not.toMatch(/\{[a-zA-Z]+\}/);
       expect(texts[4]).toContain('10:00');
     }
   });
@@ -63,7 +68,11 @@ describe('executive message catalog (#268)', () => {
   it('keeps the shipped Egyptian Arabic wording as the default', () => {
     const messages = executiveMessages('ar-EG');
     expect(messages.nudge({ nudgeNumber: 1, employeeName: null, task: 'X' })).toBe('أهلاً يا بطل، طمني وصلت لإيه في "X"؟');
-    expect(messages.escalation({ label: 'Sara', count: 3, task: 'X' })).toBe('🚨 تصعيد متابعة: Sara ماردش بعد 3 محاولات بخصوص "X".');
+    expect(messages.escalation({ label: 'Sara', count: 3, task: 'X', sentAt: '09:00', lastReplyAt: null, blocker: null, draftsOnly: false })).toBe([
+      '🚨 تصعيد متابعة: اتبعت 3 تذكيرات لـ Sara بخصوص "X".',
+      'مفيش رد من وقت ما المهمة اتبعتت الساعة 09:00',
+      'محتاج قرارك: مد الميعاد، أو تواصل مباشر، أو تحويل المهمة لحد تاني.',
+    ].join('\n'));
     expect(messages.digest({ time: '18:00', done: [], blocked: [], waiting: [] })).toBe([
       '📊 ملخص المتابعة اليومي (18:00):', '',
       '✅ تم إنجازه (0):', '• لا يوجد', '',
@@ -144,6 +153,9 @@ describe('FollowUpAutopilot sends the configured wording (#268)', () => {
     store.updateSettings({ executionMode: 'direct', autoFollowUpEnabled: true, nudgeIntervalsMinutes: [60, 60], digestTimes: ['18:00'], timeZone: 'Africa/Cairo', messageLocale: 'en' });
     const { autopilot, sent } = autopilotWith(store, 2);
     expect((await autopilot.tick()).escalated).toBe(1);
-    expect(sent).toEqual([{ chatId: CEO_CHAT, text: '🚨 Follow-up escalation: Sara (+201000000001) has not replied after 2 reminders about "Campaign B copy".' }]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.chatId).toBe(CEO_CHAT);
+    expect(sent[0]?.text.split('\n')[0]).toBe('🚨 Follow-up escalation: 2 reminders sent to Sara (+201000000001) about "Campaign B copy".');
+    expect(sent[0]?.text).toContain('No reply since the task was sent at');
   });
 });

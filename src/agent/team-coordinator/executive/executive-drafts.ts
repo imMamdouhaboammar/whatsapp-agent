@@ -1,4 +1,5 @@
 import type { MemoryStore } from '../../../domain/memory-store';
+import type { CeoExecutiveSettingsStore } from './ceo-settings';
 import type { AgentDraft, ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { defaultArabicNormalizer } from '../../../domain/arabic-normalizer';
@@ -14,6 +15,17 @@ export function saveExecutiveDraft(deps: ExecutiveDraftDeps, draft: Omit<AgentDr
   deps.memoryStore.saveDraft(pending);
   deps.publishSse('new_draft', pending);
   deps.publishSse('chat_updated', { chatId: pending.chatId });
+}
+
+/** Starts the follow-up of every CEO command whose draft has gone out since the last look. */
+export function startSentCommandFollowUps(deps: {
+  store: Pick<CeoExecutiveSettingsStore, 'syncPendingCommands'>;
+  memoryStore: Pick<MemoryStore, 'getDraftOutcome'>;
+  publishSse: (event: SSEEventType, data: unknown) => void;
+}): void {
+  for (const thread of deps.store.syncPendingCommands((draftId) => deps.memoryStore.getDraftOutcome(draftId))) {
+    deps.publishSse('chat_updated', { chatId: thread.chatId });
+  }
 }
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/giu;
