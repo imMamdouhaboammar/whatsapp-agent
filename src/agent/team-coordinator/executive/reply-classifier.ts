@@ -46,7 +46,9 @@ function parseReplyJson(raw: string): ClassifiedEmployeeReply | null {
   try {
     const parsed: unknown = JSON.parse(candidate);
     if (!isRecord(parsed) || typeof parsed.intent !== 'string') return null;
-    const intent = VALID_INTENTS.find((value) => value === parsed.intent) ?? 'general_update';
+    // #306: an intent outside the list is output outside the contract, so the reply counts as unreadable.
+    const intent = VALID_INTENTS.find((value) => value === parsed.intent);
+    if (!intent) return null;
     const eta = typeof parsed.etaMinutesFromNow === 'number' && Number.isFinite(parsed.etaMinutesFromNow) && parsed.etaMinutesFromNow > 0
       ? Math.round(parsed.etaMinutesFromNow)
       : null;

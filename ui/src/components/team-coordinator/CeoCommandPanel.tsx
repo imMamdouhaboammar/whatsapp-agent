@@ -325,7 +325,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     escalation: tr('رسالة التصعيد للـ CEO', 'Escalation to the CEO'),
   };
   const notifyPolicyLabels: Record<NotifyPolicy, string> = {
-    important: tr('المهم بس: إنجاز، غياب، أو قرار محتاجه (ملخص من غير كلام الموظف)', 'Only what matters: completion, absence, or a decision needed (a summary, never the employee\'s words)'),
+    important: tr('المهم بس: إنجاز، غياب، عائق أو انتظار زميل، أو رد محتاج تبص عليه (ملخص من غير كلام الموظف)', 'Only what matters: done, away, blocked or waiting on a teammate, or a reply that needs a look (a summary, never the employee\'s words)'),
     all: tr('كل رد، بكلام الموظف زي ما هو', 'Every reply, in the employee\'s own words'),
     digest_only: tr('ولا حاجة فورية، كله في الملخص', 'Nothing right away, everything in the digest'),
   };

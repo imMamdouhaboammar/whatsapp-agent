@@ -102,6 +102,23 @@ describe('employee reply triage (#306)', () => {
     }
   });
 
+  it('counts an acknowledgement as the answer to an open check-in and to a plain reminder', async () => {
+    const f = fixture();
+    try {
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: Date.now() - 60_000, checkInSentAt: Date.now() - 30_000, nextNudgeAt: null });
+      await f.reply('تمام');
+      const answered = f.store.getFollowUpThread(EMPLOYEE);
+      expect(answered?.checkInSentAt).toBeNull();
+      expect(answered?.nextNudgeAt).toBeGreaterThan(Date.now());
+
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'pending', etaAt: null, checkInSentAt: null, nextNudgeAt: Date.now() + 60_000 });
+      await f.reply('ok');
+      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'replied', nextNudgeAt: null });
+    } finally {
+      f.store.close();
+    }
+  });
+
   it('keeps a progress update for the digest', async () => {
     const f = fixture({ intent: 'general_update', ceoSummary: 'Sara is halfway through the deck.' });
     try {
@@ -164,6 +181,17 @@ describe('employee reply triage (#306)', () => {
       expect(f.sent[0]?.text).toContain('Sara');
       expect(f.sent[0]?.text).not.toContain('العميل رافض');
       expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['notify', 'unreadable']]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('treats an intent outside the list as a reply it could not read', async () => {
+    const f = fixture({ intent: 'question', ceoSummary: 'Sara needs Drive access.' });
+    try {
+      await f.reply('محتاج صلاحية على الدرايف');
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['notify', 'unreadable']]);
+      expect(f.sent).toHaveLength(1);
     } finally {
       f.store.close();
     }
@@ -238,6 +266,23 @@ describe('reply routing log (#306)', () => {
       const eta = f.store.getFollowUpThread(EMPLOYEE)?.etaAt ?? 0;
       expect(digests[0]).toContain('Sara will send the deck in two hours.');
       expect(digests[0]).toContain(zonedSlot(eta, 'UTC').hhmm);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('digest summary freshness (#306)', () => {
+  it('drops an older summary once a newer reply carries none, but not for an acknowledgement', () => {
+    const f = fixture();
+    try {
+      const taskKey = f.store.getFollowUpThread(EMPLOYEE)?.taskKey ?? '';
+      const base = { chatId: EMPLOYEE, taskKey, messagedCeo: false } as const;
+      f.store.recordReplyRouting({ ...base, messageId: 'a', routing: 'digest', reason: 'new_time', summary: 'Will deliver by 3 PM' }, 1);
+      f.store.recordReplyRouting({ ...base, messageId: 'b', routing: 'ignore', reason: 'acknowledgement', summary: null }, 2);
+      expect(f.store.latestReplySummaries().get(EMPLOYEE)).toBe('Will deliver by 3 PM');
+      f.store.recordReplyRouting({ ...base, messageId: 'c', routing: 'notify', reason: 'absence', summary: null }, 3);
+      expect(f.store.latestReplySummaries().has(EMPLOYEE)).toBe(false);
     } finally {
       f.store.close();
     }

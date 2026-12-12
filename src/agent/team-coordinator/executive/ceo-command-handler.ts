@@ -374,8 +374,13 @@ export class CeoCommandHandler {
     }, now);
 
     if (acknowledgement) {
-      // An acknowledgement keeps the task as it stands: the agreed time, the nudges and any open check-in.
-      this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now }, now);
+      // An acknowledgement keeps an agreed time, a blocker or a snooze as they stand. It answers an open
+      // check-in the way #303 handles any answer, and a plain reminder the way any reply did before.
+      const interval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+      const answered = thread.checkInSentAt !== null
+        ? { checkInSentAt: null, nextNudgeAt: now + interval }
+        : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
+      this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
       const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
       record(messageCeo && await this.forwardToCeo(thread, message, `📩 رد جديد من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`));
       return;

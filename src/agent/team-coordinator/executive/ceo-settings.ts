@@ -481,15 +481,19 @@ export class CeoExecutiveSettingsStore {
     this.db.prepare('DELETE FROM ceo_reply_routing WHERE created_at < ?').run(now - REPLY_ROUTING_RETENTION_MS);
   }
 
-  /** #306: the newest reply summary on each chat's current task, for the digest. */
+  /**
+   * #306: the summary of the newest reply on each chat's current task, for the digest. An acknowledgement
+   * does not replace it; a newer reply without a summary (an absence, an unreadable reply) clears it.
+   */
   latestReplySummaries(): Map<string, string> {
     const rows = this.db
       .query(`SELECT r.chat_id AS chat_id, r.summary AS summary
               FROM ceo_reply_routing r
               JOIN ceo_followup_threads t ON t.chat_id = r.chat_id
                 AND COALESCE(NULLIF(t.task_key, ''), 'legacy-' || t.created_at) = r.task_key
-              WHERE r.id = (SELECT MAX(id) FROM ceo_reply_routing n
-                            WHERE n.chat_id = r.chat_id AND n.task_key = r.task_key AND n.summary IS NOT NULL)`)
+              WHERE r.summary IS NOT NULL
+                AND r.id = (SELECT MAX(id) FROM ceo_reply_routing n
+                            WHERE n.chat_id = r.chat_id AND n.task_key = r.task_key AND n.routing != 'ignore')`)
       .all();
     const summaries = new Map<string, string>();
     for (const row of rows) {
