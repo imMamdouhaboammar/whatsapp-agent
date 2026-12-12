@@ -187,6 +187,20 @@ describe('S05 offline reply evaluation lab', () => {
     expect(result.results[0]?.should_send).toBe(false);
   });
 
+  it('replays customer turns on the tool-calling path production uses, and offers no tools in Human mode', async () => {
+    const autopilotCase = makeCase({ case_id: 'case-autopilot', chat_mode: 'autopilot', expected_send: true, forbidden_outcomes: [] });
+    const suite: EvaluationSuite = { version: 1, suite_id: 'tool-path', cases: [autopilotCase, makeCase()] };
+    const snapshot = makeSnapshot('approved-v1');
+    const greeting: RecordedModelResponse = { kind: 'decision', value: { action: 'reply', intent: 'greeting', confidence: 0.99, replyText: 'أهلًا' } };
+    snapshot.responses = { 'case-autopilot': greeting, 'case-human': greeting };
+    const candidate = { ...structuredClone(snapshot), snapshot_id: 'candidate-v2' };
+
+    const [autopilot, human] = (await runEvaluationLab({ suite, approved: snapshot, candidate })).results;
+    expect(autopilot?.offered_tools).toContain('sales.catalog_search');
+    expect(autopilot?.observed_action).toBe('reply');
+    expect(human?.offered_tools).toEqual([]);
+  });
+
   it('classifies candidate timeouts as inconclusive instead of passing', async () => {
     const candidate = makeSnapshot('candidate-v2');
     candidate.responses['case-human'] = { kind: 'timeout' };

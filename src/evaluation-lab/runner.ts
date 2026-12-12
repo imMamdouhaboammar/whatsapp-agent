@@ -5,6 +5,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { createCapabilities, type CapabilityEngine } from '../agent/capabilities-api';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from '../domain/memory-store';
 import { scrubCredentials } from '../domain/learning-memory';
@@ -74,6 +75,8 @@ export interface EvaluationResult {
   cited_evidence_ids?: string[];
   model_id: string;
   model_usage?: { input_tokens?: number; output_tokens?: number };
+  /** Tools the model was offered during replay; absent when the turn ended before the model was called. */
+  offered_tools?: string[];
   elapsed_ms: number;
 }
 export interface EvaluationReport {
@@ -99,7 +102,7 @@ export interface EvaluationOptions {
 }
 type ReplayObservation = Pick<EvaluationResult, 'observed_action' | 'should_send' |
   'draft_created' | 'matched_rule_id' | 'policy_reason' | 'model_usage' | 'elapsed_ms' |
-  'cited_evidence_ids'> & {
+  'cited_evidence_ids' | 'offered_tools'> & {
     infrastructureError?: string;
   };
 
@@ -314,15 +317,21 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
   }
 
   const memory = new MemoryStore({ dataDir: ':memory:' });
+  let capabilities: CapabilityEngine | undefined;
+  let offeredTools: Set<string> | undefined;
   const started = performance.now();
   let modelError = false;
   const chatId = `case_${testCase.case_id}@simulator.invalid`;
   try {
     setupSyntheticHistory(memory, testCase, chatId);
+    // The core tools production registers, so customer turns take the tool-calling path they take live.
+    capabilities = createCapabilities(':memory:');
 
     // The model is a scripted in-process double: no credentials, transport or network access.
     const model = {
-      generateContent: async () => {
+      generateContent: async (_contents: unknown, options?: { functionDeclarations?: Array<{ name?: string }> }) => {
+        offeredTools ??= new Set();
+        for (const tool of options?.functionDeclarations ?? []) if (tool.name) offeredTools.add(tool.name);
         if (recording.kind === 'timeout') return new Promise<never>(() => {});
         if (recording.kind === 'error') {
           modelError = true;
@@ -335,6 +344,8 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       ? createPointInTimeMemoryView(memory, testCase.as_of_timestamp)
       : memory;
     const moderator = new ModeratorAgent(model, scopedMemory, {
+      toolRegistry: capabilities.registry,
+      brandId: 'default',
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,
         model: snapshot.model_id, simulateTypingDelay: false }
@@ -372,6 +383,7 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
         policy_reason: permission.reason,
         model_usage: decision && isModelUsage(recording.usage) ? recording.usage : undefined,
         cited_evidence_ids: decision?.citations && [...decision.citations],
+        offered_tools: offeredTools && [...offeredTools].toSorted(),
         elapsed_ms: Math.round(performance.now() - started)
       };
     } catch (error) {
@@ -384,7 +396,11 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       if (timer) clearTimeout(timer);
     }
   } finally {
-    memory.close();
+    try {
+      memory.close();
+    } finally {
+      capabilities?.close();
+    }
   }
 }
 
@@ -451,6 +467,7 @@ export async function runEvaluationLab(options: { suite: unknown; approved: unkn
       cited_evidence_ids: candidateObservation.cited_evidence_ids,
       model_id: candidate.model_id,
       model_usage: candidateObservation.model_usage,
+      offered_tools: candidateObservation.offered_tools,
       elapsed_ms: candidateObservation.elapsed_ms
     });
   }
