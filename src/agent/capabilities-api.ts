@@ -26,7 +26,7 @@ import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
-import { dataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
+import { dataFilePath, existingDataFilePath, type DataFileId } from '../persistence/sqlite/data-files';
 
 const validBrand=(id:string)=>/^[A-Za-z0-9_-]{1,64}$/.test(id);
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -51,10 +51,12 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  directoryContactId?:(brandId:string,jid:string)=>string|undefined;
 }={}) {
  const path=(id:DataFileId)=>dataFilePath(id,dataDir);
- const knowledge=new BrandKnowledgeStore({dbPath:path('knowledge')});
+ // A store built on its own before #247 may hold this data under its older file name.
+ const existing=(id:DataFileId)=>existingDataFilePath(id,dataDir);
+ const knowledge=new BrandKnowledgeStore({dbPath:existing('knowledge')});
  const journal=new ActionJournal({dbPath:path('actions')});
  const connectors=new ConnectorSettings({dbPath:path('connectors')});
- const customers=new CustomerContextStore({dbPath:path('customers')});
+ const customers=new CustomerContextStore({dbPath:existing('customers')});
  const followups=new FollowUpStore({dbPath:path('followups')});
  const quality=new QualityLoop({dbPath:path('quality')});
  const salesCatalog=new SalesCatalogStore({dbPath:path('salesCatalog')});

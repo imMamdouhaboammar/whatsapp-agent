@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { DATA_DIRECTORIES, DATA_FILES, dataFilePath, existingDataFilePath, registeredDataFile } from '../src/persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, DATA_FILES, dataFilePath, existingDataFilePath, registeredDataFile, STATE_FILES } from '../src/persistence/sqlite/data-files';
+import { createCapabilities } from '../src/agent/capabilities-api';
+import { FablePatchSnapshotStore } from '../src/domain/fable-patch-store';
 import { collectSchemaStatus } from '../src/persistence/sqlite/db-status';
 import { createFableWhatsAppAgent } from '../src/index';
 import { closeTestRuntime } from './helpers/close-test-runtime';
@@ -60,6 +62,22 @@ describe('the data file registry (#247)', () => {
     expect(existingDataFilePath('knowledge', ':memory:')).toBe(':memory:');
   });
 
+  it('lets the running app keep a store under its older name', () => {
+    const dataDir = home();
+    writeFileSync(join(dataDir, 'brand-knowledge.sqlite'), '');
+    writeFileSync(join(dataDir, 'agent-customer-context.sqlite'), '');
+    createCapabilities(dataDir).close();
+    expect(existsSync(join(dataDir, 'agent-knowledge.sqlite'))).toBe(false);
+    expect(existsSync(join(dataDir, 'agent-customer.sqlite'))).toBe(false);
+  });
+
+  it('lists the state files that are not SQLite and writes them where it says', () => {
+    expect(STATE_FILES.fablePatchSnapshots.file).toBe('fable-patch-snapshots.json');
+    const dataDir = home();
+    new FablePatchSnapshotStore(dataDir).save({ label: 'before', config: {} });
+    expect(existsSync(join(dataDir, STATE_FILES.fablePatchSnapshots.file))).toBe(true);
+  });
+
   it('refuses to pick one when the file exists under both names', () => {
     const dataDir = home();
     writeFileSync(join(dataDir, 'brand-knowledge.sqlite'), '');
@@ -72,7 +90,8 @@ describe('the data file registry (#247)', () => {
     // A quoted file name, a literal passed to resolveDataPath, or a state directory joined or
     // written into a path by hand.
     const NAMES_A_FILE = new RegExp([
-      String.raw`['"\`][\w.-]+\.(?:sqlite|sqlite3|db)['"\`]`,
+      String.raw`[\w.-]+\.(?:sqlite|sqlite3|db)['"\`]`,
+      String.raw`['"\`]fable-patch-snapshots\.json['"\`]`,
       String.raw`resolveDataPath\(\s*['"\`]`,
       String.raw`join\([^)]*['"\`](?:session|learning|assistant-config)['"\`]`,
       String.raw`\}/(?:session|learning|assistant-config)\b`,
