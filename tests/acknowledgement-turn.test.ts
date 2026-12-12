@@ -66,7 +66,7 @@ async function turn(text: string, options: TurnOptions = {}) {
   memory.addMessage(message);
   memory.setChatMode(chatId, options.mode ?? 'autopilot');
   const result = await agent.processInboundMessage(message);
-  return { ...result, modelCalls, routerCalls };
+  return { ...result, modelCalls, routerCalls, chatMode: memory.getChat(chatId)?.agentMode };
 }
 
 const reactionFirst = { acknowledgements: 'reaction_preferred' as const };
@@ -237,6 +237,20 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.draftCreated?.proposedReply).toBe('العفو يا فندم');
   });
 
+  it('hands the chat to a person when an acknowledgement rule says so', async () => {
+    const policy: PolicyConfig = {
+      version: 1,
+      defaultAction: 'reply',
+      minConfidence: 0.75,
+      rules: [{ id: 'ack', intent: 'acknowledgement', effect: 'allow', action: 'human' }],
+    };
+    const result = await turn('شكرا', { persona: reactionFirst, policy });
+    expect(result.modelCalls).toBe(0);
+    expect(result.decision.action).toBe('human');
+    expect(result.decision.acknowledgement).toEqual({ kind: 'thanks', mode: 'held' });
+    expect(result.chatMode).toBe('human');
+  });
+
   it('sends nothing when an acknowledgement rule denies them', async () => {
     const policy: PolicyConfig = {
       version: 1,
@@ -250,7 +264,33 @@ describe('acknowledgement-only turns (#333)', () => {
     const result = await turn('شكرا', { persona: reactionFirst, policy });
     expect(result.modelCalls).toBe(0);
     expect(result.decision.action).toBe('ignore');
+    expect(result.decision.acknowledgement).toEqual({ kind: 'thanks', mode: 'held' });
     expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('stops after its own reaction instead of answering the next closing', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:' });
+    stores.push(memory);
+    let modelCalls = 0;
+    const gemini: Pick<GeminiClient, 'generateContent'> = {
+      generateContent: async () => {
+        modelCalls += 1;
+        return { text: JSON.stringify(MODEL_REPLY) };
+      },
+    };
+    const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
+    const chatId = '201000000336@s.whatsapp.net';
+    const now = Date.now();
+    memory.addMessage({ id: 'agent-336', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: now - 120_000, isFromMe: true, type: 'text' });
+    memory.addMessage({ id: 'thanks-336', chatId, sender: chatId, text: 'شكرا', timestamp: now - 60_000, isFromMe: false, type: 'text' });
+    memory.addReaction(chatId, 'thanks-336', '🙏');
+    const message: ChatMessage = { id: 'heart-336', chatId, sender: chatId, text: '❤️', timestamp: now, isFromMe: false, type: 'text' };
+    memory.addMessage(message);
+    memory.setChatMode(chatId, 'autopilot');
+    const result = await agent.processInboundMessage(message);
+    expect(modelCalls).toBe(0);
+    expect(result.decision.action).toBe('ignore');
+    expect(result.decision.acknowledgement).toEqual({ kind: 'emoji_only', mode: 'none' });
   });
 
   it('still answers thanks after a model reply whose first bubble was "تمام"', async () => {
@@ -259,9 +299,30 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.decision.suggestedReaction).toBe('🙏');
   });
 
-  it('answers an English closing in English for an Arabic persona', async () => {
-    const result = await turn('thank you so much', { persona: textFirst });
+  it('answers an English closing in English when the chat is in English', async () => {
+    const result = await turn('thank you so much', { persona: textFirst, lastAgentMessage: 'Your order ships tomorrow morning' });
     expect(result.decision.replyText).toBe("You're welcome");
+  });
+
+  it('keeps the persona dialect for a Latin "ok" in an Arabic chat', async () => {
+    const result = await turn('ok', { persona: textFirst });
+    expect(result.decision.replyText).toBe('تمام');
+  });
+
+  it('lets the model read the answer that follows a hold', async () => {
+    const result = await turn('تمام', { persona: textFirst, lastAgentMessage: 'براحتك خالص' });
+    expect(result.modelCalls).toBe(1);
+  });
+
+  it('reads a multi-line message from the owner as a full reply, not an acknowledgement', async () => {
+    const result = await turn('شكرا جدا', { persona: textFirst, lastAgentMessage: 'تمام\nهنجهز الطلب ونكلمك بكرة' });
+    expect(result.decision.action).toBe('reply');
+    expect(result.decision.replyText).toBe('العفو يا فندم');
+  });
+
+  it('leaves a turn after a photo from the agent to the model', async () => {
+    const result = await turn('👍', { persona: reactionFirst, lastAgentMessage: '' });
+    expect(result.modelCalls).toBe(1);
   });
 
   it('reads the agent turn that came before the customer message, not one saved after it', async () => {

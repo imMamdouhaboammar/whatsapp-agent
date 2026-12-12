@@ -67,9 +67,14 @@ function normalizeWords(text: string): string {
  * They are matched anywhere in a word, so prefixed forms (تبعتلي، هأكدلك، تحول) count too; a
  * stray match only sends the turn to the model.
  */
-const ARABIC_REQUEST_STEMS = ['بعت', 'حول', 'قول', 'كتب', 'رسل', 'ختار', 'اكد', 'دفع', 'بلغ', 'عرفني', 'كلمني', 'جرب'];
+const ARABIC_REQUEST_STEMS = ['بعت', 'حول', 'قول', 'كتب', 'رسل', 'ختار', 'اكد', 'دفع', 'بلغ', 'عرفني', 'كلمني', 'جرب', 'حجز'];
 /** Words that open an offer or a question even without a question mark ("تحب نحجزلك ميعاد"). */
-const ARABIC_OFFER_OPENERS = new Set(['تحب', 'تحبي', 'تحبوا', 'حابب', 'حابه', 'عايز', 'عايزه', 'عاوز', 'عاوزه', 'ممكن', 'هل', 'تفضل', 'تبغي', 'تبي', 'ودك', 'نفسك']);
+const ARABIC_OFFER_OPENERS = new Set([
+  'تحب', 'تحبي', 'تحبوا', 'حابب', 'حابه', 'عايز', 'عايزه', 'عاوز', 'عاوزه', 'ممكن', 'هل', 'تفضل', 'تبغي', 'تبي', 'ودك', 'نفسك',
+  'نقدر', 'اقدر', 'تقدر', 'ينفع', 'يناسبك', 'يناسبكم', 'محتاج', 'محتاجه', 'محتاجين', 'لو',
+]);
+/** A placeholder for content the agent cannot read back, such as a template send or a photo. */
+const PLACEHOLDER = /^\s*\[[^\]]*\]\s*$/m;
 const ENGLISH_REQUESTS = new Set([
   'send', 'share', 'confirm', 'reply', 'choose', 'pick', 'transfer', 'pay', 'tell', 'let', 'please', 'try',
   'would', 'shall', 'should', 'do', 'does', 'want', 'can', 'could', 'may', 'need',
@@ -79,7 +84,7 @@ const BAD_NEWS_WORDS = new Set(['للاسف', 'ناسف', 'نعتذر', 'اسف�
 const BAD_NEWS_PHRASES = ['مش متوفر', 'غير متوفر', 'out of stock', 'sold out'];
 
 function asksOrBringsBadNews(agentTurn: string): boolean {
-  if (QUESTION.test(agentTurn) || mentionsTrouble(agentTurn)) return true;
+  if (QUESTION.test(agentTurn) || PLACEHOLDER.test(agentTurn) || mentionsTrouble(agentTurn)) return true;
   const normalized = normalizeWords(agentTurn);
   if (BAD_NEWS_PHRASES.some((phrase) => normalized.includes(phrase))) return true;
   return normalized.split(/\s+/).some((word) => {
@@ -137,16 +142,22 @@ function dialectOf(language: string): Dialect {
   return 'msa';
 }
 
-const ACKNOWLEDGEMENT_TEXTS = new Set(Object.values(SHORT_TEXT).flatMap((texts) => Object.values(texts)));
+const HOLD_TEXTS = new Set(Object.values(SHORT_TEXT).map((texts) => texts.hold));
+const CLOSING_TEXTS = new Set(Object.values(SHORT_TEXT).flatMap((texts) => [texts.thanks, texts.ok, texts.emoji_only]));
 
 /**
- * True when the agent's last message, signature aside, was one of its own short acknowledgements.
- * Only the last message counts: "تمام" is also a common first bubble of a full reply.
+ * Which of its own short acknowledgements the agent's last message was, signature aside: 'closed'
+ * after thanks, ok or an emoji, 'hold' after "براحتك خالص", or null for anything else. Only the
+ * whole last message counts: "تمام" is also a common first bubble or first line of a full reply.
  */
-export function isAcknowledgementTurn(agentTurn: readonly string[], signature?: string): boolean {
-  // A signature the owner adds to every text is sent as its own bubble after the reply.
-  const last = agentTurn.findLast((message) => !signature || message.trim() !== signature.trim());
-  return last !== undefined && ACKNOWLEDGEMENT_TEXTS.has(last.split('\n')[0]?.trim() ?? '');
+export function ownAcknowledgement(agentTurn: readonly string[], signature?: string): 'closed' | 'hold' | null {
+  const mark = signature?.trim();
+  // A signature the owner adds to every text is sent as its own bubble, or after a blank line.
+  const last = agentTurn.findLast((message) => !mark || message.trim() !== mark)?.trim();
+  const text = last && mark && last.endsWith(mark) ? last.slice(0, -mark.length).trim() : last;
+  if (!text) return null;
+  if (HOLD_TEXTS.has(text)) return 'hold';
+  return CLOSING_TEXTS.has(text) ? 'closed' : null;
 }
 
 const REACTION: Record<Exclude<ClosingKind, 'emoji_only'>, string> = { thanks: '🙏', ok: '👍', hold: '👍' };
@@ -157,6 +168,8 @@ function reactionFor(kind: ClosingKind, inboundText: string): string {
   const sent = inboundText.replace(/[\uFE0E\uFE0F]/g, '');
   return DEFAULT_ALLOWED_REACTIONS.find((allowed) => sent.includes(allowed.replace(/[\uFE0E\uFE0F]/g, ''))) ?? '👍';
 }
+
+const latinOnly = (text: string): boolean => /\p{Script=Latin}/u.test(text) && !/\p{Script=Arabic}/u.test(text);
 
 export interface AcknowledgementPlan {
   kind: ClosingKind;
@@ -176,10 +189,12 @@ export function planAcknowledgement(input: {
   preference: Exclude<AcknowledgementPreference, 'off'>;
   reactionsEnabled: boolean;
   language: string;
+  /** The agent's last turn; a chat held in English is answered in English whatever the persona. */
+  agentTurn: string;
 }): AcknowledgementPlan {
-  // A customer who wrote in Latin letters only is answered in English, as the model would.
-  const writesEnglish = /\p{Script=Latin}/u.test(input.inboundText) && !/\p{Script=Arabic}/u.test(input.inboundText);
-  const text = SHORT_TEXT[writesEnglish ? 'english' : dialectOf(input.language)][input.kind];
+  // "ok" and "thanks" in Latin letters are common in Arabic chats, so the chat decides, not one message.
+  const english = latinOnly(input.inboundText) && latinOnly(input.agentTurn);
+  const text = SHORT_TEXT[english ? 'english' : dialectOf(input.language)][input.kind];
   if (input.preference === 'reaction_preferred') {
     const verdict = selectReaction({
       proposal: { emoji: reactionFor(input.kind, input.inboundText), fit: 'clear', reason: 'closing turn' },

@@ -186,8 +186,11 @@ export type ClosingKind = 'thanks' | 'ok' | 'hold' | 'emoji_only';
 export type AcknowledgementPreference = 'off' | 'reaction_preferred' | 'short_text_preferred';
 export interface AcknowledgementTrace {
   kind: ClosingKind;
-  /** 'none': the agent's last turn was itself an acknowledgement, so the thread is left closed. */
-  mode: 'reaction' | 'short_text' | 'none';
+  /**
+   * 'none': the agent had already acknowledged, so the thread is left closed.
+   * 'held': the owner's acknowledgement rule sends nothing (ignore) or hands the chat to a person.
+   */
+  mode: 'reaction' | 'short_text' | 'none' | 'held';
   /** With a reaction: the short text to send instead if the reaction cannot be delivered. */
   fallbackText?: string;
 }
