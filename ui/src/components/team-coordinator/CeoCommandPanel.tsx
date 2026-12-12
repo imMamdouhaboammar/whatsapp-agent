@@ -11,6 +11,7 @@ interface FollowUpThread {
   status: 'active' | 'completed';
   state: string;
   nudgeCount: number;
+  deliveryFailureCount: number;
   blockerReason: string | null;
   updatedAt: number;
   snoozedUntil: number | null;
@@ -53,6 +54,7 @@ function parseThreads(value: unknown): FollowUpThread[] {
       status: item.status === 'completed' ? 'completed' : 'active',
       state: typeof item.state === 'string' ? item.state : 'pending',
       nudgeCount: typeof item.nudgeCount === 'number' ? item.nudgeCount : 0,
+      deliveryFailureCount: typeof item.deliveryFailureCount === 'number' ? item.deliveryFailureCount : 0,
       blockerReason: typeof item.blockerReason === 'string' ? item.blockerReason : null,
       snoozedUntil: typeof item.snoozedUntil === 'number' ? item.snoozedUntil : null,
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
@@ -584,6 +586,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
                   <span className="font-medium">{thread.employeeName || thread.chatId.replace(/@.*/, '')}</span>
                   <span className="rounded-full border border-[var(--wa-border)] px-2 py-0.5">{thread.state}</span>
                   {thread.nudgeCount > 0 && <span className="text-[var(--wa-text-muted)]">#{thread.nudgeCount}</span>}
+                  {thread.deliveryFailureCount > 0 && <span className="tc-danger text-sm">{tr('تعذّر توصيل المتابعة', 'Follow-up not delivered')} ×{thread.deliveryFailureCount}</span>}
                   <span className="text-[var(--wa-text-muted)]">{thread.taskSummary}</span>
                   {thread.blockerReason && <span className="tc-danger text-sm" dir="auto">{thread.blockerReason}</span>}
                   {thread.snoozedUntil && thread.snoozedUntil > now && <span className="text-sm text-[var(--text-muted)]">{tr('مؤجلة حتى', 'Snoozed until')} <bdi>{new Date(thread.snoozedUntil).toLocaleString(language==='ar'?'ar-EG':'en-GB')}</bdi></span>}
