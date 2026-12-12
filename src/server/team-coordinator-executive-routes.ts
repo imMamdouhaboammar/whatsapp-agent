@@ -1,4 +1,5 @@
 import type { Context, Hono } from 'hono';
+import { isValidTimeZone } from '../domain/zoned-time';
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
@@ -136,6 +137,11 @@ export function registerCeoExecutiveSettingsRoutes(
           body.digestTimes.length > 6 || !body.digestTimes.every(t => typeof t === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t.trim()))))) {
       return c.json({ error: 'invalid_schedule' }, 400);
     }
+    if (body.timeZone !== undefined && body.timeZone !== null &&
+        (typeof body.timeZone !== 'string' || (body.timeZone.trim() !== '' && !isValidTimeZone(body.timeZone.trim())))) {
+      return c.json({ error: 'invalid_time_zone' }, 400);
+    }
+    const timeZone = body.timeZone === null || typeof body.timeZone === 'string' ? body.timeZone : undefined;
     const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
     const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
     const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
@@ -155,6 +161,7 @@ export function registerCeoExecutiveSettingsRoutes(
         quietEndHour,
         nudgeIntervalsMinutes,
         digestTimes,
+        timeZone,
       });
       return c.json({
         ...updated,

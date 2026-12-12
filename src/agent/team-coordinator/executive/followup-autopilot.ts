@@ -3,6 +3,7 @@ import type { AgentDraft } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread } from './ceo-settings';
+import { zonedSlot } from '../../../domain/zoned-time';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -42,17 +43,6 @@ function buildNudgeMessage(thread: CeoFollowUpThread, nextNudgeNumber: number): 
   return `تنبيه أخير ${name}: لو مفيش تحديث على "${thread.taskSummary}" خلال الساعة الجاية، هضطر أرفع الحالة للـ CEO عشان نرتب بديل.`;
 }
 
-function formatLocalSlot(nowMs: number): { dateKey: string; hhmm: string; hour: number; minute: number } {
-  const d = new Date(nowMs);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hour = d.getHours();
-  const minute = d.getMinutes();
-  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  return { dateKey: `${y}-${m}-${day}`, hhmm, hour, minute };
-}
-
 export class FollowUpAutopilot {
   private timer: ReturnType<typeof setInterval> | null = null;
   private isTicking = false;
@@ -90,7 +80,8 @@ export class FollowUpAutopilot {
       let escalated = 0;
 
       if (settings.autoFollowUpEnabled) {
-        const { hour } = formatLocalSlot(nowMs);
+        // WA-AUDIT-05: wall-clock hours come from the workspace zone, not the server's TZ.
+        const { hour } = zonedSlot(nowMs, settings.timeZone);
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
           const threads = this.deps.store.listFollowUpThreads(50);
           for (const thread of threads) {
@@ -184,7 +175,7 @@ export class FollowUpAutopilot {
   private async maybeSendDailyDigest(nowMs: number): Promise<boolean> {
     const settings = this.deps.store.getSettings();
     if (!settings.ceoPhone || settings.digestTimes.length === 0) return false;
-    const { dateKey, hour, minute } = formatLocalSlot(nowMs);
+    const { dateKey, hour, minute } = zonedSlot(nowMs, settings.timeZone);
     const nowMinutes = hour * 60 + minute;
 
     let matchedSlot: string | null = null;

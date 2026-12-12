@@ -18,3 +18,22 @@ export function parseSchedule(cadence: string, digest: string, quietStartHour: n
   }
   return { nudgeIntervalsMinutes: entries.map(Number), digestTimes: times, quietStartHour, quietEndHour };
 }
+
+/** Empty means "use the server clock"; anything else must be an IANA zone the browser can format. */
+export function validTimeZone(value: string) {
+  const zone = value.trim();
+  if (!zone) return true;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function browserTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    return '';
+  }
+}
