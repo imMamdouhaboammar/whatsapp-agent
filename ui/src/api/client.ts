@@ -1,4 +1,4 @@
-import type { CompactionDecision, CompactionOutcome, CompactionProposal, VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, GroupPolicy, VoiceProfile } from './types';
 import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -343,6 +343,15 @@ export const api = {
       body: JSON.stringify({ confirm: true, clientMutationId })
     });
     return handleResponse(res, 'Failed to retry send intent', responseContracts.sendIntent);
+  },
+
+  async setGroupPolicy(chatId: string, policy: GroupPolicy): Promise<{ success: boolean }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/group-policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ policy })
+    });
+    return handleResponse(res, 'Failed to set group reply rule', responseContracts.success);
   },
 
   async setChatMode(chatId: string, mode: 'autopilot' | 'copilot' | 'human'): Promise<{ success: boolean }> {
