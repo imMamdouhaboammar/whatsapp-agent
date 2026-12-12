@@ -113,6 +113,11 @@ export const DATA_DIRECTORIES = {
   assistantConfig: { dir: 'assistant-config', holds: 'the assistant persona and policy' },
 } as const;
 
+/** State files that are not SQLite, at the top of the data directory. */
+export const STATE_FILES = {
+  fablePatchSnapshots: { file: 'fable-patch-snapshots.json', holds: 'saved settings snapshots from Fable patches' },
+} as const;
+
 /** The path of a registered data file inside the data directory; `:memory:` stays in memory. */
 export function dataFilePath(id: DataFileId, dataDir?: string): string {
   return resolveDataPath(DATA_FILES[id].file, dataDir);
@@ -124,7 +129,9 @@ const registered: Readonly<Record<DataFileId, DataFileSpec>> = DATA_FILES;
 /**
  * Like `dataFilePath`, but a store that was built on its own before #247 may have written its data
  * under its older name: while only that file exists, it stays in use. With both, neither is chosen
- * silently, the same rule the PostgreSQL importer applies.
+ * silently, the same rule the PostgreSQL importer applies. The check runs when a store opens; two
+ * processes starting at the same moment on a data directory with only the older file can still
+ * disagree, so a backup or an import checks again.
  */
 export function existingDataFilePath(id: DataFileId, dataDir?: string): string {
   const path = dataFilePath(id, dataDir);
