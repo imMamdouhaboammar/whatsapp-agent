@@ -7,7 +7,7 @@ The business owner decides how the assistant introduces itself to customers. One
 When someone sincerely asks whether they are talking to a bot, an AI or a human, the assistant never claims to be human and never denies being an automated assistant. The owner picks what happens instead:
 
 | Setting (`identityQuestion`) | What the customer gets |
-|---|---|
+| --- | --- |
 | `answer_honestly` (default) | The assistant says it is an automated assistant answering for the business, and offers a person if they want one |
 | `handoff_to_human` | The chat switches to human mode and nobody gets an automatic reply until a team member answers |
 
@@ -19,7 +19,7 @@ Two checks enforce this in code, whatever the prompt says:
 ## The introduction (`mode`)
 
 | Setting | Behavior |
-|---|---|
+| --- | --- |
 | `off` (default) | No automatic introduction. The guardrail above still applies |
 | `first_message` | The introduction is sent as its own bubble before the first reply in a chat |
 | `always_signature` | The introduction is added at the end of every reply |
