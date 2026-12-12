@@ -24,6 +24,7 @@ import type {
 import type {
   AgentDraft,
   AgentMode,
+  GroupPolicy,
   ChatMessage,
   ConversationFold,
   ChatSummary,
@@ -151,6 +152,10 @@ export class MemoryStore {
 
   getChat(chatId: string): ChatSummary | undefined {
     return this.sqlite.getChat(chatId);
+  }
+
+  setGroupPolicy(chatId: string, policy: GroupPolicy) {
+    this.sqlite.setGroupPolicy(chatId, policy);
   }
 
   setChatMode(chatId: string, mode: AgentMode) {

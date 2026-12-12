@@ -91,7 +91,7 @@ export const MAX_QR_CYCLES = 20;
 export type WhatsAppSocketPort = Pick<WASocket, 'sendMessage' | 'sendPresenceUpdate' | 'requestPairingCode' | 'end'> & {
   ev: Pick<WASocket['ev'], 'on' | 'removeAllListeners'>;
   authState: { creds: Pick<AuthenticationState['creds'], 'registered'> };
-  user?: Pick<NonNullable<WASocket['user']>, 'id' | 'name'>;
+  user?: Pick<NonNullable<WASocket['user']>, 'id' | 'lid' | 'name'>;
   signalRepository?: {lidMapping: Pick<NonNullable<WASocket['signalRepository']>['lidMapping'],'getPNForLID'|'getLIDForPN'>};
 };
 
@@ -911,6 +911,17 @@ export class WhatsAppSocketClient {
 
     const replyToId = contextInfo?.stanzaId || undefined;
     let quotedMessage: ChatMessage['quotedMessage'] = undefined;
+    // #292: the connected number is known by its phone JID and, in groups, by its linked id.
+    const ownPhoneJid = this.sock?.user?.id;
+    // Only a message that mentions or quotes someone needs the linked-id lookup.
+    const addressesSomeone = Boolean(contextInfo?.mentionedJid?.length || (replyToId && contextInfo?.participant));
+    const ownLid = this.sock?.user?.lid ?? (addressesSomeone && ownPhoneJid
+      ? await this.sock?.signalRepository?.lidMapping.getLIDForPN(jidNormalizedUser(ownPhoneJid))
+      : undefined);
+    const ownIds = new Set([ownPhoneJid, ownLid].flatMap((id) => (id ? [jidNormalizedUser(id)] : [])));
+    const isOwnJid = (jid: string | null | undefined) => Boolean(jid) && ownIds.has(jidNormalizedUser(jid ?? ''));
+    const mentionsMe = (contextInfo?.mentionedJid ?? []).some(isOwnJid);
+    const quotesMe = Boolean(replyToId) && isOwnJid(contextInfo?.participant);
 
     if (replyToId && contextInfo) {
       const qMsg = this.unwrapMessage(contextInfo.quotedMessage);
@@ -937,15 +948,10 @@ export class WhatsAppSocketClient {
         }
       }
 
-      const myId = this.sock?.user?.id;
-      const isQuotedFromMe = contextInfo.participant
-        ? (myId ? jidNormalizedUser(contextInfo.participant) === jidNormalizedUser(myId) : false)
-        : false;
-
       quotedMessage = {
         id: replyToId,
         sender: contextInfo.participant ? await this.canonicalizeJid(contextInfo.participant) : chatId,
-        senderName: isQuotedFromMe ? 'أنت' : (raw.pushName || undefined),
+        senderName: quotesMe ? 'أنت' : (raw.pushName || undefined),
         text: quotedText,
         type: quotedType
       };
@@ -964,6 +970,8 @@ export class WhatsAppSocketClient {
       mediaBuffer: audioBuffer,
       replyToId: replyToId || undefined,
       quotedMessage,
+      ...(mentionsMe ? { mentionsMe } : {}),
+      ...(quotesMe ? { quotesMe } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
   }

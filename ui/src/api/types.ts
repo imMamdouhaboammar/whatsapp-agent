@@ -1,4 +1,6 @@
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
+/** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
+export type GroupPolicy = 'all' | 'assist' | 'mentions_only' | 'off';
 
 export interface QuotedMessageInfo {
   id: string;
@@ -39,6 +41,7 @@ export interface ChatSummary {
   isGroup: boolean;
   agentMode: AgentMode;
   avatarUrl?: string;
+  groupPolicy?: GroupPolicy;
   predictiveClassification?: 'hot_lead' | 'churn_risk' | 'warm' | 'neutral';
   buyProbability?: number;
   churnRisk?: number;

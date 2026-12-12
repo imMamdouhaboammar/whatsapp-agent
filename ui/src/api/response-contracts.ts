@@ -84,7 +84,7 @@ const chatMessage = fields({
 const chatSummary = fields({
   id: string, name: string, phoneNumber: optionalString, unreadCount: number, lastMessage: optionalString,
   lastTimestamp: optionalNumber, isGroup: boolean, agentMode: oneOf('autopilot', 'copilot', 'human'),
-  avatarUrl: optionalString,
+  avatarUrl: optionalString, groupPolicy: optional(oneOf('all', 'assist', 'mentions_only', 'off')),
 });
 
 const modelRouting = fields({

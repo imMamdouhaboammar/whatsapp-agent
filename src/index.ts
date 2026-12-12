@@ -59,6 +59,7 @@ import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
+import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -488,6 +489,7 @@ export async function createFableWhatsAppAgent(options: {
     ? new ShadowMetaIngress(dataDir, options.teamCoordinatorShadow, recipientDirectory) : undefined;
 
   // Both transports share the durable inbound path and replay detection.
+  const groupGate = new GroupChimeInGate();
   const handleInboundMessage = async (
     msg: ChatMessage, delivery?: { historical: boolean; provenance?: MetaInboundProvenance; replyContext?: MetaReplyContext }
   ): Promise<void> => {
@@ -518,12 +520,34 @@ export async function createFableWhatsAppAgent(options: {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;
     }
+    // #292: in a group, decide whether the assistant may speak before any job or model call.
+    const storedChat = memoryStore.getChat(msg.chatId);
+    if (msg.chatId.endsWith('@g.us')) {
+      const policy = effectiveGroupPolicy(storedChat);
+      // Only `assist` reads recent activity. The first look in this process, as after a restart,
+      // starts from the stored messages; under any other policy the gate keeps nothing.
+      if (policy !== 'assist') groupGate.forget(msg.chatId);
+      else if (!groupGate.knows(msg.chatId)) {
+        for (const stored of memoryStore.getMessages(msg.chatId, 20)) groupGate.observe(stored);
+      }
+      if (eligible) {
+        const decision = groupGate.decide(msg, {
+          policy,
+          assistantName: moderatorAgent.isPersonaConfigured() ? moderatorAgent.getPersona().name : '',
+          now: msg.timestamp,
+        });
+        logEvent('info', 'group_chime_in', { chat: hashChatId(msg.chatId), decision: decision.action, reason: decision.reason });
+        if (decision.action === 'wait') eligible = false;
+      }
+      // WhatsApp echoes the assistant's own replies back as history; those start the cooldown too.
+      if (policy === 'assist' && (!delivery?.historical || msg.isFromMe)) groupGate.observe(msg);
+    }
 
     // S01/WA-005: only a FIRST live delivery creates work. A replay of an
     // already-stored message (history re-sync, duplicate webhook) never
     // spawns a job; recovery of an interrupted job is the sweep's role.
     const alreadyKnown = !!memoryStore.getMessage(msg.chatId, msg.id);
-    const wasNewContact = eligible && !alreadyKnown && !memoryStore.getChat(msg.chatId) && !memoryStore.getDossier(msg.chatId);
+    const wasNewContact = eligible && !alreadyKnown && !storedChat && !memoryStore.getDossier(msg.chatId);
     const persisted = memoryStore.saveInboundMessageWithJob(msg, {
       createJob: eligible && !alreadyKnown, provenance: delivery?.provenance
     });
