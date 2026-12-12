@@ -787,21 +787,21 @@ export class SendLedger {
     if (draft === null) return 'dropped';
     const status = readText(readRow(draft), 'status');
     if (status === 'pending') return 'waiting';
-    if (status === 'sent') return 'sent';
     if (status === 'rejected') return 'dropped';
-    // Approved: the newest send in the draft's retry chain decides, wherever that send ran.
-    const latest = this.db.prepare(`
+    // A send in the draft's retry chain that went out decides, wherever it ran.
+    // Otherwise the newest retry decides, because an older send it replaced is no longer offered.
+    const states = this.db.prepare(`
       WITH RECURSIVE chain(id, state, depth) AS (
         SELECT id, state, 0 FROM send_intents WHERE source_kind='draft' AND source_id=?
         UNION ALL
         SELECT retry.id, retry.state, chain.depth + 1 FROM send_intents AS retry JOIN chain ON retry.parent_intent_id = chain.id
       )
-      SELECT state FROM chain ORDER BY depth DESC LIMIT 1
-    `).get(draftId);
-    if (latest === null) return 'waiting';
-    const state = readText(readRow(latest), 'state');
-    if (state === 'failed') return 'dropped';
-    return isSendState(state) && SENT_STATES.has(state) ? 'sent' : 'waiting';
+      SELECT state FROM chain ORDER BY depth DESC
+    `).all(draftId).map((row) => readText(readRow(row), 'state'));
+    const [newest] = states;
+    if (newest === undefined) return status === 'sent' ? 'sent' : 'waiting';
+    if (states.some((state) => isSendState(state) && SENT_STATES.has(state))) return 'sent';
+    return newest === 'failed' ? 'dropped' : 'waiting';
   }
 
   getOutstanding(chatId: string): SendIntent[] {
