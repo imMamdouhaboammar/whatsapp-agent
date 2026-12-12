@@ -3,7 +3,7 @@ import { MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
-import { HumanRateLimiter } from '../domain/rate-limiter';
+import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
 import type { GeminiClient } from './gemini-client';
@@ -108,7 +108,6 @@ function proposedToolReply(text: string): string {
 export class ModeratorAgent {
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
-  private rateLimiter: HumanRateLimiter;
   private dualMemoryManager?: DualMemoryManager;
   private contextFoldEngine?: ContextFoldEngine;
   private router: (input: JevRouteRequest) => Promise<RoutingDecision>;
@@ -128,7 +127,6 @@ export class ModeratorAgent {
     options: {
       persona?: Partial<ModeratorPersona>;
       policy?: Partial<PolicyConfig>;
-      rateLimiter?: HumanRateLimiter;
       dualMemoryManager?: DualMemoryManager;
       contextFoldEngine?: ContextFoldEngine;
       router?: (input: JevRouteRequest) => Promise<RoutingDecision>;
@@ -150,11 +148,6 @@ export class ModeratorAgent {
     this.personaConfigured = stored !== undefined;
     this.persona = { ...DEFAULT_MODERATOR_PERSONA, ...options.persona, ...config?.persona };
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
-    this.rateLimiter = options.rateLimiter ?? new HumanRateLimiter({
-      minDelayMs: this.persona.minTypingDelayMs,
-      maxDelayMs: this.persona.maxTypingDelayMs
-    });
-    this.rateLimiter.setTypingDelayRange(this.persona.minTypingDelayMs,this.persona.maxTypingDelayMs);
     this.dualMemoryManager = options.dualMemoryManager;
     this.router = options.router ?? routeTurnModel;
     this.worldModel = options.worldModel;
@@ -224,7 +217,6 @@ export class ModeratorAgent {
     this.personaConfigured = true;
     this.persona = persona;
     this.policy = policy;
-    this.rateLimiter.setTypingDelayRange(persona.minTypingDelayMs,persona.maxTypingDelayMs);
   }
 
   /**
@@ -829,6 +821,11 @@ ${message.text || message.transcription || `[${message.type}]`}
       void this.contextFoldEngine.triggerFoldCheck(message.chatId);
     }
 
+    // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
+    parsedDecision.simulatedDelayMs = shouldSendImmediately && !parsedDecision.sendAsVoiceNote && parsedDecision.replyText
+      ? planReplyBubbles(parsedDecision.replyText, this.persona, message.id).reduce((total, bubble) => total + bubble.simulatedDelayMs, 0)
+      : 0;
+
     return {
       decision: parsedDecision,
       draftCreated,
@@ -870,7 +867,7 @@ ${message.text || message.transcription || `[${message.type}]`}
       sendAsVoiceNote: output.sendAsVoiceNote,
       reasoning: `${context.trace} ${output.reasoning}`.trim(),
       confidence: output.confidence,
-      simulatedDelayMs: this.persona.simulateTypingDelay ? this.rateLimiter.calculateTypingDelay(replyText ?? '') : 500,
+      simulatedDelayMs: 0,
       suggestedReaction: 'emoji' in reaction ? reaction.emoji : undefined,
       extractedFacts: output.extractedFacts,
       extractedCommitments: output.extractedCommitments,
