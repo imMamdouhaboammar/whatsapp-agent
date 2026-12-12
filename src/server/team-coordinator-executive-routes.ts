@@ -8,7 +8,7 @@ import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
-import type { CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { MAX_MEDIATION_MIN_WAIT_MINUTES, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
 
 export interface TeamCoordinatorExecutiveRoutesConfig {
@@ -155,6 +155,13 @@ export function registerCeoExecutiveSettingsRoutes(
       return c.json({ error: 'invalid_notify_policy' }, 400);
     }
     const notifyPolicy = isNotifyPolicy(body.notifyPolicy) ? body.notifyPolicy : undefined;
+    // #295: minutes an employee waits on a colleague before the mediator steps in.
+    const minWait = body.mediationMinWaitMinutes;
+    if (minWait !== undefined && !(typeof minWait === 'number' && Number.isInteger(minWait)
+      && minWait >= 0 && minWait <= MAX_MEDIATION_MIN_WAIT_MINUTES)) {
+      return c.json({ error: 'invalid_mediation_min_wait' }, 400);
+    }
+    const mediationMinWaitMinutes = typeof minWait === 'number' ? minWait : undefined;
     const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
     const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
     const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
@@ -178,6 +185,7 @@ export function registerCeoExecutiveSettingsRoutes(
         messageLocale,
         messageTemplates,
         notifyPolicy,
+        mediationMinWaitMinutes,
       });
       return c.json({
         ...updated,

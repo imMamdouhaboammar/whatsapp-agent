@@ -3,7 +3,7 @@ import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-draft
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread, ExecutiveExecutionMode } from './ceo-settings';
-import { zonedSlot } from '../../../domain/zoned-time';
+import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
@@ -13,6 +13,8 @@ export interface FollowUpAutopilotDeps {
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
   now?: () => number;
+  /** #295: runs the mediator again on waits whose time has passed. */
+  resumeMediations?: () => Promise<number>;
 }
 
 /** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
@@ -33,11 +35,6 @@ function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number):
   return hour >= quietStart || hour < quietEnd;
 }
 
-function isInsideWorkingHours(hour: number, workStart: number, workEnd: number): boolean {
-  if (workStart === workEnd) return true;
-  if (workStart < workEnd) return hour >= workStart && hour < workEnd;
-  return hour >= workStart || hour < workEnd;
-}
 
 /**
  * True once the employee could have answered for `needed` minutes since `fromMs`: time outside
@@ -99,6 +96,14 @@ export class FollowUpAutopilot {
       const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
       let nudged = 0;
       let escalated = 0;
+
+      // #295: a wait that is over goes back to the mediator outside quiet hours, whether or not
+      // follow-up nudges are on, since mediation runs on every employee report.
+      if (!isInsideQuietHours(zonedSlot(nowMs, settings.timeZone).hour, settings.quietStartHour, settings.quietEndHour)) {
+        await this.deps.resumeMediations?.().catch((err: unknown) => {
+          logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
+        });
+      }
 
       if (settings.autoFollowUpEnabled) {
         // WA-AUDIT-05: wall-clock hours come from the workspace zone, not the server's TZ.
