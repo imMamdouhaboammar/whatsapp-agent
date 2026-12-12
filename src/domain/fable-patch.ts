@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isPersonaPatch, isPolicyPatch } from './assistant-settings';
 import { scrubCredentials } from './credential-scrubber';
+import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isRecord } from './sqlite-values';
 import type { ModeratorPersona, PolicyConfig, PolicyRule, VoiceProfile } from './types';
 import { isSalesDialect, isSalesPersonaStyle, type SalesPlaybookConfig } from '../sales/types';
@@ -301,7 +302,7 @@ export function parseFablePatchDocument(raw: unknown): ParseFablePatchResult {
 
   const policyPatch = cfg.policy !== undefined && isPolicyPatch(cfg.policy) ? cfg.policy : undefined;
   if (cfg.policy !== undefined && !policyPatch) {
-    errors.push('config.policy contains invalid or out-of-bounds fields');
+    errors.push(`config.policy contains invalid or out-of-bounds fields (rule intents must be one of: ${POLICY_RULE_INTENTS.join(', ')})`);
   }
 
   let learningPatch: FablePatchLearning | undefined;
@@ -579,7 +580,7 @@ export function getFablePatchJsonSchema(): Record<string, unknown> {
                   required: ['id', 'intent', 'effect'],
                   properties: {
                     id: { type: 'string', maxLength: 120 },
-                    intent: { type: 'string', maxLength: 120 },
+                    intent: { enum: POLICY_RULE_INTENTS },
                     effect: { enum: ['allow', 'require_approval', 'deny'] },
                     action: { enum: ['reply', 'draft', 'ignore', 'human', 'act'] },
                     minConfidence: { type: 'number', minimum: 0, maximum: 1 },
