@@ -42,12 +42,46 @@ export interface MetaTemplateTransportRequest {
   eligibility: { optedInAtMs: number; approvedTemplate: boolean };
 }
 
+/**
+ * WA-AUDIT-06: one outbound gate for every send that goes through the ledger.
+ * The per-chat cap protects the WhatsApp number whatever the source; the long duplicate
+ * window targets automated loops, and people get only a short double-click debounce.
+ */
+export interface OutboundLimits {
+  /** Sends whose WhatsApp call started in the last minute, per chat, before the next is refused. */
+  maxPerChatPerMinute: number;
+  /** Same text to the same chat from an automated source (autopilot, MCP, team) is refused within this window. */
+  automatedDuplicateWindowMs: number;
+  /** Same text to the same chat sent by a person (UI send, approved draft) is refused within this window. */
+  manualDuplicateWindowMs: number;
+}
+
+export const DEFAULT_OUTBOUND_LIMITS: OutboundLimits = {
+  maxPerChatPerMinute: 20,
+  automatedDuplicateWindowMs: 30_000,
+  manualDuplicateWindowMs: 3_000,
+};
+
+/** Reads MAX_MESSAGES_PER_CHAT_PER_MINUTE (1-120); anything else keeps the default. */
+export function outboundLimitsFromEnv(env: Record<string, string | undefined> = process.env): OutboundLimits {
+  const raw = Number(env.MAX_MESSAGES_PER_CHAT_PER_MINUTE);
+  const max = Number.isInteger(raw) && raw >= 1 && raw <= 120 ? raw : DEFAULT_OUTBOUND_LIMITS.maxPerChatPerMinute;
+  return { ...DEFAULT_OUTBOUND_LIMITS, maxPerChatPerMinute: max };
+}
+
+function normalizedOutboundText(intent: SendIntent): string | undefined {
+  if (intent.actionKind !== 'text' && intent.actionKind !== 'voice') return undefined;
+  const text = intent.text.trim().toLowerCase();
+  return text || undefined;
+}
+
 export class SendIntentService {
   private readonly maxAttempts: number;
   private readonly retryBaseMs: number;
   private readonly claimLeaseMs: number;
   private readonly random: () => number;
   private readonly workerId = randomUUID();
+  private readonly limits: OutboundLimits;
 
   constructor(private readonly options: {
     memoryStore: MemoryStore;
@@ -66,7 +100,9 @@ export class SendIntentService {
     claimLeaseMs?: number;
     random?: () => number;
     publish?: (event: 'new_message' | 'send_intent', data: unknown) => void;
+    outboundLimits?: OutboundLimits;
   }) {
+    this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
     this.maxAttempts = Math.max(1, Math.min(10, options.maxAttempts ?? 3));
     this.retryBaseMs = Math.max(1, options.retryBaseMs ?? 1200);
     this.claimLeaseMs = Math.max(1, options.claimLeaseMs ?? 30_000);
@@ -279,6 +315,12 @@ export class SendIntentService {
       if (stopped) this.notify(stopped);
       return this.result(stopped ?? this.requireIntent(id));
     }
+    const refusal = this.outboundRefusal(current, now);
+    if (refusal) {
+      const stopped = ledger.failQueued(id, refusal, now);
+      if (stopped) this.notify(stopped);
+      return this.result(stopped ?? this.requireIntent(id));
+    }
     const claimed = ledger.claim(id, this.workerId, now, this.claimLeaseMs);
     if (!claimed) return this.result(this.requireIntent(id));
     const { intent, attempt } = claimed;
@@ -380,6 +422,21 @@ export class SendIntentService {
       // The durable store failed after a possible network call. Never send again here.
       throw error;
     }
+  }
+
+  /** WA-AUDIT-06: the recorded reason this intent may not reach WhatsApp now, if any. */
+  private outboundRefusal(intent: SendIntent, now: number): 'rate_limited' | 'duplicate_suppressed' | undefined {
+    const ledger = this.options.memoryStore.getSendLedger();
+    const recent = ledger.recentNetworkStarts(intent.chatId, now - 60_000)
+      .filter((entry) => entry.intent.id !== intent.id);
+    if (recent.length >= this.limits.maxPerChatPerMinute) return 'rate_limited';
+    const text = normalizedOutboundText(intent);
+    // An explicit retry of an uncertain send repeats its parent's text on purpose.
+    if (!text || intent.parentIntentId) return undefined;
+    const manual = intent.sourceKind === 'ui' || intent.sourceKind === 'draft';
+    const windowMs = manual ? this.limits.manualDuplicateWindowMs : this.limits.automatedDuplicateWindowMs;
+    const duplicate = recent.some((entry) => entry.networkStartedAt >= now - windowMs && normalizedOutboundText(entry.intent) === text);
+    return duplicate ? 'duplicate_suppressed' : undefined;
   }
 
   async dispatchDue(now = Date.now(), limit = 20): Promise<SendResult[]> {
