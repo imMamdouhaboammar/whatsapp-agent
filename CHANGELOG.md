@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.9.1](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.0...v1.9.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent:** deliver sales follow-ups under the directory contact with template and consent evidence ([#358](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/358)) ([67f41f2](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/67f41f24b6a6c4df38a58e34ac0c1cb5e5a7e81f))
+* **agent:** detect employees waiting on each other through the roster ([#364](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/364)) ([d188906](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d18890608ff370f840a2918f9fc6386d56f308ef)), closes [#287](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/287)
+* **agent:** keep employee replies to executive follow-ups out of the customer pipeline ([#360](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/360)) ([a2fd18e](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a2fd18e7b48db6dc5d259356544d8567164ec5c6)), closes [#301](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/301)
+* **agent:** keep mediator messages under owner control and teammates' chats private ([#362](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/362)) ([a868abd](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a868abd6f5c4553e0b233d6cd41e4f9af835c769)), closes [#288](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/288)
+* **agent:** let the owner see sales follow-ups and stop them by chat number ([#363](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/363)) ([8cac2a3](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/8cac2a370ce9a158a9b18e7f249e89eb35140d7d)), closes [#290](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/290)
+* **ai:** send only reactions the model judged a clear fit, behind a guard ([#329](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/329)) ([#355](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/355)) ([697ff31](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/697ff31a4e5460f252eba08f35db84fb848118d8))
+* **mcp:** send whatsapp_chat_initiate through the send ledger ([#246](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/246)) ([#357](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/357)) ([f4a527c](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/f4a527c98315a54b3b7ec32f6cdbde870abb9d6a))
+
+
+### Documentation
+
+* **agent:** document executive autopilot staff chat isolation and send ledger ([#366](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/366)) ([bdabed9](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/bdabed99542580642a5477968dd973c26a28943d))
+* **mcp:** list the reactions switch in the persona settings tool reference ([#361](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/361)) ([412e59e](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/412e59e1b9f103dbd515fac26a466adcb6b58eeb)), closes [#329](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/329)
+
 ## [1.9.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.8.0...v1.9.0) (2026-12-12)
 
 
