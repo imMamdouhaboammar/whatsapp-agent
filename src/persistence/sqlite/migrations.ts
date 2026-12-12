@@ -43,6 +43,9 @@ export function runMigrations(db: Database, store: string, migrations: readonly 
   if (migrations.some((migration, index) => migration.version !== index + 1)) {
     throw new Error(`${store} migrations must be numbered 1 to ${latest} in order`);
   }
+  // The runner takes a write lock; a connection with no busy timeout would fail at once while
+  // another process (an overlapping restart) holds it, instead of waiting its turn.
+  if (db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout === 0) db.run('PRAGMA busy_timeout = 5000');
   ensureMigrationTable(db);
   const current = currentVersion(db, store);
   if (current > latest) {

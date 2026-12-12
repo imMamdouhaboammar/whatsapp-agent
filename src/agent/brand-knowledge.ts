@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
@@ -90,13 +91,21 @@ export class BrandKnowledgeStore {
     this.embed = options.embed;
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run('CREATE TABLE IF NOT EXISTS brand_sources (source_id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, type TEXT NOT NULL, locator TEXT NOT NULL, authority TEXT NOT NULL, locale TEXT, retired INTEGER NOT NULL DEFAULT 0, UNIQUE(brand_id,type,locator))');
-    this.db.run('CREATE TABLE IF NOT EXISTS brand_source_versions (version_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, hash TEXT NOT NULL, current INTEGER NOT NULL, last_checked INTEGER NOT NULL, FOREIGN KEY(source_id) REFERENCES brand_sources(source_id))');
-    this.db.run('CREATE TABLE IF NOT EXISTS knowledge_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, version_id TEXT NOT NULL, content TEXT NOT NULL, location TEXT NOT NULL, embedding_json TEXT)');
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_knowledge_scope ON knowledge_chunks(source_id,version_id)');
-    this.db.run("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(normalized_content, tokenize='unicode61')");
-    // Legacy chunks are indexed without touching their version/retirement history.
-    this.db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
+    migrateOwnedDatabase(this.db, 'agent.brand_knowledge', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run('CREATE TABLE IF NOT EXISTS brand_sources (source_id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, type TEXT NOT NULL, locator TEXT NOT NULL, authority TEXT NOT NULL, locale TEXT, retired INTEGER NOT NULL DEFAULT 0, UNIQUE(brand_id,type,locator))');
+      db.run('CREATE TABLE IF NOT EXISTS brand_source_versions (version_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, hash TEXT NOT NULL, current INTEGER NOT NULL, last_checked INTEGER NOT NULL, FOREIGN KEY(source_id) REFERENCES brand_sources(source_id))');
+      db.run('CREATE TABLE IF NOT EXISTS knowledge_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, version_id TEXT NOT NULL, content TEXT NOT NULL, location TEXT NOT NULL, embedding_json TEXT)');
+      db.run('CREATE INDEX IF NOT EXISTS idx_knowledge_scope ON knowledge_chunks(source_id,version_id)');
+      db.run("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(normalized_content, tokenize='unicode61')");
+    } }]);
+    // A repair, so it runs on every open: chunks written without a search row (by a release before the
+    // index, or one rolled back to) are indexed without touching their version or retirement history.
+    try {
+      this.db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   async ingest(input: KnowledgeInput): Promise<{sourceId:string; versionId:string; changed:boolean}> {

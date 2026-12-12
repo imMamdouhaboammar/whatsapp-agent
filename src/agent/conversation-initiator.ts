@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 export type InitiationPurpose =
   | 'sales_outreach'
@@ -104,24 +105,26 @@ export class ConversationInitiator {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS initiated_conversations (
-        id TEXT PRIMARY KEY,
-        brand_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        recipient_name TEXT,
-        purpose TEXT NOT NULL,
-        goal TEXT NOT NULL,
-        initial_message TEXT NOT NULL,
-        expected_reply_type TEXT,
-        linked_task_id TEXT,
-        status TEXT NOT NULL,
-        reply_text TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_init_chat_purpose ON initiated_conversations(chat_id, purpose, created_at)');
+    migrateOwnedDatabase(this.db, 'agent.initiations', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS initiated_conversations (
+          id TEXT PRIMARY KEY,
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          recipient_name TEXT,
+          purpose TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          initial_message TEXT NOT NULL,
+          expected_reply_type TEXT,
+          linked_task_id TEXT,
+          status TEXT NOT NULL,
+          reply_text TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_init_chat_purpose ON initiated_conversations(chat_id, purpose, created_at)');
+    } }]);
   }
 
   close(): void {

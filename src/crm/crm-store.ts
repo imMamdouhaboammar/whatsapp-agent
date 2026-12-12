@@ -16,6 +16,7 @@ import type {
   WebhookEndpoint,
   WebhookEventName,
 } from './types';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 function parseJsonUnknown(raw: string | null | undefined): unknown {
   if (!raw) return undefined;
@@ -95,7 +96,7 @@ export class CrmStore {
     private readonly db: Database,
     private readonly brandId = 'default',
   ) {
-    this.initSchema();
+    runMigrations(this.db, 'crm', [{ version: 1, name: 'baseline', up: () => this.initSchema() }]);
   }
 
   private initSchema(): void {

@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { analyzeSalesSignals } from './signal-detector';
 import type { ChatMessage, ChatSummary, ContactDossier } from '../domain/types';
 import { isRecord } from '../domain/sqlite-values';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 function parseJsonSafe(raw: string): unknown {
   try {
@@ -202,24 +203,26 @@ function rowToPredictiveScore(row: unknown): PredictiveChatScore | undefined {
 
 export class PredictiveScoreStore {
   constructor(private readonly db: Database) {
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS predictive_scores (
-        brand_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        chat_name TEXT NOT NULL,
-        buy_probability REAL NOT NULL,
-        churn_risk REAL NOT NULL,
-        classification TEXT NOT NULL CHECK (classification IN ('hot_lead', 'churn_risk', 'warm', 'neutral')),
-        factors_json TEXT NOT NULL DEFAULT '[]',
-        suggested_followup TEXT,
-        last_message_at INTEGER NOT NULL,
-        computed_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, chat_id)
+    runMigrations(this.db, 'sales.predictive', [{ version: 1, name: 'baseline', up: () => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS predictive_scores (
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          chat_name TEXT NOT NULL,
+          buy_probability REAL NOT NULL,
+          churn_risk REAL NOT NULL,
+          classification TEXT NOT NULL CHECK (classification IN ('hot_lead', 'churn_risk', 'warm', 'neutral')),
+          factors_json TEXT NOT NULL DEFAULT '[]',
+          suggested_followup TEXT,
+          last_message_at INTEGER NOT NULL,
+          computed_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, chat_id)
+        );
+      `);
+      db.run(
+        'CREATE INDEX IF NOT EXISTS idx_predictive_scores_rank ON predictive_scores(brand_id, classification, buy_probability DESC, churn_risk DESC);'
       );
-    `);
-    this.db.run(
-      'CREATE INDEX IF NOT EXISTS idx_predictive_scores_rank ON predictive_scores(brand_id, classification, buy_probability DESC, churn_risk DESC);'
-    );
+    } }]);
   }
 
   upsert(score: PredictiveChatScore): void {

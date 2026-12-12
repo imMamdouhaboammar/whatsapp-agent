@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { scrubCredentials } from './learning-memory';
 import { isRecord } from './sqlite-values';
 import type { ChatMessage } from './types';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 export type GraphEntityKind = 'customer' | 'company' | 'order' | 'ticket';
 export type GraphRelation = 'works_at' | 'placed' | 'opened' | 'related_to';
@@ -137,50 +138,52 @@ function parsePreResolvedEntity(raw: unknown): GraphEntity | undefined {
 
 export class EntityGraphStore {
   constructor(private readonly db: Database) {
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS kg_entities (
-        id TEXT NOT NULL,
-        brand_id TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('customer', 'company', 'order', 'ticket')),
-        external_key TEXT NOT NULL,
-        label TEXT NOT NULL,
-        summary TEXT,
-        metadata_json TEXT NOT NULL DEFAULT '{}',
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, id)
+    runMigrations(this.db, 'memory.entity_graph', [{ version: 1, name: 'baseline', up: () => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS kg_entities (
+          id TEXT NOT NULL,
+          brand_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('customer', 'company', 'order', 'ticket')),
+          external_key TEXT NOT NULL,
+          label TEXT NOT NULL,
+          summary TEXT,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, id)
+        );
+      `);
+      db.run(
+        'CREATE INDEX IF NOT EXISTS idx_kg_entities_lookup ON kg_entities(brand_id, kind, updated_at DESC);'
       );
-    `);
-    this.db.run(
-      'CREATE INDEX IF NOT EXISTS idx_kg_entities_lookup ON kg_entities(brand_id, kind, updated_at DESC);'
-    );
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS kg_edges (
-        brand_id TEXT NOT NULL,
-        source_id TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        relation TEXT NOT NULL CHECK (relation IN ('works_at', 'placed', 'opened', 'related_to')),
-        weight REAL NOT NULL DEFAULT 1.0,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, source_id, target_id, relation)
+      db.run(`
+        CREATE TABLE IF NOT EXISTS kg_edges (
+          brand_id TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          relation TEXT NOT NULL CHECK (relation IN ('works_at', 'placed', 'opened', 'related_to')),
+          weight REAL NOT NULL DEFAULT 1.0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, source_id, target_id, relation)
+        );
+      `);
+      db.run(
+        'CREATE INDEX IF NOT EXISTS idx_kg_edges_source ON kg_edges(brand_id, source_id, relation, updated_at DESC);'
       );
-    `);
-    this.db.run(
-      'CREATE INDEX IF NOT EXISTS idx_kg_edges_source ON kg_edges(brand_id, source_id, relation, updated_at DESC);'
-    );
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS chat_pre_resolved_context (
-        brand_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        customer_entity_id TEXT,
-        company_entity_id TEXT,
-        summary_text TEXT NOT NULL DEFAULT '',
-        hot_facts_json TEXT NOT NULL DEFAULT '[]',
-        latest_order_json TEXT,
-        latest_ticket_json TEXT,
-        resolved_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, chat_id)
-      );
-    `);
+      db.run(`
+        CREATE TABLE IF NOT EXISTS chat_pre_resolved_context (
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          customer_entity_id TEXT,
+          company_entity_id TEXT,
+          summary_text TEXT NOT NULL DEFAULT '',
+          hot_facts_json TEXT NOT NULL DEFAULT '[]',
+          latest_order_json TEXT,
+          latest_ticket_json TEXT,
+          resolved_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, chat_id)
+        );
+      `);
+    } }]);
   }
 
   upsertEntity(input: {

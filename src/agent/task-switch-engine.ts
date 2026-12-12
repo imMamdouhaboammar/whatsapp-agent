@@ -6,6 +6,7 @@ import { defaultArabicNormalizer } from '../domain/arabic-normalizer';
 import { resolveDataPath } from '../domain/data-dir';
 import { isRecord } from '../domain/sqlite-values';
 import type { TeamRosterMember } from './team-coordinator/executive/ceo-settings';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 const TOKEN_RE = /[\w\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g;
 function tokenizeText(text: string): string[] {
@@ -162,33 +163,35 @@ export class TaskSwitchEngine {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS task_claims (
-        id TEXT PRIMARY KEY,
-        brand_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL,
-        chat_id TEXT,
-        assignee_id TEXT,
-        assignee_name TEXT,
-        status TEXT NOT NULL,
-        priority TEXT NOT NULL,
-        capabilities_json TEXT NOT NULL,
-        steal_reason TEXT,
-        checkpoint_json TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS task_dependencies (
-        task_id TEXT NOT NULL,
-        depends_on_id TEXT NOT NULL,
-        PRIMARY KEY (task_id, depends_on_id)
-      )
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_task_claims_brand_status ON task_claims(brand_id, status)');
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_task_claims_assignee ON task_claims(assignee_id, status)');
+    migrateOwnedDatabase(this.db, 'agent.task_claims', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS task_claims (
+          id TEXT PRIMARY KEY,
+          brand_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          chat_id TEXT,
+          assignee_id TEXT,
+          assignee_name TEXT,
+          status TEXT NOT NULL,
+          priority TEXT NOT NULL,
+          capabilities_json TEXT NOT NULL,
+          steal_reason TEXT,
+          checkpoint_json TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
+      db.run(`
+        CREATE TABLE IF NOT EXISTS task_dependencies (
+          task_id TEXT NOT NULL,
+          depends_on_id TEXT NOT NULL,
+          PRIMARY KEY (task_id, depends_on_id)
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_task_claims_brand_status ON task_claims(brand_id, status)');
+      db.run('CREATE INDEX IF NOT EXISTS idx_task_claims_assignee ON task_claims(assignee_id, status)');
+    } }]);
   }
 
   close(): void {

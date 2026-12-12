@@ -4,6 +4,7 @@ import { scrubCredentials } from './learning-memory';
 import { defaultArabicNormalizer } from './arabic-normalizer';
 import { scoreBM25Plus } from './enterprise-memory';
 import type { ChatMessage, ConversationFold } from './types';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 
 
@@ -80,42 +81,44 @@ function ensureBounds(value: string, limit: number, field: string): string {
  */
 export class FoldRepository {
   constructor(private db: Database) {
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS conversation_folds (
-        id TEXT PRIMARY KEY,
-        chat_id TEXT NOT NULL,
-        tier INTEGER NOT NULL CHECK (tier IN (1,2,3)),
-        topic TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        start_message_id TEXT NOT NULL,
-        end_message_id TEXT NOT NULL,
-        direct_message_ids TEXT NOT NULL,
-        source_fold_ids TEXT NOT NULL,
-        message_count INTEGER NOT NULL CHECK (message_count > 0),
-        facts_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_folds_chat_tier ON conversation_folds(chat_id, tier, created_at);');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS conversation_fold_messages (
-        fold_id TEXT NOT NULL REFERENCES conversation_folds(id),
-        chat_id TEXT NOT NULL,
-        message_id TEXT NOT NULL REFERENCES messages(id),
-        ordinal INTEGER NOT NULL,
-        PRIMARY KEY(fold_id, message_id),
-        UNIQUE(fold_id, ordinal)
-      );
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_fold_messages_chat ON conversation_fold_messages(chat_id, message_id);');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS conversation_fold_sources (
-        tier_two_fold_id TEXT NOT NULL REFERENCES conversation_folds(id),
-        source_fold_id TEXT NOT NULL UNIQUE REFERENCES conversation_folds(id),
-        PRIMARY KEY(tier_two_fold_id, source_fold_id)
-      );
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_fold_source_lookup ON conversation_fold_sources(source_fold_id);');
+    runMigrations(this.db, 'memory.folds', [{ version: 1, name: 'baseline', up: () => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS conversation_folds (
+          id TEXT PRIMARY KEY,
+          chat_id TEXT NOT NULL,
+          tier INTEGER NOT NULL CHECK (tier IN (1,2,3)),
+          topic TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          start_message_id TEXT NOT NULL,
+          end_message_id TEXT NOT NULL,
+          direct_message_ids TEXT NOT NULL,
+          source_fold_ids TEXT NOT NULL,
+          message_count INTEGER NOT NULL CHECK (message_count > 0),
+          facts_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_folds_chat_tier ON conversation_folds(chat_id, tier, created_at);');
+      db.run(`
+        CREATE TABLE IF NOT EXISTS conversation_fold_messages (
+          fold_id TEXT NOT NULL REFERENCES conversation_folds(id),
+          chat_id TEXT NOT NULL,
+          message_id TEXT NOT NULL REFERENCES messages(id),
+          ordinal INTEGER NOT NULL,
+          PRIMARY KEY(fold_id, message_id),
+          UNIQUE(fold_id, ordinal)
+        );
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_fold_messages_chat ON conversation_fold_messages(chat_id, message_id);');
+      db.run(`
+        CREATE TABLE IF NOT EXISTS conversation_fold_sources (
+          tier_two_fold_id TEXT NOT NULL REFERENCES conversation_folds(id),
+          source_fold_id TEXT NOT NULL UNIQUE REFERENCES conversation_folds(id),
+          PRIMARY KEY(tier_two_fold_id, source_fold_id)
+        );
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_fold_source_lookup ON conversation_fold_sources(source_fold_id);');
+    } }]);
   }
 
   saveFold(input: ConversationFold): void {
