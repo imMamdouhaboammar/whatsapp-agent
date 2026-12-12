@@ -45,11 +45,11 @@ function webhookClient(onEvent: (event: MetaCloudWebhookEvent) => void) {
 }
 
 describe('WA-024 transport capability contract', () => {
-  test('meta-cloud does not claim reactions, voice notes or inbound media; baileys does', () => {
+  test('meta-cloud claims inbound media but not reactions or voice notes; baileys claims all three', () => {
     const meta = transportCapabilities('meta-cloud');
     expect(supportsFeature(meta, 'reactions')).toBe(false);
     expect(supportsFeature(meta, 'voice-notes')).toBe(false);
-    expect(supportsFeature(meta, 'inbound-media')).toBe(false);
+    expect(supportsFeature(meta, 'inbound-media')).toBe(true);
     expect(supportsFeature(meta, 'text')).toBe(true);
     expect(supportsFeature(meta, 'receipts')).toBe(true);
     const baileys = transportCapabilities('baileys');
@@ -75,13 +75,13 @@ describe('WA-024 transport capability contract', () => {
     const transport = webhookClient((event) => { events.push(event); });
     const payload = envelope({
       messages: [{
-        id: 'wamid.HBgSIMAGE1', from: recipient, type: 'image',
-        image: { id: 'media-1', mime_type: 'image/jpeg' }, timestamp: '1785000000'
+        id: 'wamid.HBgSSTICKER1', from: recipient, type: 'sticker',
+        sticker: { id: '1234567890', mime_type: 'image/webp' }, timestamp: '1785000000'
       }]
     });
     expect((await transport.handleWebhookPost(signedWebhook(payload))).status).toBe(200);
     expect(events).toEqual([{
-      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSIMAGE1', messageType: 'image'
+      kind: 'unsupported_content', chatId, nativeMessageId: 'wamid.HBgSSTICKER1', messageType: 'sticker'
     }]);
   });
 

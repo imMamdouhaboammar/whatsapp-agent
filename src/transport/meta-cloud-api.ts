@@ -53,9 +53,33 @@ export type MetaCloudWebhookEvent =
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
   | { kind: 'inbound_text'; chatId: string; nativeMessageId: string; text: string; timestampMs: number;
     replyContext?: 'quoted' | 'unknown' }
+  // #259: inbound audio, image, video and document messages. The media bytes stay
+  // on Meta until the runtime downloads them with downloadMedia(mediaId).
+  | { kind: 'inbound_media'; chatId: string; nativeMessageId: string; timestampMs: number;
+    media: MetaCloudInboundMedia; replyContext?: 'quoted' | 'unknown' }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string };
+
+export type MetaCloudInboundMediaKind = 'audio' | 'image' | 'video' | 'document';
+export interface MetaCloudInboundMedia {
+  kind: MetaCloudInboundMediaKind;
+  mediaId: string;
+  mimeType?: string;
+  caption?: string;
+  fileName?: string;
+  /** True when Meta marks an audio message as a recorded voice note. */
+  voice?: boolean;
+}
+export interface MetaCloudDownloadedMedia { bytes: Buffer; mimeType?: string }
+
+/** A media download failed. The message never carries URLs, tokens or provider bodies. */
+export class MetaCloudMediaError extends Error {
+  constructor(message: string, readonly reason: 'too_large' | 'unavailable' | 'invalid') {
+    super(message);
+    this.name = 'MetaCloudMediaError';
+  }
+}
 
 export class MetaCloudTransportError extends Error {
   readonly code = 'WHATSAPP_ACCEPTANCE_AMBIGUOUS';
@@ -75,6 +99,41 @@ const PHONE_NUMBER = /^\d{6,15}$/;
 const CLOUD_JID = /^(\d{6,15})@s[.]whatsapp[.]net$/;
 const TEMPLATE_NAME = /^[a-z][a-z0-9_]{0,511}$/;
 const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
+const MEDIA_ID = /^\d{1,64}$/;
+const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;
+const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document'];
+const MEDIA_REQUEST_TIMEOUT_MS = 20_000;
+
+/**
+ * Meta serves media from its own CDN. The access token is sent only to these hosts,
+ * so a forged or tampered media URL can never receive it.
+ */
+function isMetaMediaHost(hostname: string): boolean {
+  return ['fbsbx.com', 'facebook.com', 'whatsapp.net', 'fbcdn.net'].some(
+    (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+  );
+}
+
+function boundedText(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.slice(0, max) : undefined;
+}
+
+function parseInboundMedia(messageType: string, message: Record<string, unknown>): MetaCloudInboundMedia | null {
+  const kind = INBOUND_MEDIA_KINDS.find((entry) => entry === messageType);
+  const body = record(message[messageType]);
+  const mediaId = body?.id;
+  if (!kind || !body || typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) return null;
+  const mimeType = typeof body.mime_type === 'string' && MIME_TYPE.test(body.mime_type) ? body.mime_type : undefined;
+  const caption = kind === 'audio' ? undefined : boundedText(body.caption, 4096);
+  const fileName = kind === 'document' ? boundedText(body.filename, 240) : undefined;
+  return {
+    kind, mediaId,
+    ...(mimeType ? { mimeType } : {}),
+    ...(caption ? { caption } : {}),
+    ...(fileName ? { fileName } : {}),
+    ...(kind === 'audio' && body.voice === true ? { voice: true } : {})
+  };
+}
 
 function recipientNumber(value: string): string {
   const fromJid = value.match(CLOUD_JID);
@@ -292,6 +351,79 @@ export class MetaCloudApi {
     return { messageId: id };
   }
 
+  /**
+   * #259: downloads inbound media by its Meta media ID. Looks up the short-lived
+   * CDN URL, then streams the bytes with a hard cap enforced during transfer.
+   */
+  async downloadMedia(mediaId: string, capBytes: number): Promise<MetaCloudDownloadedMedia> {
+    if (!MEDIA_ID.test(mediaId) || !Number.isSafeInteger(capBytes) || capBytes <= 0) {
+      throw new MetaCloudMediaError('Invalid media download request', 'invalid');
+    }
+    const { graphVersion, accessToken } = this.options.config;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    let lookup: Response;
+    try {
+      lookup = await this.fetcher(`https://graph.facebook.com/${graphVersion}/${mediaId}`, {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      throw new MetaCloudMediaError('Meta media lookup failed', 'unavailable');
+    }
+    if (!lookup.ok) throw new MetaCloudMediaError(`Meta media lookup returned HTTP ${lookup.status}`, 'unavailable');
+    let info: Record<string, unknown> | null;
+    try {
+      info = record(await lookup.json());
+    } catch {
+      throw new MetaCloudMediaError('Meta media lookup returned an unreadable body', 'unavailable');
+    }
+    const declaredSize = Number(info?.file_size);
+    if (Number.isFinite(declaredSize) && declaredSize > capBytes) {
+      throw new MetaCloudMediaError('Meta media exceeds the size cap', 'too_large');
+    }
+    let mediaUrl: URL;
+    try {
+      mediaUrl = new URL(typeof info?.url === 'string' ? info.url : '');
+    } catch {
+      throw new MetaCloudMediaError('Meta media lookup returned no usable URL', 'invalid');
+    }
+    if (mediaUrl.protocol !== 'https:' || !isMetaMediaHost(mediaUrl.hostname)) {
+      throw new MetaCloudMediaError('Meta media URL is not on a Meta host', 'invalid');
+    }
+    let download: Response;
+    try {
+      download = await this.fetcher(mediaUrl.toString(), {
+        method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      throw new MetaCloudMediaError('Meta media download failed', 'unavailable');
+    }
+    if (!download.ok || !download.body) {
+      throw new MetaCloudMediaError(`Meta media download returned HTTP ${download.status}`, 'unavailable');
+    }
+    const reader = download.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > capBytes) {
+          await reader.cancel();
+          throw new MetaCloudMediaError('Meta media exceeds the size cap', 'too_large');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } catch (error) {
+      if (error instanceof MetaCloudMediaError) throw error;
+      throw new MetaCloudMediaError('Meta media download was interrupted', 'unavailable');
+    } finally {
+      reader.releaseLock();
+    }
+    const mimeType = typeof info?.mime_type === 'string' && MIME_TYPE.test(info.mime_type) ? info.mime_type : undefined;
+    return { bytes: Buffer.concat(chunks, total), ...(mimeType ? { mimeType } : {}) };
+  }
+
   handleWebhookGet(request: Request): Response {
     const params = new URL(request.url).searchParams;
     const mode = params.get('hub.mode');
@@ -394,11 +526,18 @@ export class MetaCloudApi {
               PHONE_NUMBER.test(messageFrom) && typeof timestamp === 'string' &&
               /^\d{1,12}$/.test(timestamp) && Number.isSafeInteger(timestampMs) && timestampMs > 0;
           if (!validEnvelope || typeof messageType !== 'string') continue;
-          if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
-            const context = record(message?.context);
-            const replyContext = message && Object.hasOwn(message, 'context')
-              ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
-              : undefined;
+          const context = record(message?.context);
+          const replyContext = message && Object.hasOwn(message, 'context')
+            ? typeof context?.id === 'string' && META_MESSAGE_ID.test(context.id) ? 'quoted' : 'unknown'
+            : undefined;
+          const media = message ? parseInboundMedia(messageType, message) : null;
+          if (media) {
+            events.push({
+              kind: 'inbound_media', chatId: `${messageFrom}@s.whatsapp.net`,
+              nativeMessageId: messageId, timestampMs, media,
+              ...(replyContext ? { replyContext } : {})
+            });
+          } else if (messageType === 'text' && typeof text?.body === 'string' && text.body) {
             events.push({
               kind: 'inbound_text', chatId: `${messageFrom}@s.whatsapp.net`,
               nativeMessageId: messageId, text: text.body, timestampMs,
