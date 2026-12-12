@@ -55,6 +55,8 @@ function captureCurrentConfig(deps: FablePatchRouteDeps): FablePatchConfig {
             maxDiscountPct: salesCfg.maxDiscountPct,
             requireApprovalAboveCents: salesCfg.requireApprovalAboveCents,
             autoFollowUpHours: salesCfg.autoFollowUpHours,
+            // Left out when unset, so a patch still imports on builds without the setting.
+            ...(salesCfg.followUpTemplate ? { followUpTemplate: salesCfg.followUpTemplate } : {}),
             valueProposition: salesCfg.valueProposition,
             guaranteeStatement: salesCfg.guaranteeStatement,
           },

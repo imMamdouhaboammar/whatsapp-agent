@@ -17,6 +17,7 @@ function makeMemoryDouble() {
     messagesByChat,
     getMessages: (chatId?: string) => (chatId ? messagesByChat.get(chatId) ?? [] : []),
     saveDraft: (d: AgentDraft) => { drafts.push(d); },
+    getDraft: (id: string) => drafts.find((d) => d.id === id),
     getDossier: (chatId: string) => dossiers.get(chatId),
     saveDossier: (d: ContactDossier) => { dossiers.set(d.chatId, d); },
     getChat: (chatId: string) => chats.get(chatId),
@@ -152,11 +153,12 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
           text: JSON.stringify({
             outcome: 'auto_resolved',
             summary: 'سارة بعتت لينك فيجما بالفعل',
-            messageToEmployee: 'يا قسورة، سارة بعتت لينك فيجما النهائي بالفعل: https://figma.com/file/123',
+            messageToEmployee: 'يا قسورة، سارة بتقول إن التصميم اتسلم: https://figma.com/file/123',
           }),
         }),
       },
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+      publishSse: () => {},
     });
 
     const resolvedConflict = await mediatorAuto.mediate({
@@ -170,7 +172,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       sent.some(
         (s) =>
           s.chatId === '201111104875@s.whatsapp.net' &&
-          s.text === 'يا قسورة، سارة بعتت لينك فيجما النهائي بالفعل: https://figma.com/file/123',
+          s.text === 'يا قسورة، سارة بتقول إن التصميم اتسلم: https://figma.com/file/123',
       ),
     ).toBe(true);
 
@@ -189,6 +191,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
         }),
       },
       sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+      publishSse: () => {},
     });
     const escalated = await mediatorEscalate.mediate({
       thread,
@@ -217,5 +220,123 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     expect(ceoChoice?.decision.intent).toBe('executive_conflict_resolution');
     expect(escalated ? store.getConflict(escalated.id)?.status : undefined).toBe('resolved');
     store.close();
+  });
+});
+
+describe('ConflictMediator owner control and privacy (#288)', () => {
+  const EMPLOYEE = '201111104875@s.whatsapp.net';
+  const PEER = '201222222222@s.whatsapp.net';
+  const CEO = '201092677269@s.whatsapp.net';
+
+  function mediation(executionMode: 'direct' | 'approval', analysis: Record<string, string>, peerTexts?: Array<{ text: string }>) {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode });
+    store.upsertRosterMember({ name: 'سارة', role: 'Design', phone: '+201222222222' });
+    const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'قسورة', taskSummary: 'تنفيذ اللاندينج', ceoChatId: CEO });
+    const memory = makeMemoryDouble();
+    const texts = peerTexts ?? [{ text: 'خلصت التصميم وبعته للعميل وقال إن الميزانية هتتقلص الشهر الجاي: https://figma.com/file/123' }];
+    memory.messagesByChat.set(PEER, texts.map(({ text }, index) => ({
+      id: `s${index}`, chatId: PEER, sender: PEER, timestamp: Date.now() + index, isFromMe: false, type: 'text' as const, text,
+    })));
+    const sent: Array<{ chatId: string; text: string }> = [];
+    const events: string[] = [];
+    const mediator = new ConflictMediator({
+      store,
+      memoryStore: memory,
+      geminiClient: { generateContent: async () => ({ text: JSON.stringify(analysis) }) },
+      sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+      publishSse: (event) => { events.push(event); },
+    });
+    const run = () => mediator.mediate({ thread, employeeMessageText: 'مستني التصميم من سارة', peerNameOrRole: 'سارة', sourceMessageId: 'msg-1' });
+    return { store, memory, sent, events, run };
+  }
+
+  const resolved = {
+    outcome: 'auto_resolved',
+    summary: 'سارة سلمت التصميم',
+    messageToEmployee: 'يا قسورة، سارة بتقول إن التصميم اتسلم، اللينك: https://figma.com/file/123',
+  };
+
+  it('turns the message to the employee into a draft in approval mode', async () => {
+    const f = mediation('approval', resolved);
+    try {
+      const conflict = await f.run();
+      expect(f.sent).toEqual([]);
+      expect(f.memory.drafts).toEqual([expect.objectContaining({ chatId: EMPLOYEE, proposedReply: resolved.messageToEmployee, status: 'pending' })]);
+      expect(f.events).toContain('new_draft');
+      expect(conflict).toMatchObject({ status: 'auto_resolved', resolution: expect.stringContaining('draft') });
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('holds a message that repeats the peer\'s private words as a draft, even in direct mode', async () => {
+    const f = mediation('direct', {
+      ...resolved,
+      messageToEmployee: 'سارة قالت: خلصت التصميم وبعته للعميل وقال إن الميزانية هتتقلص الشهر الجاي',
+    });
+    try {
+      await f.run();
+      expect(f.sent).toEqual([]);
+      expect(f.memory.drafts).toHaveLength(1);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it.each([
+    ['a short quote', 'سارة قالت الميزانية هتتقلص الشهر'],
+    ['a quote without the diacritics the peer typed', 'سارة بتقول خلصت التصميم وبعته'],
+    ['a link the peer shared before the deliverable', 'سارة بعتت ده: https://drive.google.com/personal-cv'],
+  ])('holds %s as a draft in direct mode', async (_case, messageToEmployee) => {
+    const f = mediation('direct', { ...resolved, messageToEmployee }, [
+      { text: 'ده الـ CV بتاعي: https://drive.google.com/personal-cv' },
+      { text: 'خلصتُ التصميمَ وبعتُّه للعميل، والعميل قال الميزانية هتتقلص الشهر الجاي' },
+      { text: 'اللينك النهائي: https://figma.com/file/123' },
+    ]);
+    try {
+      await f.run();
+      expect(f.sent).toEqual([]);
+      expect(f.memory.drafts).toHaveLength(1);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps one draft per employee message when the mediation runs again', async () => {
+    const f = mediation('approval', resolved);
+    try {
+      await f.run();
+      const [first] = f.memory.drafts;
+      if (!first) throw new Error('Expected a draft');
+      f.memory.drafts[0] = { ...first, status: 'rejected' };
+      await f.run();
+      expect(f.memory.drafts).toEqual([expect.objectContaining({ status: 'rejected' })]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('sends a paraphrase with the peer\'s link directly in direct mode', async () => {
+    const f = mediation('direct', resolved);
+    try {
+      const conflict = await f.run();
+      expect(f.sent).toEqual([{ chatId: EMPLOYEE, text: resolved.messageToEmployee }]);
+      expect(f.memory.drafts).toEqual([]);
+      expect(conflict?.status).toBe('auto_resolved');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('still tells the CEO directly about an escalation in approval mode', async () => {
+    const f = mediation('approval', { outcome: 'escalate_to_ceo', summary: 'تعارض أولويات', optionA: 'أ', optionB: 'ب' });
+    try {
+      await f.run();
+      expect(f.sent).toEqual([expect.objectContaining({ chatId: CEO })]);
+      expect(f.memory.drafts).toEqual([]);
+    } finally {
+      f.store.close();
+    }
   });
 });
