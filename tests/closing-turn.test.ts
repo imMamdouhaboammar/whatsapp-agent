@@ -100,6 +100,19 @@ describe('detectClosingTurn (#333)', () => {
     expect(detectClosingTurn('👍', 'أأكد الطلب؟')).toBeNull();
   });
 
+  it('treats "done" or "ok" after a request from the agent as an answer the model must read', () => {
+    expect(detectClosingTurn('تم', AGENT_STATEMENT)).toBeNull();
+    expect(detectClosingTurn('تم', 'ابعتلي صورة الإيصال بعد التحويل')).toBeNull();
+    expect(detectClosingTurn('تمام', 'حوّل المبلغ على الرقم ده')).toBeNull();
+    expect(detectClosingTurn('ok', 'Please send the invoice number')).toBeNull();
+  });
+
+  it('leaves an "ok" after bad news from the agent to the model', () => {
+    expect(detectClosingTurn('تمام', 'للأسف المنتج خلص ومش هيرجع قبل شهر')).toBeNull();
+    expect(detectClosingTurn('تمام', 'الطلب اتأخر يومين')).toBeNull();
+    expect(detectClosingTurn('great', 'Sorry, it is out of stock')).toBeNull();
+  });
+
   it('needs an earlier agent message to close', () => {
     expect(detectClosingTurn('شكرا', undefined)).toBeNull();
     expect(detectClosingTurn('شكرا', '   ')).toBeNull();

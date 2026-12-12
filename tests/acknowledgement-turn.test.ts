@@ -21,7 +21,9 @@ const AGENT_STATEMENT = 'تمام، الطلب هيوصلك بكرة الصبح'
 interface TurnOptions {
   persona?: Partial<ModeratorPersona>;
   policy?: PolicyConfig;
-  lastAgentMessage?: string | null;
+  /** The agent's last turn, one entry per stored bubble; null for a chat the agent never wrote in. */
+  lastAgentMessage?: string | string[] | null;
+  quoted?: boolean;
   mode?: 'autopilot' | 'copilot' | 'human';
   chatId?: string;
 }
@@ -49,15 +51,17 @@ async function turn(text: string, options: TurnOptions = {}) {
   const chatId = options.chatId ?? '201000000333@s.whatsapp.net';
   const now = Date.now();
   const lastAgentMessage = options.lastAgentMessage === undefined ? AGENT_STATEMENT : options.lastAgentMessage;
-  if (lastAgentMessage !== null) {
+  const bubbles = lastAgentMessage === null ? [] : [lastAgentMessage].flat();
+  bubbles.forEach((bubble, index) => {
     memory.addMessage({
-      id: 'agent-333', chatId, sender: 'me', text: lastAgentMessage, timestamp: now - 60_000,
+      id: `agent-333-${index}`, chatId, sender: 'me', text: bubble, timestamp: now - 60_000 + index,
       isFromMe: true, type: 'text',
     });
-  }
+  });
   const message: ChatMessage = {
     id: 'm-333', chatId, sender: '201000000333@s.whatsapp.net', text, timestamp: now,
     isFromMe: false, type: 'text',
+    ...(options.quoted ? { replyToId: 'agent-333-0', quotedMessage: { id: 'agent-333-0', sender: 'me', text: bubbles[0] ?? '' } } : {}),
   };
   memory.addMessage(message);
   memory.setChatMode(chatId, options.mode ?? 'autopilot');
@@ -82,7 +86,7 @@ describe('acknowledgement-only turns (#333)', () => {
       expect(result.routerCalls).toBe(0);
       expect(result.decision.action).toBe('reply');
       expect(result.decision.intent).toBe('acknowledgement');
-      expect(result.decision.acknowledgement).toEqual({ kind, mode: 'reaction' });
+      expect(result.decision.acknowledgement).toMatchObject({ kind, mode: 'reaction' });
       expect(result.decision.suggestedReaction).toBe(emoji);
       expect(result.decision.replyText).toBeUndefined();
       expect(result.shouldSendImmediately).toBe(true);
@@ -154,6 +158,45 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.modelCalls).toBe(1);
   });
 
+  it('reads the whole last agent turn, so a question in an earlier bubble still counts', async () => {
+    const result = await turn('تمام', { persona: reactionFirst, lastAgentMessage: ['تحب نأكد الطلب؟', 'معاك المساعد الآلي للمتجر'] });
+    expect(result.modelCalls).toBe(1);
+  });
+
+  it('sends a reply that quotes an earlier message to the model', async () => {
+    const result = await turn('تمام', { persona: reactionFirst, quoted: true });
+    expect(result.modelCalls).toBe(1);
+    expect(result.decision.acknowledgement).toBeUndefined();
+  });
+
+  it('stops after its own acknowledgement instead of trading thanks forever', async () => {
+    const result = await turn('🙏', { persona: textFirst, lastAgentMessage: 'العفو يا فندم' });
+    expect(result.modelCalls).toBe(0);
+    expect(result.decision.action).toBe('ignore');
+    expect(result.decision.acknowledgement).toEqual({ kind: 'emoji_only', mode: 'none' });
+    expect(result.decision.replyText).toBeUndefined();
+    expect(result.decision.suggestedReaction).toBeUndefined();
+    expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('writes Arabic for any Arabic persona language and English only for English', async () => {
+    const cases: ReadonlyArray<[string, string]> = [
+      ['ar_EG', 'العفو يا فندم'], ['Egyptian Arabic', 'العفو يا فندم'], ['Arabic', 'عفوًا'], ['العربية', 'عفوًا'],
+      ['ar-AE', 'العفو'], ['en-US', "You're welcome"], ['English', "You're welcome"],
+    ];
+    for (const [language, expected] of cases) {
+      const result = await turn('شكرا', { persona: { ...textFirst, language } });
+      expect(result.decision.replyText).toBe(expected);
+    }
+  });
+
+  it('follows a policy that holds every reply by default', async () => {
+    const policy: PolicyConfig = { version: 1, defaultAction: 'draft', minConfidence: 0.75, rules: [] };
+    const result = await turn('شكرا', { persona: reactionFirst, policy });
+    expect(result.decision.acknowledgement).toBeUndefined();
+    expect(result.modelCalls).toBe(1);
+  });
+
   it('needs an earlier message from the agent or the owner', async () => {
     const result = await turn('شكرا', { persona: reactionFirst, lastAgentMessage: null });
     expect(result.modelCalls).toBe(1);
@@ -219,6 +262,36 @@ describe('delivering an acknowledgement-only turn (#333)', () => {
       await agent.burstAccumulator.flush(chatId);
       expect(reactions).toEqual([{ chatId, messageId: 'inbound-333', emoji: '🙏' }]);
       expect(texts).toEqual([]);
+    } finally {
+      await closeTestRuntime(agent);
+    }
+  });
+
+  it('writes the short text when the reaction could not be sent', async () => {
+    const agent = await createFableWhatsAppAgent({ dataDir: ':memory:', autoConnect: false });
+    const chatId = '201018880334@s.whatsapp.net';
+    const texts: string[] = [];
+    try {
+      const { whatsappClient } = agent;
+      if (!whatsappClient) throw new Error('Expected the Baileys transport');
+      whatsappClient.sendReaction = async () => {
+        throw new Error('reaction rejected');
+      };
+      whatsappClient.sendMessage = async (_chat, text) => {
+        texts.push(text);
+        return { messageId: `native-text-${texts.length}` };
+      };
+      agent.moderatorAgent.updateSettings({ persona: { language: 'ar-EG', simulateTypingDelay: false, acknowledgements: 'reaction_preferred' } });
+      agent.memoryStore.addMessage({
+        id: 'agent-334', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: Date.now() - 60_000, isFromMe: true, type: 'text',
+      });
+      agent.memoryStore.setChatMode(chatId, 'autopilot');
+      const inbound: ChatMessage = { id: 'inbound-334', chatId, sender: chatId, text: 'شكرا', timestamp: Date.now(), isFromMe: false, type: 'text' };
+      const handler: unknown = Reflect.get(whatsappClient, 'onMessageCallback');
+      if (typeof handler !== 'function') throw new Error('Expected onMessageCallback');
+      await handler(inbound, { historical: false });
+      await agent.burstAccumulator.flush(chatId);
+      expect(texts).toEqual(['العفو يا فندم']);
     } finally {
       await closeTestRuntime(agent);
     }
