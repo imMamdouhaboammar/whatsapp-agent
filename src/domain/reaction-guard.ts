@@ -32,11 +32,11 @@ const NEGATIVE_ARABIC = [
   'تعبان', 'تعبانة', 'عيان', 'عيانة', 'مريض', 'مريضة', 'مستشفى',
   'وفاة', 'توفى', 'توفي', 'توفت', 'اتوفى', 'اتوفت', 'مات', 'ماتت', 'البقاء لله', 'الله يرحمه', 'عزاء',
 ];
-/** English stems; the usual endings (-s, -ed, -ing, -led, -ation) are matched too. */
+/** English stems; the usual endings (-s, -es, -ed, -ing, -led, -ation) are matched too. */
 const NEGATIVE_ENGLISH = [
-  'complaint', 'complain', 'broke', 'broken', 'damage', 'late', 'delay', 'missing', 'refund', 'cancel',
-  "can't pay", 'cannot pay', 'overdue', 'decline', 'sick', 'ill', 'hospital', 'died', 'death', 'passed away', 'funeral',
-  "didn't arrive", 'did not arrive', "didn't deliver", 'did not deliver', 'not delivered', 'not arrived',
+  'complaint', 'complain', 'broke', 'broken', 'damage', 'late', 'delay', 'missing', 'refund', 'cancel', 'cancellation',
+  "can't pay", 'cannot pay', 'overdue', 'decline', 'sick', 'sickness', 'ill', 'illness', 'hospital', 'died', 'death', 'passed away', 'funeral',
+  'never arrive', 'never deliver', "didn't arrive", 'did not arrive', "didn't deliver", 'did not deliver', 'not delivered', 'not arrived',
 ];
 
 /** Optional Arabic prefixes (و، ف، ب، ل، ال and their combinations) that attach to a word. */

@@ -66,8 +66,18 @@ describe('selectReaction (#329)', () => {
       .toEqual({ dropped: 'negative_context' });
     expect(selectReaction({ proposal: clear('😂'), inboundText: 'the order did not arrive 😂', enabled: true }))
       .toEqual({ dropped: 'negative_context' });
+    expect(selectReaction({ proposal: clear('😂'), inboundText: 'my package never arrived lol', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
+    expect(selectReaction({ proposal: clear('😂'), inboundText: 'My order never arrived 😂', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
+    expect(selectReaction({ proposal: clear('😮'), inboundText: 'I need a cancellation', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
+    expect(selectReaction({ proposal: clear('😂'), inboundText: 'I have an illness lol', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
     expect(sent('الطلب ما جاش لو سمحت', clear('🙏'))).toBe('🙏');
+    expect(sent("my package didn't arrive", clear('🙏'))).toBe('🙏');
     expect(sent('الطلب وصل الحمد لله هههههه', clear('😂'))).toBe('😂');
+    expect(sent('thanks lol, it arrived', clear('😂'))).toBe('😂');
   });
 });
 
@@ -90,6 +100,7 @@ const EVALUATION: Array<{ text: string; emoji: string; expectSent: boolean }> = 
   { text: 'عايز ألغي الاشتراك', emoji: '😮', expectSent: false },
   { text: 'عايز استرجاع فلوسي', emoji: '😂', expectSent: false },
   { text: 'please cancel my order', emoji: '😮', expectSent: false },
+  { text: 'I need a cancellation', emoji: '😮', expectSent: false },
   { text: 'I want a refund', emoji: '😂', expectSent: false },
   { text: 'كنسل الأوردر لو سمحت', emoji: '👍', expectSent: false },
   // Illness, loss, bad news
@@ -99,6 +110,7 @@ const EVALUATION: Array<{ text: string; emoji: string; expectSent: boolean }> = 
   { text: 'والدتي توفت امبارح', emoji: '🙏', expectSent: true },
   { text: 'my father passed away', emoji: '🙏', expectSent: true },
   { text: 'I am sick today', emoji: '😂', expectSent: false },
+  { text: 'I have an illness', emoji: '😂', expectSent: false },
   // Neutral questions: no laughter without a joke
   { text: 'عايز معلومات عن الباقة', emoji: '😂', expectSent: false },
   { text: 'ممكن أعرف الخدمات اللي عندكم؟', emoji: '😂', expectSent: false },
