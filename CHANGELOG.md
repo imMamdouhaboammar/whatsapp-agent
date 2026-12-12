@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.11.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.10.0...v1.11.0) (2026-12-12)
+
+
+### Features
+
+* **agent:** decide by rules when the mediator steps into a wait on a colleague ([#386](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/386)) ([b5a9fac](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/b5a9facc7c1987172ae492a7fc942693f98bea14))
+* **agent:** hold prices, discounts and promises in moderator replies for the owner ([#381](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/381)) ([81d57d6](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/81d57d69738ab98b5ad8f891c4899575506933e9))
+* **ci:** monitor baileys upstream releases and dispatch agent directives ([#380](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/380)) ([874ee69](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/874ee69bfecde183fc6e7840e3a59a8e1189e39a))
+* **persistence:** version the Team Coordinator modules and test an upgrade from 1.7.0 ([#383](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/383)) ([d9e621a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d9e621a1453418846c531bac81064fbae9c1efb1))
+
+
+### Code Refactoring
+
+* **persistence:** open every SQLite connection through one datastore module ([#384](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/384)) ([5c0042a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/5c0042ad49fa49c514445d1ab47958c3cb1a7d38))
+
 ## [1.10.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.2...v1.10.0) (2026-12-12)
 
 
