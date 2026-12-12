@@ -204,7 +204,7 @@ export class CeoCommandHandler {
       'Return ONLY valid JSON.',
       ...(preferenceLines.length > 0 ? [
         '',
-        'The CEO\'s preferences for messages to the team (follow them when writing messageToSend; they change only the wording):',
+        'The CEO\'s preferences for messages to the team. Follow them when writing messageToSend. They change only its wording: they never change targetPhone, employeeName, or which of the three cases applies.',
         ...preferenceLines,
       ] : []),
       '',

@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import type { AgentDraft, ExecutiveDraftOrigin } from '../../../domain/types';
+import { EXECUTIVE_DRAFT_PURPOSES, type AgentDraft, type ExecutiveDraftOrigin } from '../../../domain/types';
 import type { ModerationFeedbackEvent } from '../../../ai/reflection-engine';
 import { isRecord } from '../../../domain/sqlite-values';
 
@@ -61,8 +61,6 @@ export interface OwnerPreference {
 export const isPreferenceType = (value: unknown): value is PreferenceType =>
   PREFERENCE_TYPES.some((type) => type === value);
 
-const PURPOSES: ReadonlyArray<ExecutiveDraftOrigin['purpose']> = ['command', 'nudge', 'check_in', 'mediation'];
-
 export class ExecutivePreferenceStore {
   constructor(private readonly db: Database, private readonly now: () => number = Date.now) {}
 
@@ -71,9 +69,13 @@ export class ExecutivePreferenceStore {
     return !(isRecord(row) && row.learn_from_edits === 0);
   }
 
+  /** Off also drops the edits kept for learning, so nothing the owner wrote is learned later. */
   setLearning(enabled: boolean): void {
-    this.db.query(`INSERT INTO executive_preference_settings (id, learn_from_edits) VALUES (1, ?)
-      ON CONFLICT(id) DO UPDATE SET learn_from_edits = excluded.learn_from_edits`).run(enabled ? 1 : 0);
+    this.db.transaction(() => {
+      this.db.query(`INSERT INTO executive_preference_settings (id, learn_from_edits) VALUES (1, ?)
+        ON CONFLICT(id) DO UPDATE SET learn_from_edits = excluded.learn_from_edits`).run(enabled ? 1 : 0);
+      if (!enabled) this.db.run('DELETE FROM executive_draft_edits WHERE reflected_at IS NULL');
+    })();
   }
 
   /** Keeps one owner edit for the reflection step; a second save of the same draft changes nothing. */
@@ -86,8 +88,9 @@ export class ExecutivePreferenceStore {
     )`).run(MAX_PENDING_EDITS);
   }
 
-  /** Edits not yet reflected on, oldest first. */
+  /** Edits not yet reflected on, oldest first; none while learning is off. */
   listEdits(): ExecutiveDraftEdit[] {
+    if (!this.isLearning()) return [];
     return this.db.query('SELECT * FROM executive_draft_edits WHERE reflected_at IS NULL ORDER BY created_at, draft_id').all()
       .flatMap((row) => {
         const edit = decodeEdit(row);
@@ -146,7 +149,7 @@ export class ExecutivePreferenceStore {
 
 function decodeEdit(value: unknown): ExecutiveDraftEdit | undefined {
   if (!isRecord(value)) return undefined;
-  const purpose = PURPOSES.find((candidate) => candidate === value.purpose);
+  const purpose = EXECUTIVE_DRAFT_PURPOSES.find((candidate) => candidate === value.purpose);
   if (!purpose || typeof value.draft_id !== 'string' || typeof value.employee_chat_id !== 'string' ||
     typeof value.original !== 'string' || typeof value.revised !== 'string' || typeof value.created_at !== 'number') return undefined;
   return {
@@ -165,6 +168,9 @@ function decodePreference(value: unknown): OwnerPreference | undefined {
   };
 }
 
+/** Spaces around or between the words are not an edit; a dashboard field can add or drop them. */
+const words = (text: string): string => text.trim().replace(/\s+/g, ' ');
+
 /**
  * #308: where the owner's decision on a draft is learned. An executive draft (a message to an
  * employee) teaches the executive assistant, and only an edit carries anything to learn; it never
@@ -179,7 +185,7 @@ export function recordDraftDecision(input: {
   note?: string;
 }): void {
   const { draft } = input;
-  const edited = input.outcome === 'approved' && input.revisedReply !== undefined && input.revisedReply !== draft.proposedReply;
+  const edited = input.outcome === 'approved' && input.revisedReply !== undefined && words(input.revisedReply) !== words(draft.proposedReply);
   if (draft.executive) {
     if (edited && input.revisedReply !== undefined) {
       input.preferences?.recordEdit({
