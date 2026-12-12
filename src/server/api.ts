@@ -84,6 +84,8 @@ export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
+  /** #259: transport-aware reaction sender (Baileys or Meta Cloud). */
+  sendReaction?: (chatId: string, messageId: string, emoji: string) => Promise<void>;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
@@ -798,6 +800,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     const { messageId, emoji } = body;
     if (!messageId || !emoji) {
       return c.json({ error: 'messageId and emoji are required' }, 400);
+    }
+    if (deps.sendReaction) {
+      await deps.sendReaction(chatId, messageId, emoji);
+      return c.json({ success: true });
     }
     if (!deps.whatsappClient) {
       return c.json({ error: 'Baileys transport is not enabled in this runtime profile' }, 503);

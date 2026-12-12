@@ -45,10 +45,12 @@ function webhookClient(onEvent: (event: MetaCloudWebhookEvent) => void) {
 }
 
 describe('WA-024 transport capability contract', () => {
-  test('meta-cloud claims inbound media but not reactions or voice notes; baileys claims all three', () => {
+  test('meta-cloud claims inbound media, reactions and voice notes but not groups; baileys claims all of them', () => {
     const meta = transportCapabilities('meta-cloud');
-    expect(supportsFeature(meta, 'reactions')).toBe(false);
-    expect(supportsFeature(meta, 'voice-notes')).toBe(false);
+    // #259 part 2: reactions and voice notes are sent through the Cloud API.
+    expect(supportsFeature(meta, 'reactions')).toBe(true);
+    expect(supportsFeature(meta, 'voice-notes')).toBe(true);
+    expect(supportsFeature(meta, 'group-messaging')).toBe(false);
     expect(supportsFeature(meta, 'inbound-media')).toBe(true);
     expect(supportsFeature(meta, 'text')).toBe(true);
     expect(supportsFeature(meta, 'receipts')).toBe(true);
@@ -61,11 +63,11 @@ describe('WA-024 transport capability contract', () => {
   test('capability matrix surfaces transport feature rows with reasons', () => {
     const profile = resolveRuntimeProfile('FULL');
     const rows = capabilityMatrix(profile, 'meta-cloud');
-    const reactions = rows.find((r) => r.capability === 'feature:reactions');
-    expect(reactions?.enabled).toBe(false);
-    expect(reactions?.reason.length).toBeGreaterThan(0);
+    const groups = rows.find((r) => r.capability === 'feature:group-messaging');
+    expect(groups?.enabled).toBe(false);
+    expect(groups?.reason.length).toBeGreaterThan(0);
     const voice = rows.find((r) => r.capability === 'feature:voice-notes');
-    expect(voice?.enabled).toBe(false);
+    expect(voice?.enabled).toBe(true);
     const baileysRows = capabilityMatrix(profile, 'baileys');
     expect(baileysRows.find((r) => r.capability === 'feature:reactions')?.enabled).toBe(true);
   });

@@ -385,8 +385,9 @@ export class SendIntentService {
       this.notify(accepted);
       return this.result(accepted);
     } catch (error) {
-      // Only a failure before the WhatsApp call, or its explicit no-socket error,
-      // is eligible for automatic retry. Every other failure is ambiguous.
+      // Only a failure before the WhatsApp call, or an explicit transport error that
+      // proves nothing was sent (no socket, or a Meta media upload that failed before
+      // the message call), is eligible for automatic retry. Every other failure is ambiguous.
       const bindingChanged = error instanceof RecipientBindingChangedError;
       if (!whatsappCallMayHaveStarted && (bindingChanged || intent.actionKind === 'template')) {
         const failed = ledger.failAttempt(intent.id, attempt.id,
@@ -398,7 +399,7 @@ export class SendIntentService {
       }
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
-          error.code === 'WHATSAPP_NOT_CONNECTED');
+          (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
       if (explicitPreNetwork) {
         const retryDelay = Math.min(60_000, this.retryBaseMs * 2 ** Math.min(intent.attemptCount - 1, 8));
         const jitter = 0.75 + Math.max(0, Math.min(1, this.random())) * 0.5;

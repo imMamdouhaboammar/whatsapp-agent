@@ -11,6 +11,7 @@ import { SendIntentService } from '../src/domain/send-intent-service';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { MetaCloudNotSentError, MetaCloudTransportError } from '../src/transport/meta-cloud-api';
 import type { SendIntentInput } from '../src/domain/send-ledger';
 
 const stores: MemoryStore[] = [];
@@ -121,6 +122,42 @@ describe('S01 reliable send ledger', () => {
     const second = await service.dispatch(first.intent.id, Date.now() + 1000);
     expect(second.intent.state).toBe('accepted');
     expect(calls).toBe(2);
+  });
+
+  it('retries a Meta voice note whose upload failed, because no message was sent (#259)', async () => {
+    const memory = makeStore();
+    let calls = 0;
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => ({ messageId: 'unused' }),
+      prepareVoice: async () => Buffer.from('OggS'),
+      sendVoice: async () => {
+        calls++;
+        if (calls === 1) throw new MetaCloudNotSentError('Meta media upload returned HTTP 500');
+        return { messageId: 'wamid.VOICEAFTERRETRY' };
+      },
+      retryBaseMs: 1,
+      maxAttempts: 2
+    });
+    const first = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-1' }));
+    expect(first.intent.state).toBe('queued');
+    const second = await service.dispatch(first.intent.id, Date.now() + 1000);
+    expect(second.intent.state).toBe('accepted');
+    expect(calls).toBe(2);
+  });
+
+  it('keeps an ambiguous Meta failure after the message call as uncertain (#259)', async () => {
+    const memory = makeStore();
+    const service = new SendIntentService({
+      memoryStore: memory,
+      sendText: async () => ({ messageId: 'unused' }),
+      prepareVoice: async () => Buffer.from('OggS'),
+      sendVoice: async () => { throw new MetaCloudTransportError(); },
+      retryBaseMs: 1,
+      maxAttempts: 3
+    });
+    const result = await service.sendVoice(input({ actionKind: 'voice', sourceId: 'voice-2' }));
+    expect(result.intent.state).toBe('uncertain');
   });
 
   it('advances receipts monotonically and only for correlated native IDs', async () => {

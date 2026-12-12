@@ -35,8 +35,8 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'rich-media', supported: true, reason: 'Cloud API media messages and rich template headers' },
   { feature: 'receipts', supported: true, reason: 'Cloud API sent/delivered/read webhooks' },
   { feature: 'templates', supported: true, reason: 'approved Cloud API template messages' },
-  { feature: 'reactions', supported: false, reason: 'not exposed by the Meta Cloud transport' },
-  { feature: 'voice-notes', supported: false, reason: 'the voice pipeline is Baileys-only' },
+  { feature: 'reactions', supported: true, reason: 'Meta reaction messages inside the 24-hour service window' },
+  { feature: 'voice-notes', supported: true, reason: 'synthesized OGG/Opus uploaded to the Meta media endpoint and sent by media ID' },
   { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' }
 ];

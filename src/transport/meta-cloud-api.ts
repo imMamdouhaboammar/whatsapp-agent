@@ -48,6 +48,22 @@ export interface MetaCloudRichMediaRequest {
   fileName?: string;
   lastInboundAtMs: number;
 }
+/** #259: a synthesized voice reply, uploaded to Meta and sent by media ID. */
+export interface MetaCloudVoiceNoteRequest {
+  to: string;
+  audio: Buffer | Uint8Array;
+  /** Defaults to audio/ogg, the Opus container the voice synthesizer produces. */
+  mimeType?: string;
+  replyToMessageId?: string;
+  lastInboundAtMs: number;
+}
+/** #259: a reaction on a customer's message, sent as Meta's reaction message type. */
+export interface MetaCloudReactionRequest {
+  to: string;
+  messageId: string;
+  emoji: string;
+  lastInboundAtMs: number;
+}
 export type MetaCloudWebhookEvent =
   | { kind: 'receipt'; chatId: string; nativeMessageId: string; status: 'sent' | 'delivered' | 'read' }
   | { kind: 'delivery_failed'; chatId: string; nativeMessageId: string }
@@ -81,6 +97,18 @@ export class MetaCloudMediaError extends Error {
   }
 }
 
+/**
+ * #259: the transport proved that no customer-visible message was sent (for example
+ * the media upload failed before the message call). The S01 ledger may retry it.
+ */
+export class MetaCloudNotSentError extends Error {
+  readonly code = 'WHATSAPP_NOT_SENT';
+  constructor(message: string) {
+    super(message);
+    this.name = 'MetaCloudNotSentError';
+  }
+}
+
 export class MetaCloudTransportError extends Error {
   readonly code = 'WHATSAPP_ACCEPTANCE_AMBIGUOUS';
   constructor(message = 'Meta Cloud API acceptance could not be confirmed') {
@@ -103,6 +131,13 @@ const MEDIA_ID = /^\d{1,64}$/;
 const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;
 const INBOUND_MEDIA_KINDS: readonly MetaCloudInboundMediaKind[] = ['audio', 'image', 'video', 'document'];
 const MEDIA_REQUEST_TIMEOUT_MS = 20_000;
+// Meta accepts audio messages up to 16 MB.
+const MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024;
+const UPLOAD_AUDIO_TYPES: Record<string, string> = {
+  'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr'
+};
+// A reaction is one emoji; allow multi-code-point sequences (skin tones, ZWJ) but nothing long.
+const MAX_REACTION_LENGTH = 32;
 
 /**
  * Meta serves media from its own CDN. The access token is sent only to these hosts,
@@ -292,6 +327,86 @@ export class MetaCloudApi {
       type: request.kind,
       [request.kind]: mediaBody
     });
+  }
+
+  /**
+   * #259: uploads the voice reply with the media endpoint, then sends it by media ID.
+   * Every failure before the message call (service window, audio checks, upload)
+   * throws MetaCloudNotSentError, because no customer-visible message was sent.
+   */
+  async sendVoiceNote(request: MetaCloudVoiceNoteRequest): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs, 'free-form voice notes');
+    // The reply bubble is cosmetic: a non-Meta ID (for example a fused message key)
+    // sends the voice note without it instead of failing the send.
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    const mediaId = await this.uploadAudio(request.audio, request.mimeType ?? 'audio/ogg');
+    return this.send({
+      messaging_product: 'whatsapp', to, type: 'audio',
+      audio: { id: mediaId },
+      ...(replyTo ? { context: { message_id: replyTo } } : {})
+    });
+  }
+
+  /** #259: reacts to a customer message. An empty emoji removes an earlier reaction. */
+  async sendReaction(request: MetaCloudReactionRequest): Promise<MetaCloudSendAccepted> {
+    const to = recipientNumber(request.to);
+    this.assertServiceWindow(request.lastInboundAtMs, 'reactions');
+    if (typeof request.messageId !== 'string' || !META_MESSAGE_ID.test(request.messageId)) {
+      throw new MetaCloudNotSentError('Invalid Meta message ID for a reaction');
+    }
+    if (typeof request.emoji !== 'string' || request.emoji.length > MAX_REACTION_LENGTH || /\s/.test(request.emoji)) {
+      throw new MetaCloudNotSentError('Invalid Meta reaction emoji');
+    }
+    return this.send({
+      messaging_product: 'whatsapp', to, type: 'reaction',
+      reaction: { message_id: request.messageId, emoji: request.emoji }
+    });
+  }
+
+  private assertServiceWindow(lastInboundAtMs: number, what: string): void {
+    const now = this.now();
+    if (!validTimestamp(lastInboundAtMs, now) || now - lastInboundAtMs >= SERVICE_WINDOW_MS) {
+      throw new MetaCloudNotSentError(`A verified recent customer message is required for ${what}`);
+    }
+  }
+
+  private async uploadAudio(audio: Buffer | Uint8Array, mimeType: string): Promise<string> {
+    const baseType = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+    const extension = UPLOAD_AUDIO_TYPES[baseType];
+    if (!extension || !MIME_TYPE.test(mimeType)) throw new MetaCloudNotSentError('Unsupported Meta audio type');
+    if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > MAX_AUDIO_UPLOAD_BYTES) {
+      throw new MetaCloudNotSentError('Meta audio must be between 1 byte and 16 MB');
+    }
+    const { graphVersion, phoneNumberId, accessToken } = this.options.config;
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', baseType);
+    form.append('file', new Blob([new Uint8Array(audio)], { type: baseType }), `voice.${extension}`);
+    let response: Response;
+    try {
+      response = await this.fetcher(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}/media`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: form,
+        redirect: 'error',
+        signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      throw new MetaCloudNotSentError('Meta media upload failed');
+    }
+    if (!response.ok) throw new MetaCloudNotSentError(`Meta media upload returned HTTP ${response.status}`);
+    let id: unknown;
+    try {
+      id = record(await response.json())?.id;
+    } catch {
+      throw new MetaCloudNotSentError('Meta media upload returned an unreadable body');
+    }
+    if (typeof id !== 'string' || !MEDIA_ID.test(id)) {
+      throw new MetaCloudNotSentError('Meta media upload returned no media ID');
+    }
+    return id;
   }
 
   async sendTemplate(request: MetaCloudTemplateRequest): Promise<MetaCloudSendAccepted> {
