@@ -69,6 +69,9 @@ jobs:
         run: bun run typecheck
       - name: Backend tests
         run: bun test
+      - name: Changelog site tests
+        if: hashFiles('changelog-site/package.json') != ''
+        run: bun run changelog:site:test
       - name: UI tests and production build
         working-directory: ui
         run: bun test:ui && bun run build
