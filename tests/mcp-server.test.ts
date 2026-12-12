@@ -124,6 +124,32 @@ describe('WhatsApp MCP Server', () => {
     expect(toolNames).toContain('whatsapp_set_chat_style');
   });
 
+  it('sends whatsapp_send_reaction through the send ledger, once per mutation id (#329)', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
+    const mockClient = new WhatsAppSocketClient();
+    const reactions: string[] = [];
+    mockClient.canonicalizeJid = async (jid) => jid === '201000000329@s.whatsapp.net' ? 'user329@s.whatsapp.net' : jid;
+    mockClient.sendReaction = async (_chat, _message, emoji) => {
+      reactions.push(emoji);
+      return { messageId: `reaction-${reactions.length}` };
+    };
+    memory.addMessage({ id: 'customer-1', chatId: 'user329@s.whatsapp.net', sender: 'user329@s.whatsapp.net', text: 'تمام', timestamp: 1, isFromMe: false, type: 'text' });
+    const client = await connectClient(createWhatsAppMcpServer({ memoryStore: memory, whatsappClient: mockClient, moderatorAgent: agent }));
+    try {
+      const args = { chatId: '201000000329@s.whatsapp.net', messageId: 'customer-1', emoji: '👍', mutationId: 'm-329' };
+      const first: unknown = JSON.parse(await callTool(client, 'whatsapp_send_reaction', args));
+      await callTool(client, 'whatsapp_send_reaction', args);
+      expect(first).toMatchObject({ state: 'accepted' });
+      expect(reactions).toEqual(['👍']);
+      expect(memory.getSendLedger().recentNetworkStarts('user329@s.whatsapp.net', 0).map((entry) => entry.intent)).toMatchObject([{ sourceKind: 'mcp', actionKind: 'reaction' }]);
+      expect(memory.getMessage('user329@s.whatsapp.net', 'customer-1')?.reactions).toEqual(['👍']);
+    } finally {
+      await client.close();
+      memory.close();
+    }
+  });
+
   it('handles whatsapp_get_status tool call', async () => {
     const memory = new MemoryStore({ dataDir: testDataDir('mcp-2') });
     const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);

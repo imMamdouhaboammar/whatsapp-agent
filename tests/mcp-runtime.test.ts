@@ -29,7 +29,7 @@ function fakeClient(opts: { connectOnStart?: boolean; failStart?: boolean } = {}
   client.disconnect = async () => { calls.disconnect++; };
   client.getState = () => state;
   client.sendMessage = async () => ({ messageId: 'm1' });
-  client.sendReaction = async () => {};
+  client.sendReaction = async () => ({ messageId: 'r1' });
   return { client, calls, bind: (l: (s: PairingState) => void) => { listener = l; return client; } };
 }
 

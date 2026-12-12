@@ -19,6 +19,8 @@ type SendText = (
   options?: { replyToMessageId?: string; simulatedDelayMs?: number }
 ) => Promise<{ messageId: string }>;
 
+type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => Promise<{ messageId: string }>;
+
 type SendVoice = (
   chatId: string,
   preparedAudio: Buffer | Uint8Array,
@@ -90,6 +92,7 @@ export class SendIntentService {
     prepareVoice?: (text: string, chatId: string) => Promise<Buffer | Uint8Array>;
     sendVoice?: SendVoice;
     sendSticker?: SendVoice;
+    sendReaction?: SendReaction;
     sendTemplate?: (input: MetaTemplateTransportRequest) => Promise<{ messageId: string }>;
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
@@ -99,7 +102,7 @@ export class SendIntentService {
     retryBaseMs?: number;
     claimLeaseMs?: number;
     random?: () => number;
-    publish?: (event: 'new_message' | 'send_intent', data: unknown) => void;
+    publish?: (event: 'new_message' | 'send_intent' | 'message_reaction', data: unknown) => void;
     outboundLimits?: OutboundLimits;
   }) {
     this.limits = options.outboundLimits ?? outboundLimitsFromEnv();
@@ -133,6 +136,16 @@ export class SendIntentService {
     if (input.actionKind !== 'sticker' || input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64) || !this.options.sendSticker) {
       throw new Error('Invalid sticker payload or unsupported sticker transport');
     }
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  async sendReaction(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'reaction' || input.sourceKind === 'team' || !this.options.sendReaction) {
+      throw new Error('Reaction delivery requires a reaction intent and a transport that sends reactions');
+    }
+    this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
@@ -351,6 +364,13 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendSticker(destination, bytes, { replyToMessageId: intent.replyToMessageId });
+      } else if (intent.actionKind === 'reaction') {
+        if (!this.options.sendReaction || !intent.replyToMessageId) throw new Error('Reaction adapter or target unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
       } else if (intent.actionKind === 'template') {
         const policy = await this.verifyTemplate(intent, Date.now());
         const destination = this.destinationFor(intent);
@@ -382,6 +402,10 @@ export class SendIntentService {
       if (!accepted) throw new Error('Send attempt state changed before acceptance could be persisted');
       this.observeStage(accepted, 'accepted', 'ok');
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(accepted.sourceId, 'sent');
+      if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
+        this.options.memoryStore.addReaction(accepted.chatId, accepted.replyToMessageId, accepted.text);
+        this.options.publish?.('message_reaction', { chatId: accepted.chatId, messageId: accepted.replyToMessageId, emoji: accepted.text });
+      }
       this.notify(accepted);
       return this.result(accepted);
     } catch (error) {
@@ -400,6 +424,14 @@ export class SendIntentService {
       const explicitPreNetwork = !whatsappCallMayHaveStarted ||
         (typeof error === 'object' && error !== null && 'code' in error &&
           (error.code === 'WHATSAPP_NOT_CONNECTED' || error.code === 'WHATSAPP_NOT_SENT'));
+      if (explicitPreNetwork && intent.actionKind === 'reaction') {
+        // A reaction that missed its moment is worse than none: never queue it for later.
+        const failed = ledger.failAttempt(intent.id, attempt.id, 'reaction_not_sent');
+        if (failed) {
+          this.notify(failed);
+          return this.result(failed);
+        }
+      }
       if (explicitPreNetwork) {
         const retryDelay = Math.min(60_000, this.retryBaseMs * 2 ** Math.min(intent.attemptCount - 1, 8));
         const jitter = 0.75 + Math.max(0, Math.min(1, this.random())) * 0.5;
@@ -528,7 +560,7 @@ export class SendIntentService {
   }
 
   private result(intent: SendIntent): SendResult {
-    if (!intent.nativeMessageId || intent.sourceKind === 'team') return { intent };
+    if (!intent.nativeMessageId || intent.sourceKind === 'team' || intent.actionKind === 'reaction') return { intent };
     let message = this.options.memoryStore.getMessage(intent.chatId, intent.nativeMessageId);
     if (!message) {
       message = this.options.memoryStore.addMessage({

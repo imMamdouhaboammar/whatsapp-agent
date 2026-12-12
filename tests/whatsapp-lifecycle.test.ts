@@ -582,6 +582,33 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
   });
 });
 
+describe('#329 socket reactions', () => {
+  it('returns the native id of the reaction message', async () => {
+    const sockets: FakeSocket[] = [];
+    const { client } = makeClient({ sockets });
+    await client.start();
+    const sock = sockets[0];
+    if (!sock) throw new Error('Expected socket');
+    await sock.emitAndFlush('connection.update', { connection: 'open' });
+    try {
+      const sent = await client.sendReaction('201111111111@s.whatsapp.net', 'customer-1', '🙏');
+      expect(sent).toEqual({ messageId: 'fake-1' });
+      expect(sock.sent[0]?.content).toEqual({ react: { text: '🙏', key: { remoteJid: '201111111111@s.whatsapp.net', id: 'customer-1' } } });
+    } finally {
+      await client.disconnect();
+    }
+  });
+
+  it('fails as not connected, before the network, when no socket is open', async () => {
+    const { client } = makeClient();
+    const error = await client.sendReaction('201111111111@s.whatsapp.net', 'customer-1', '🙏').then(
+      () => { throw new Error('A reaction was sent without a socket'); },
+      (err: unknown) => err
+    );
+    expect(error).toMatchObject({ code: 'WHATSAPP_NOT_CONNECTED' });
+  });
+});
+
 describe('WA-014 reconnect classification and bounded retry lifecycle', () => {
   it('classifies disconnect reasons into terminal, QR-cycle and transient', () => {
     expect(classifyDisconnect(401)).toBe('terminal');

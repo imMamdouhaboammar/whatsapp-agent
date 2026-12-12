@@ -184,6 +184,28 @@ describe('Meta Cloud runtime reactions (#259)', () => {
       expect(jsonBody(reactionCall)).toMatchObject({
         type: 'reaction', to: recipient, reaction: { message_id: customerMessage, emoji: '❤️' }
       });
+      // #329: the dashboard reaction is a ledgered send, recorded only after Meta accepted it.
+      const intent = agent.memoryStore.getSendLedger().recentNetworkStarts(chatId, 0).map((entry) => entry.intent).find((entry) => entry.actionKind === 'reaction');
+      expect(intent).toMatchObject({ sourceKind: 'ui', state: 'accepted', text: '❤️', replyToMessageId: customerMessage });
+      expect(agent.memoryStore.getMessage(chatId, customerMessage)?.reactions).toEqual(['❤️']);
+
+      graphCalls.length = 0;
+      const retried = await agent.app.request(`/api/chats/${encodeURIComponent(chatId)}/reaction`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId: customerMessage, emoji: '❤️', clientMutationId: 'tap-1' })
+      });
+      const again = await agent.app.request(`/api/chats/${encodeURIComponent(chatId)}/reaction`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId: customerMessage, emoji: '❤️', clientMutationId: 'tap-1' })
+      });
+      expect([retried.status, again.status]).toEqual([200, 200]);
+      expect(graphCalls.filter((call) => call.url === messagesUrl)).toHaveLength(1);
+
+      const invalid = await agent.app.request(`/api/chats/${encodeURIComponent(chatId)}/reaction`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId: customerMessage, emoji: 'thanks a lot' })
+      });
+      expect(invalid.status).toBe(400);
     } finally {
       await closeTestRuntime(agent);
     }

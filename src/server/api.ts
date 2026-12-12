@@ -13,6 +13,7 @@ import type { VoiceDesignPlan } from '../ai/voice-design-planner';
 import { selectVoiceProfile, VoiceCreationError, type VoiceSynthesizer } from '../ai/voice-synthesizer';
 import type { MemoryStore } from '../domain/memory-store';
 import { resolveDataDir } from '../domain/data-dir';
+import { isValidReaction } from '../domain/send-ledger';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
@@ -84,8 +85,6 @@ export interface ApiDependencies {
   registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
-  /** #259: transport-aware reaction sender (Baileys or Meta Cloud). */
-  sendReaction?: (chatId: string, messageId: string, emoji: string) => Promise<void>;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;
@@ -175,6 +174,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       if (!deps.whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
       return deps.whatsappClient.sendMessage(chatId, text, options);
     },
+    sendReaction: deps.whatsappClient
+      ? (chatId, messageId, emoji) => {
+          if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
+          return deps.whatsappClient.sendReaction(chatId, messageId, emoji);
+        }
+      : undefined,
     sendSticker: deps.whatsappClient && deps.transportMode !== 'meta-cloud'
       ? (chatId, bytes, options) => {
           if (!deps.whatsappClient) throw new Error('WhatsApp client unavailable');
@@ -796,20 +801,39 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (deps.whatsappClient?.canonicalizeJid) {
       chatId = await deps.whatsappClient.canonicalizeJid(chatId);
     }
-    const body = await c.req.json();
-    const { messageId, emoji } = body;
-    if (!messageId || !emoji) {
-      return c.json({ error: 'messageId and emoji are required' }, 400);
+    const body = await c.req.json().catch(() => ({}));
+    const messageId = typeof body?.messageId === 'string' ? body.messageId : '';
+    const emoji = typeof body?.emoji === 'string' ? body.emoji : '';
+    if (!isValidReaction(emoji, messageId)) {
+      return c.json({ error: 'messageId and a single emoji are required' }, 400);
     }
-    if (deps.sendReaction) {
-      await deps.sendReaction(chatId, messageId, emoji);
-      return c.json({ success: true });
+    const mutationId = typeof body?.clientMutationId === 'string' && body.clientMutationId.trim()
+      ? body.clientMutationId
+      : c.req.header('Idempotency-Key') || crypto.randomUUID();
+    try {
+      const result = await getDelivery().sendReaction({
+        sourceKind: 'ui',
+        sourceId: mutationId,
+        sourceRevision: 1,
+        actionKind: 'reaction',
+        chatId,
+        text: emoji,
+        replyToMessageId: messageId,
+        policyRevision: 1
+      });
+      const { state, id } = result.intent;
+      const success = ['accepted', 'delivered', 'read'].includes(state);
+      const payload = { success, intentId: id, state };
+      if (success) return c.json(payload);
+      if (state !== 'failed') return c.json(payload, 202);
+      const reason = deps.memoryStore.getSendLedger().getEvents(id).at(-1)?.reason;
+      return c.json({ ...payload, reason }, reason === 'rate_limited' ? 429 : 502);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const name = error instanceof Error ? error.name : '';
+      const conflict = name === 'SendIntentConflictError' || name === 'RecipientBindingChangedError';
+      return c.json({ error: msg }, conflict ? 409 : 503);
     }
-    if (!deps.whatsappClient) {
-      return c.json({ error: 'Baileys transport is not enabled in this runtime profile' }, 503);
-    }
-    await deps.whatsappClient.sendReaction(chatId, messageId, emoji);
-    return c.json({ success: true });
   });
 
   // Drafts

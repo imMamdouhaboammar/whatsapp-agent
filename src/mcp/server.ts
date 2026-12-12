@@ -47,7 +47,8 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
-    sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options)
+    sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
+    sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji)
   });
   const toolCtx: McpToolContext = {
     ...deps,
@@ -252,6 +253,10 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
               emoji: {
                 type: 'string',
                 description: 'The single emoji character to react with'
+              },
+              mutationId: {
+                type: 'string',
+                description: 'Stable mutation ID for safe retries of this reaction'
               }
             },
             required: ['chatId', 'messageId', 'emoji']
@@ -723,17 +728,32 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
       }
 
       case 'whatsapp_send_reaction': {
-        const chatId = requiredString(args?.chatId, 'chatId');
+        const requestedChatId = requiredString(args?.chatId, 'chatId');
+        const chatId = deps.whatsappClient.canonicalizeJid
+          ? await deps.whatsappClient.canonicalizeJid(requestedChatId)
+          : requestedChatId;
         const messageId = requiredString(args?.messageId, 'messageId');
         const emoji = requiredString(args?.emoji, 'emoji');
-        await deps.whatsappClient.sendReaction(chatId, messageId, emoji);
+        const mutationId = optionalString(args?.mutationId, 'mutationId') || crypto.randomUUID();
+        const result = await getDelivery().sendReaction({
+          sourceKind: 'mcp',
+          sourceId: mutationId,
+          sourceRevision: 1,
+          actionKind: 'reaction',
+          chatId,
+          text: emoji,
+          replyToMessageId: messageId,
+          policyRevision: 1
+        });
         return {
-          content: [
-            {
-              type: 'text',
-              text: `Reaction ${emoji} added to message ${messageId}`
-            }
-          ]
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              intentId: result.intent.id,
+              state: result.intent.state,
+              needsReconciliation: result.intent.state === 'uncertain'
+            })
+          }]
         };
       }
 

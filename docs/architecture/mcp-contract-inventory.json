@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45234,
+      "toolListJsonBytes": 45334,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -220,7 +220,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 45867,
+      "toolListJsonBytes": 45967,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -348,7 +348,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 45867,
+      "toolListJsonBytes": 45967,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -474,7 +474,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45234,
+      "toolListJsonBytes": 45334,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -599,7 +599,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45234,
+      "toolListJsonBytes": 45334,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -4880,6 +4880,10 @@
             "emoji": {
               "type": "string",
               "description": "The single emoji character to react with"
+            },
+            "mutationId": {
+              "type": "string",
+              "description": "Stable mutation ID for safe retries of this reaction"
             }
           },
           "required": [
