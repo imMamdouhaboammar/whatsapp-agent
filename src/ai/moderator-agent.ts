@@ -29,7 +29,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { isModeratorDecision, parseModeratorDecision, UNPARSEABLE_INTENT, type ParsedModeratorOutput } from './moderator-decision';
+import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ParsedModeratorOutput } from './moderator-decision';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -97,7 +97,9 @@ function proposedToolReply(text: string): string {
   const parsed = parseModeratorDecision(text);
   if (parsed.ok) return parsed.value.replyText ? formatWhatsAppMessage(parsed.value.replyText) : '';
   const trimmed = text.trim();
-  return trimmed && !/^(?:[{[]|```)/.test(trimmed) ? formatWhatsAppMessage(trimmed) : '';
+  return trimmed && !trimmed.startsWith('{') && !trimmed.startsWith('[') && !startsWithFence(trimmed)
+    ? formatWhatsAppMessage(trimmed)
+    : '';
 }
 
 export class ModeratorAgent {
@@ -875,11 +877,16 @@ ${message.text || message.transcription || `[${message.type}]`}
     const facts = decision.extractedFacts ?? [];
     const commitments = decision.extractedCommitments ?? [];
     if (facts.length === 0 && commitments.length === 0 && !decision.contactStage) return;
-    this.memoryStore.updateDossierExtracts(message.chatId, {
-      facts: decision.extractedFacts,
-      commitments: decision.extractedCommitments,
-      stage: decision.contactStage
-    });
+    try {
+      this.memoryStore.updateDossierExtracts(message.chatId, {
+        facts: decision.extractedFacts,
+        commitments: decision.extractedCommitments,
+        stage: decision.contactStage
+      });
+    } catch (err: unknown) {
+      logEvent('warn', 'dossier_extracts_save_failed', { chatId: message.chatId, error: describeError(err) });
+      return;
+    }
     if (facts.length === 0) return;
     await this.memoryStore.consolidateMemoryBatch(
       facts.slice(0, 10).map((fact) => ({

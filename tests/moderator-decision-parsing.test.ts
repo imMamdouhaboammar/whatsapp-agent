@@ -39,6 +39,16 @@ describe('parseModeratorDecision (#316)', () => {
     expect(parseModeratorDecision(`\`\`\`json5\n${decision()}\n\`\`\``).ok).toBe(true);
   });
 
+  it('accepts a tilde fence like a backtick fence', () => {
+    expect(parseModeratorDecision(`~~~json\n${decision()}\n~~~`)).toEqual(parseModeratorDecision(decision()));
+  });
+
+  it('rejects an unterminated fence in linear time', () => {
+    const started = performance.now();
+    expect(parseModeratorDecision(`\`\`\`json\n${' '.repeat(50_000)}x`).ok).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
   it('marks a missing intent as unspecified so no allow rule matches it by accident', () => {
     const parsed = parseModeratorDecision(decision({ intent: undefined }));
     expect(parsed.ok && parsed.value.intent).toBe('unspecified');
@@ -85,11 +95,12 @@ afterEach(() => {
 });
 
 /** A tool-loop turn: the scripted responses are returned in order, one per model call. */
-async function runToolTurn(responses: string[], text = 'بكام الباقة الشهرية؟') {
+async function runToolTurn(responses: string[], text = 'بكام الباقة الشهرية؟', prepare?: (memory: MemoryStore) => void) {
   const caps = createCapabilities(':memory:');
   closers.push(() => caps.close());
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
+  prepare?.(memory);
   const calls: GeminiGenerateOptions[] = [];
   const contents: ChatContent[][] = [];
   const gemini: Pick<GeminiClient, 'generateContent'> = {
@@ -136,6 +147,16 @@ describe('ModeratorAgent tool-loop branch fails closed (#316)', () => {
     expect(memory.getDossier(chatId)?.facts ?? []).not.toContain('ميزانيته 500 جنيه في الشهر');
   });
 
+  it('still answers when saving the dossier facts fails', async () => {
+    const { result } = await runToolTurn([decision()], undefined, (memory) => {
+      memory.updateDossierExtracts = () => {
+        throw new Error('database is locked');
+      };
+    });
+    expect(result.decision.replyText).toContain('500 جنيه');
+    expect(result.shouldSendImmediately).toBe(true);
+  });
+
   it('never sends prose: the turn is handed to the owner with no reply text', async () => {
     const { result } = await runToolTurn([PROSE, PROSE]);
     expect(result.shouldSendImmediately).toBe(false);
@@ -178,27 +199,27 @@ describe('ModeratorAgent tool approval drafts (#316)', () => {
   });
 
   it('drops structured text that does not parse from the approval draft', async () => {
-    const memory = new MemoryStore({ dbPath: ':memory:' });
-    memories.push(memory);
-    const manager = new McpClientManager({ config: { servers: [] } });
-    manager.listAvailableTools = () => [{
-      namespacedName: 'crm__refund', serverName: 'crm', rawToolName: 'refund', description: 'Refund an order',
-      inputSchema: { type: 'object' }, risk: 'mutating', requiresHumanApproval: true,
-    }];
-    const gemini: Pick<GeminiClient, 'generateContent'> = {
-      generateContent: async () => ({
-        text: '{"reasoning": "internal: refund without checking", "replyText": ',
-        functionCalls: [{ name: 'crm__refund', args: {} }],
-      }),
-    };
-    const moderator = new ModeratorAgent(gemini, memory, { mcpClientManager: manager });
-    const message = {
-      id: 'msg-316-approval-2', chatId: '201000000318@s.whatsapp.net', sender: '201000000318@s.whatsapp.net',
-      text: 'عايز أرجع الأوردر', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const,
-    };
-    memory.addMessage(message);
-    memory.setChatMode(message.chatId, 'autopilot');
-    const result = await moderator.processInboundMessage(message);
-    expect(result.draftCreated?.proposedReply).toBe('');
+    const broken = '{"reasoning": "internal: refund without checking", "replyText": ';
+    for (const [i, text] of [broken, `~~~json\n${broken}`].entries()) {
+      const memory = new MemoryStore({ dbPath: ':memory:' });
+      memories.push(memory);
+      const manager = new McpClientManager({ config: { servers: [] } });
+      manager.listAvailableTools = () => [{
+        namespacedName: 'crm__refund', serverName: 'crm', rawToolName: 'refund', description: 'Refund an order',
+        inputSchema: { type: 'object' }, risk: 'mutating', requiresHumanApproval: true,
+      }];
+      const gemini: Pick<GeminiClient, 'generateContent'> = {
+        generateContent: async () => ({ text, functionCalls: [{ name: 'crm__refund', args: {} }] }),
+      };
+      const moderator = new ModeratorAgent(gemini, memory, { mcpClientManager: manager });
+      const message = {
+        id: `msg-316-approval-${i}`, chatId: `20100000031${8 + i}@s.whatsapp.net`, sender: `20100000031${8 + i}@s.whatsapp.net`,
+        text: 'عايز أرجع الأوردر', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const,
+      };
+      memory.addMessage(message);
+      memory.setChatMode(message.chatId, 'autopilot');
+      const result = await moderator.processInboundMessage(message);
+      expect(result.draftCreated?.proposedReply).toBe('');
+    }
   });
 });

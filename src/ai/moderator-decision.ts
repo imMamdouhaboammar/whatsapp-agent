@@ -27,7 +27,7 @@ export const UNPARSEABLE_INTENT = 'unparseable_model_output';
 
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
-const ONE_FENCE = /^\s*```[\w-]*\s*([\s\S]*?)\s*```\s*$/;
+const FENCE_TAG = /^[\w-]*/;
 
 const isAction = (value: unknown): value is AutonomyAction => ACTIONS.some((action) => action === value);
 const isStage = (value: unknown): value is ContactStage => STAGES.some((stage) => stage === value);
@@ -42,9 +42,24 @@ function confidenceOf(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : 0;
 }
 
+/** True when the text opens with a ``` or ~~~ code fence. */
+export function startsWithFence(text: string): boolean {
+  const start = text.trimStart();
+  return start.startsWith('```') || start.startsWith('~~~');
+}
+
+/** Removes one ``` or ~~~ fence around the whole text, in one linear pass. */
+function stripFence(raw: string): string {
+  const text = raw.trim();
+  const fence = text.slice(0, 3);
+  if ((fence !== '```' && fence !== '~~~') || text.length < 6 || !text.endsWith(fence)) return raw;
+  const inner = text.slice(3, -3);
+  return inner.slice(FENCE_TAG.exec(inner)?.[0].length ?? 0).trim();
+}
+
 /** Strips one surrounding code fence and validates the result against the decision contract. */
 export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
-  const body = ONE_FENCE.exec(raw)?.[1] ?? raw;
+  const body = stripFence(raw);
   let value: unknown;
   try {
     value = JSON.parse(body);
