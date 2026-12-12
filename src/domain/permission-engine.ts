@@ -75,10 +75,8 @@ export function evaluatePermission(
 
   if (!matchingRule) {
     // The default is a ceiling like a rule's action: it never sends what the moderator chose to hold.
-    // A handoff or ignore with no rule still reaches the owner as a draft, as #317 holds unmatched intents.
-    const requested = decision.requestedAction === 'human' || decision.requestedAction === 'ignore'
-      ? 'draft'
-      : decision.requestedAction;
+    // A handoff with no rule still reaches the owner as a draft, as #317 holds unmatched intents.
+    const requested = decision.requestedAction === 'human' ? 'draft' : decision.requestedAction;
     const ceiling = applyModelCeiling(policy.defaultAction ?? 'human', requested);
     return {
       action: ceiling.action,

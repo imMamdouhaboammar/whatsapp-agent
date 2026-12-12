@@ -7,6 +7,7 @@ import type { PolicyConfig } from '../src/domain/types';
 // A saved policy whose default action is "reply" must not undo a draft the moderator's own
 // guardrails chose for an intent no rule covers.
 const CHAT = '201000000377@s.whatsapp.net';
+const DISCLOSURE_TEXT = 'معاك المساعد الآلي.';
 const REPLY_BY_DEFAULT: PolicyConfig = { version: 1, defaultAction: 'reply', minConfidence: 0.5, rules: [] };
 
 const memories: MemoryStore[] = [];
@@ -22,7 +23,10 @@ async function runTurn(replyText: string, action = 'reply', defaultAction: Polic
       text: JSON.stringify({ action, intent: 'other', replyText, reasoning: 'answer', confidence: 0.95 }),
     }),
   };
-  const moderator = new ModeratorAgent(gemini, memory, { policy: { ...REPLY_BY_DEFAULT, defaultAction } });
+  const moderator = new ModeratorAgent(gemini, memory, {
+    policy: { ...REPLY_BY_DEFAULT, defaultAction },
+    persona: { disclosure: { mode: 'first_message', text: DISCLOSURE_TEXT, identityQuestion: 'answer_honestly' } },
+  });
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: 'مين معايا؟', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);
   memory.setChatMode(CHAT, 'autopilot');
@@ -50,12 +54,18 @@ describe('a saved default of reply keeps guardrail drafts', () => {
     }
   });
 
-  it('keeps an unmatched turn in the owner\'s queue when the model asks to hand it off', async () => {
-    for (const [action, defaultAction] of [['human', 'draft'], ['ignore', 'draft'], ['human', 'reply']] as const) {
-      const result = await runTurn('أهلاً، أقدر أساعدك في إيه؟', action, defaultAction);
+  it('keeps an unmatched handoff in the owner\'s queue, with the disclosure on its text', async () => {
+    for (const defaultAction of ['draft', 'reply'] as const) {
+      const result = await runTurn('أهلاً، أقدر أساعدك في إيه؟', 'human', defaultAction);
       expect(result.decision.action).toBe('draft');
-      expect(result.draftCreated).toBeDefined();
+      expect(result.draftCreated?.proposedReply).toContain(DISCLOSURE_TEXT);
     }
+  });
+
+  it('saves no draft and no facts for a message the model ignores', async () => {
+    const result = await runTurn('', 'ignore');
+    expect(result.decision.action).toBe('ignore');
+    expect(result.draftCreated).toBeUndefined();
   });
 
   it('still sends an ordinary reply under that default', async () => {

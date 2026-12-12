@@ -760,11 +760,6 @@ ${message.text || message.transcription || `[${message.type}]`}
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
-    if (parsedDecision.replyText && (sendsText(parsedDecision.action) || parsedDecision.action === 'draft')) {
-      parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
-        firstReplyInChat: !history.some((entry) => entry.isFromMe)
-      });
-    }
 
     // 3. Evaluate through Deterministic Permission Policy
     const evalResult = evaluatePermission({...this.policy,minConfidence:Math.max(this.policy.minConfidence,this.persona.minConfidence)}, {
@@ -776,6 +771,13 @@ ${message.text || message.transcription || `[${message.type}]`}
 
     const finalAction: AutonomyAction = evalResult.action;
     parsedDecision.action = finalAction;
+
+    // The disclosure goes on every text the contact may read, including a handoff the policy kept as a draft.
+    if (parsedDecision.replyText && (sendsText(finalAction) || finalAction === 'draft')) {
+      parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
+        firstReplyInChat: !history.some((entry) => entry.isFromMe)
+      });
+    }
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).

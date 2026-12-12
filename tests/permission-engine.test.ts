@@ -65,11 +65,10 @@ describe('Permission Engine', () => {
     expect(evaluate('human', 'reply')).toMatchObject({ action: 'human', allowed: false });
   });
 
-  it('keeps an unmatched turn the model would hand off as a draft for the owner', () => {
+  it('keeps an unmatched turn the model hands off as a draft for the owner, and lets an ignore stand', () => {
     for (const defaultAction of ['reply', 'draft'] as const) {
-      for (const requestedAction of ['human', 'ignore'] as const) {
-        expect(evaluate(defaultAction, requestedAction).action).toBe('draft');
-      }
+      expect(evaluate(defaultAction, 'human').action).toBe('draft');
+      expect(evaluate(defaultAction, 'ignore')).toMatchObject({ action: 'ignore', allowed: false });
     }
   });
 
