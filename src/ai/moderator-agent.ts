@@ -785,7 +785,7 @@ ${message.text || message.transcription || `[${message.type}]`}
     // #320: a price, a discount or a promise that nothing in this turn backs up waits for the owner.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
-    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText, inboundText) : [];
+    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText) : [];
     if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} not backed by anything in this turn]`.trim();
       if (sendsText(finalAction)) finalAction = 'draft';

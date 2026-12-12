@@ -32,6 +32,11 @@ describe('extractCommercialClaims (#318)', () => {
     ['The price is 5000', ['amount:5000']],
     ['it costs 5000', ['amount:5000']],
     ['That will be 300 pounds', ['amount:300']],
+    ['That will be 300', ['amount:300']],
+    ['it\'ll cost you 300', ['amount:300']],
+    ['it\'s 50 pounds', ['amount:50']],
+    ['هتبقى 4500 بدل 5000', ['amount:4500', 'amount:5000']],
+    ['عملتلك خصم خاص وبقت 4000 بس', ['amount:4000']],
     ['€50 per month', ['amount:50']],
     ['£50 per month', ['amount:50']],
     ['50 euros a month', ['amount:50']],
@@ -53,6 +58,12 @@ describe('verifyCommercialClaims (#318)', () => {
     const found = extractCommercialClaims('الباقة الذهبية ليك بـ 3000 جنيه بس بخصم 40%');
     const unverified = verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }], percents: [] });
     expect(unverified.map((c) => c.text)).toEqual(['3000 جنيه', '40%']);
+  });
+
+  it('reads "pounds" as no currency, so either Egyptian or British pounds can back it', () => {
+    const found = extractCommercialClaims("it's 50 pounds");
+    expect(found[0]?.currency).toBeUndefined();
+    expect(verifyCommercialClaims(found, { amounts: [{ value: 50, currency: 'GBP' }], percents: [] })).toEqual([]);
   });
 
   it('rejects a matching number in another currency', () => {

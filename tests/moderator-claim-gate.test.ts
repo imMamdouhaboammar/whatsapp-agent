@@ -44,10 +44,15 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     expect(result.decision.reasoning).toContain('مجاني');
   });
 
-  it('sends a reply that only repeats the customer\'s own number', async () => {
+  it('holds a reply that restates the customer\'s budget, since a budget backs no price', async () => {
     const result = await runTurn('تمام، ميزانية 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5000');
-    expect(result.decision.action).toBe('reply');
-    expect(result.shouldSendImmediately).toBe(true);
+    expect(result.decision.action).toBe('draft');
+    expect(result.decision.reasoning).toContain('5000 جنيه');
+  });
+
+  it('sends a reply whose only percentage is "100%" used as "fully"', async () => {
+    expect((await runTurn('أيوه أصلي 100%', 'المنتج أصلي؟')).decision.action).toBe('reply');
+    expect((await runTurn('تمام، خصم 100% على التوصيل', 'التوصيل بكام؟')).decision.action).toBe('draft');
   });
 
   it('holds a reply that agrees to a price or a discount the customer proposed', async () => {
@@ -74,11 +79,15 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     }
   });
 
-  it('sends a reply that repeats a budget the customer wrote with a multiplier', async () => {
-    expect((await runTurn('ميزانيتك 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5 آلاف')).decision.action).toBe('reply');
-    expect((await runTurn('Your budget of 300 USD covers the basic plan', 'my budget is around 300 dollars')).decision.action).toBe('reply');
-    expect((await runTurn('Your budget of 300 USD covers the basic plan', "I've got 300 dollars")).decision.action).toBe('reply');
-    expect((await runTurn('With your budget of $5000 we have three options', 'my budget is $5000')).decision.action).toBe('reply');
+  it('holds a reply that repeats a budget the customer wrote, in any wording', async () => {
+    const cases: Array<[string, string]> = [
+      ['ميزانيتي 5 آلاف', 'ميزانيتك 5000 جنيه تكفي الباقة الأساسية'],
+      ['my budget is around 300 dollars', 'Your budget of 300 USD covers the basic plan'],
+      ['ميزانيتي 5000 جنيه، ينفع الباقة الكاملة؟', 'تمام، ميزانيتك 5000 جنيه تنفع للباقة الكاملة'],
+    ];
+    for (const [inbound, reply] of cases) {
+      expect((await runTurn(reply, inbound)).decision.action).toBe('draft');
+    }
   });
 
   it('checks the model\'s words, not the owner\'s disclosure line', async () => {
@@ -183,6 +192,18 @@ describe('extractCommitments (#320)', () => {
     ['Yes, free!', ['free']],
     ['بنقدم ضمانات على كل المنتجات', ['guarantee']],
     ['البرنامج يضمنلك نتيجة', ['guarantee']],
+    ['البرنامج بيضمن لك نتيجة', ['guarantee']],
+    ['Delivery will be free for your order', ['free']],
+    ['shipping\'s free', ['free']],
+    ['it’s free', ['free']],
+    ['التوصيل بدون مصاريف', ['free']],
+    ['من غير أي رسوم', ['free']],
+    ['without any extra charge', ['free']],
+    ['this one is on the house', ['free']],
+    ['التوصيل علينا', ['free']],
+    ['Order now and you\'ll have it today', ['same_day']],
+    ['it will reach you today', ['same_day']],
+    ['we\'ll dispatch it today', ['same_day']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
