@@ -366,6 +366,9 @@ export class CeoCommandHandler {
       const peer = match?.chatId === message.chatId ? undefined : match;
       waitingOnMemberId = peer?.id ?? null;
       badge = `🔗 منتظر زميل (${peer?.name ?? classified.peerNameOrRole ?? 'غير محدد'})`;
+    } else if (thread.checkInSentAt !== null) {
+      // #303: an answer to the check-in that names no new time keeps the missed task followed up.
+      nextNudgeAt = now + (this.deps.store.getSettings().nudgeIntervalsMinutes[0] ?? 180) * 60_000;
     }
 
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.chatId, {
@@ -377,6 +380,7 @@ export class CeoCommandHandler {
       blockerReason: classified.blockerReason,
       waitingOnMemberId,
       lastEmployeeReplyAt: now,
+      checkInSentAt: null,
     }, now);
 
     const notifyText = `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${message.text.trim()}"`;

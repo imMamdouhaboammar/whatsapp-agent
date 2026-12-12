@@ -27,6 +27,17 @@ interface ExecutiveCatalog {
   nudge2: string;
   nudge3: string;
   escalation: string;
+  /** #303: the headline when an agreed time passed and the private check-in had no answer. */
+  escalationMissedCommitment: string;
+  /** #303: the headline when agreed times keep passing, after the private check-ins are used up. */
+  escalationRepeatedMisses: string;
+  /** #303: the one private question after a missed commitment, before the CEO hears of it. */
+  checkIn: string;
+  briefLastReply: string;
+  briefNoReply: string;
+  briefBlocker: string;
+  briefNeeded: string;
+  briefDraftsOnly: string;
   digestTitle: string;
   digestDone: string;
   digestBlocked: string;
@@ -40,8 +51,16 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     fallbackName: 'يا بطل',
     nudge1: 'أهلاً {name}، طمني وصلت لإيه في "{task}"؟',
     nudge2: 'مساء الخير {name}، محتاجين تحديث سريع على "{task}" عشان ميعاد التسليم. فيه حاجة معطلاك؟',
-    nudge3: 'تنبيه أخير {name}: لو مفيش تحديث على "{task}" خلال الساعة الجاية، هضطر أرفع الحالة للـ CEO عشان نرتب بديل.',
-    escalation: '🚨 تصعيد متابعة: {label} ماردش بعد {count} محاولات بخصوص "{task}".',
+    nudge3: 'أهلاً {name}، فيه حاجة معطلاك في "{task}"؟ رد بـ "أيوه" أو "لا"، ولو محتاج وقت زيادة قولي الميعاد الجديد.',
+    escalation: '🚨 تصعيد متابعة: اتبعت {count} تذكيرات لـ {label} بخصوص "{task}".',
+    escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، ميعاد "{task}" المتفق عليه كان الساعة {eta} وعدى. فيه سؤال خاص اتجهز الساعة {checkIn} ومفيش رد لسه.',
+    checkIn: 'أهلاً {name}، ميعاد "{task}" كان الساعة {eta}. ماشي تمام ولا محتاج ميعاد جديد؟',
+    briefLastReply: 'آخر رد: {time}',
+    briefNoReply: 'مفيش رد من وقت ما المهمة اتبعتت الساعة {time}',
+    briefBlocker: 'العائق اللي اتذكر: {reason}',
+    briefNeeded: 'محتاج قرارك: مد الميعاد، أو تواصل مباشر، أو تحويل المهمة لحد تاني.',
+    escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، ميعاد "{task}" المتفق عليه عدى {count} مرات، وآخر ميعاد كان {eta}.',
+    briefDraftsOnly: 'الرسايل للموظف كانت مسودات مستنية الموافقة في الداشبورد، فممكن ميكونش شافها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
     digestDone: '✅ تم إنجازه ({count}):',
     digestBlocked: '⚠️ متأخر / محتاج قرارك ({count}):',
@@ -53,8 +72,16 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     fallbackName: 'يا الغالي',
     nudge1: 'هلا {name}، وش آخر الأخبار في "{task}"؟',
     nudge2: 'مساء الخير {name}، نحتاج تحديث سريع على "{task}" عشان موعد التسليم. فيه شي معطلك؟',
-    nudge3: 'تنبيه أخير {name}: إذا ما وصلنا تحديث على "{task}" خلال الساعة الجاية، بنرفع الموضوع للمدير التنفيذي عشان نرتب البديل.',
-    escalation: '🚨 تصعيد متابعة: {label} ما رد بعد {count} محاولات بخصوص "{task}".',
+    nudge3: 'هلا {name}، فيه شي معطلك في "{task}"؟ رد بـ "إيه" أو "لا"، وإذا تحتاج وقت زيادة عطني الموعد الجديد.',
+    escalation: '🚨 تصعيد متابعة: انرسل {count} تذكيرات لـ {label} بخصوص "{task}".',
+    escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، موعد "{task}" المتفق عليه كان الساعة {eta} وفات. فيه سؤال خاص تجهز الساعة {checkIn} وما وصل رد للحين.',
+    checkIn: 'هلا {name}، موعد "{task}" كان الساعة {eta}. كل شي تمام ولا تحتاج موعد جديد؟',
+    briefLastReply: 'آخر رد: {time}',
+    briefNoReply: 'ما فيه رد من وقت إرسال المهمة الساعة {time}',
+    briefBlocker: 'العائق المذكور: {reason}',
+    briefNeeded: 'نحتاج قرارك: تمديد الموعد، أو تواصل مباشر، أو تحويل المهمة لشخص ثاني.',
+    escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، موعد "{task}" المتفق عليه فات {count} مرات، وآخر موعد كان {eta}.',
+    briefDraftsOnly: 'الرسائل للموظف كانت مسودات تنتظر الموافقة في لوحة التحكم، فيمكن ما شافها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
     digestDone: '✅ تم إنجازه ({count}):',
     digestBlocked: '⚠️ متأخر أو يحتاج قرارك ({count}):',
@@ -66,8 +93,16 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     fallbackName: 'زميلنا',
     nudge1: 'مرحبًا {name}، ما آخر المستجدات في "{task}"؟',
     nudge2: 'مساء الخير {name}، نحتاج إلى تحديث سريع بشأن "{task}" قبل موعد التسليم. هل هناك ما يعيقك؟',
-    nudge3: 'تنبيه أخير {name}: إذا لم يصلنا تحديث بشأن "{task}" خلال الساعة القادمة، سنرفع الأمر إلى المدير التنفيذي لترتيب بديل.',
-    escalation: '🚨 تصعيد متابعة: لم يرد {label} بعد {count} محاولات بشأن "{task}".',
+    nudge3: 'مرحبًا {name}، هل هناك ما يعيقك في "{task}"؟ يكفي الرد بنعم أو لا، وإذا احتجت وقتًا إضافيًا فأخبرني بالموعد الجديد.',
+    escalation: '🚨 تصعيد متابعة: أُرسلت {count} تذكيرات إلى {label} بشأن "{task}".',
+    escalationMissedCommitment: '🚨 تصعيد متابعة: {label}، الموعد المتفق عليه لـ "{task}" كان الساعة {eta} وقد مضى. جُهّز سؤال خاص الساعة {checkIn} ولم يصل رد حتى الآن.',
+    checkIn: 'مرحبًا {name}، كان موعد "{task}" الساعة {eta}. هل كل شيء على ما يرام أم تحتاج إلى موعد جديد؟',
+    briefLastReply: 'آخر رد: {time}',
+    briefNoReply: 'لا رد منذ إرسال المهمة الساعة {time}',
+    briefBlocker: 'العائق المذكور: {reason}',
+    briefNeeded: 'المطلوب منك: تمديد الموعد، أو تواصل مباشر، أو إسناد المهمة لشخص آخر.',
+    escalationRepeatedMisses: '🚨 تصعيد متابعة: {label}، مضى الموعد المتفق عليه لـ "{task}" {count} مرات، وكان آخر موعد {eta}.',
+    briefDraftsOnly: 'كانت الرسائل إلى الموظف مسودات تنتظر الموافقة في لوحة التحكم، فقد لا يكون اطلع عليها.',
     digestTitle: '📊 ملخص المتابعة اليومي ({time}):',
     digestDone: '✅ تم إنجازه ({count}):',
     digestBlocked: '⚠️ متأخر أو بانتظار قرارك ({count}):',
@@ -79,8 +114,16 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     fallbackName: 'team',
     nudge1: 'Hi {name}, how is "{task}" going?',
     nudge2: 'Hi {name}, could you send a quick update on "{task}" before the deadline? Is anything blocking you?',
-    nudge3: 'Final reminder, {name}: if there is no update on "{task}" within the next hour, I will raise it with the CEO so we can arrange cover.',
-    escalation: '🚨 Follow-up escalation: {label} has not replied after {count} reminders about "{task}".',
+    nudge3: 'Hi {name}, is anything blocking "{task}"? A yes or no is enough, and if you need more time, tell me the new time.',
+    escalation: '🚨 Follow-up escalation: {count} reminders sent to {label} about "{task}".',
+    escalationMissedCommitment: '🚨 Follow-up escalation: {label} agreed to finish "{task}" by {eta}, and that time has passed. A private check-in prepared at {checkIn} has no answer yet.',
+    checkIn: 'Hi {name}, "{task}" was due at {eta}. Is it on track, or do you need a new time?',
+    briefLastReply: 'Last reply: {time}',
+    briefNoReply: 'No reply since the task was sent at {time}',
+    briefBlocker: 'Reported blocker: {reason}',
+    briefNeeded: 'Needed from you: extend the deadline, contact them directly, or reassign the task.',
+    escalationRepeatedMisses: '🚨 Follow-up escalation: {label} has missed the agreed time for "{task}" {count} times; the latest was {eta}.',
+    briefDraftsOnly: 'Messages to the employee were drafts waiting for approval on the dashboard, so they may not have seen them.',
     digestTitle: '📊 Daily follow-up summary ({time}):',
     digestDone: '✅ Done ({count}):',
     digestBlocked: '⚠️ Late or needs your decision ({count}):',
@@ -138,9 +181,24 @@ export function validateTemplateOverrides(input: unknown):
   return { ok: true, overrides };
 }
 
+export interface EscalationFacts {
+  label: string;
+  count: number;
+  task: string;
+  sentAt: string;
+  lastReplyAt: string | null;
+  blocker: string | null;
+  /** checkInAt when a private check-in had no answer; otherwise the agreed times kept passing. */
+  missedCommitment?: { eta: string; misses: number; checkInAt?: string };
+  /** Messages to the employee were only drafted (approval mode). */
+  draftsOnly: boolean;
+}
+
 export interface ExecutiveMessages {
   nudge(input: { nudgeNumber: number; employeeName: string | null; task: string }): string;
-  escalation(input: { label: string; count: number; task: string }): string;
+  checkIn(input: { employeeName: string | null; task: string; eta: string }): string;
+  /** A brief built only from the thread record; times are wall-clock in the workspace zone. */
+  escalation(input: EscalationFacts): string;
   digest(input: { time: string; done: string[]; blocked: string[]; waiting: string[] }): string;
   conflictLabel: string;
 }
@@ -157,8 +215,22 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
       const key: OverridableTemplateKey = nudgeNumber <= 1 ? 'nudge1' : nudgeNumber === 2 ? 'nudge2' : 'nudge3';
       return renderTemplate(template(key), { name: employeeName || catalog.fallbackName, task });
     },
-    escalation({ label, count, task }) {
-      return renderTemplate(template('escalation'), { label, count, task });
+    checkIn({ employeeName, task, eta }) {
+      return renderTemplate(catalog.checkIn, { name: employeeName || catalog.fallbackName, task, eta });
+    },
+    escalation({ label, count, task, sentAt, lastReplyAt, blocker, missedCommitment, draftsOnly }) {
+      const headline = !missedCommitment
+        ? renderTemplate(template('escalation'), { label, count, task })
+        : missedCommitment.checkInAt
+          ? renderTemplate(catalog.escalationMissedCommitment, { label, task, eta: missedCommitment.eta, checkIn: missedCommitment.checkInAt })
+          : renderTemplate(catalog.escalationRepeatedMisses, { label, task, eta: missedCommitment.eta, count: missedCommitment.misses });
+      return [
+        headline,
+        lastReplyAt ? renderTemplate(catalog.briefLastReply, { time: lastReplyAt }) : renderTemplate(catalog.briefNoReply, { time: sentAt }),
+        ...(blocker ? [renderTemplate(catalog.briefBlocker, { reason: blocker })] : []),
+        ...(draftsOnly ? [catalog.briefDraftsOnly] : []),
+        catalog.briefNeeded
+      ].join('\n');
     },
     digest({ time, done, blocked, waiting }) {
       return [

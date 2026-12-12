@@ -2,9 +2,9 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import { saveExecutiveDraft } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
-import type { CeoExecutiveSettingsStore } from './ceo-settings';
+import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread, ExecutiveExecutionMode } from './ceo-settings';
 import { zonedSlot } from '../../../domain/zoned-time';
-import { executiveMessages } from './message-templates';
+import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -19,6 +19,11 @@ export interface FollowUpAutopilotDeps {
 export const MAX_DIGEST_ATTEMPTS_PER_SLOT = 3;
 /** A nudge that could not be delivered is retried after this delay without counting as a nudge. */
 export const NUDGE_RETRY_BACKOFF_MINUTES = 15;
+/** After a missed commitment, how long the private check-in waits for an answer before the CEO is told. */
+export const CHECK_IN_WINDOW_MINUTES = 60;
+/** #303: missed agreed times that get a private check-in; the next miss goes to the CEO. */
+export const MAX_PRIVATE_CHECK_INS = 2;
+const REACHABLE_STEP_MINUTES = 5;
 
 function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number): boolean {
   if (quietStart === quietEnd) return false;
@@ -32,6 +37,29 @@ function isInsideWorkingHours(hour: number, workStart: number, workEnd: number):
   if (workStart === workEnd) return true;
   if (workStart < workEnd) return hour >= workStart && hour < workEnd;
   return hour >= workStart || hour < workEnd;
+}
+
+/**
+ * True once the employee could have answered for `needed` minutes since `fromMs`: time outside
+ * quiet hours and inside their working hours. Unreachable hours are skipped whole.
+ */
+function reachableFor(
+  needed: number, fromMs: number, toMs: number, timeZone: string | null,
+  quiet: { start: number; end: number }, work: { start: number; end: number } | undefined,
+): boolean {
+  let minutes = 0;
+  let at = fromMs;
+  while (at < toMs) {
+    const { hour, minute } = zonedSlot(at, timeZone);
+    const reachable = !isInsideQuietHours(hour, quiet.start, quiet.end) && (!work || isInsideWorkingHours(hour, work.start, work.end));
+    const next = at - (at % 60_000) + (reachable ? REACHABLE_STEP_MINUTES : 60 - minute) * 60_000;
+    if (reachable) {
+      minutes += (Math.min(next, toMs) - at) / 60_000;
+      if (minutes >= needed) return true;
+    }
+    at = next;
+  }
+  return false;
 }
 
 export class FollowUpAutopilot {
@@ -86,63 +114,64 @@ export class FollowUpAutopilot {
               continue;
             }
 
-            const etaDue = thread.state === 'eta_committed' && thread.etaAt !== null && nowMs >= thread.etaAt + 30 * 60_000;
+            if (thread.checkInSentAt !== null) {
+              const windowPassed = reachableFor(
+                CHECK_IN_WINDOW_MINUTES, thread.checkInSentAt, nowMs, settings.timeZone,
+                { start: settings.quietStartHour, end: settings.quietEndHour },
+                rosterMember ? { start: rosterMember.workStartHour, end: rosterMember.workEndHour } : undefined,
+              );
+              if (!windowPassed) continue;
+              await this.escalate(thread, { kind: 'check_in_unanswered' }, messages, settings, nowMs);
+              escalated++;
+              continue;
+            }
+
             const nudgeDue = thread.nextNudgeAt !== null && nowMs >= thread.nextNudgeAt;
-            if (!etaDue && !nudgeDue) continue;
+            if (!nudgeDue) continue;
+
+            // The reply handler schedules the next look half an hour after an agreed time.
+            if (thread.state === 'eta_committed' && thread.etaAt !== null) {
+              if (thread.missedCommitments >= MAX_PRIVATE_CHECK_INS) {
+                await this.escalate(thread, { kind: 'repeated_misses', misses: thread.missedCommitments + 1 }, messages, settings, nowMs);
+                escalated++;
+                continue;
+              }
+              // #303: a missed commitment gets one private question before the CEO hears of it.
+              const delivered = await this.deliverToEmployee(
+                thread,
+                messages.checkIn({ employeeName: thread.employeeName, task: thread.taskSummary, eta: zonedSlot(thread.etaAt, settings.timeZone).hhmm }),
+                { kind: 'check_in', etaAt: thread.etaAt },
+                settings.executionMode, nowMs,
+              );
+              if (!delivered) continue;
+              this.deps.store.updateFollowUpThreadState(thread.chatId, {
+                checkInSentAt: nowMs,
+                missedCommitments: thread.missedCommitments + 1,
+                nextNudgeAt: null,
+                deliveryFailureCount: 0,
+                lastDeliveryError: null,
+              }, nowMs);
+              this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+              continue;
+            }
 
             const intervals = settings.nudgeIntervalsMinutes;
             if (thread.nudgeCount >= intervals.length) {
-              this.deps.store.updateFollowUpThreadState(thread.chatId, {
-                state: 'escalated',
-                nextNudgeAt: null,
-              }, nowMs);
-              const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : thread.chatId;
-              await this.deps.sendDirectMessage(
-                thread.ceoChatId,
-                messages.escalation({ label, count: thread.nudgeCount, task: thread.taskSummary }),
-                `escalation:${thread.chatId}:${thread.taskKey}`
-              ).catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
+              await this.escalate(thread, { kind: 'nudges_exhausted' }, messages, settings, nowMs);
               escalated++;
               continue;
             }
 
             const nextNudgeNumber = thread.nudgeCount + 1;
-            const nudgeText = messages.nudge({
-              nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary
-            });
             const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
-
-            if (settings.executionMode === 'approval') {
-              saveExecutiveDraft(this.deps, {
-                id: `autopilot_nudge_${crypto.randomUUID()}`,
-                chatId: thread.chatId,
-                incomingMessageId: `autopilot_${nowMs}`,
-                incomingText: `[متابعة تلقائية #${nextNudgeNumber}]: ${thread.taskSummary}`,
-                proposedReply: nudgeText,
-                reasoning: `متابعة تلقائية مجدولة (#${nextNudgeNumber}) لـ ${thread.employeeName ?? thread.chatId}`,
-                confidence: 0.95,
-                createdAt: nowMs,
-              });
-            } else {
-              try {
-                await this.deps.sendDirectMessage(thread.chatId, nudgeText, `nudge:${thread.chatId}:${thread.taskKey}:${nextNudgeNumber}`);
-              } catch (err: unknown) {
-                // WA-AUDIT-03: an undelivered nudge keeps the thread due and never counts toward escalation.
-                const failures = thread.deliveryFailureCount + 1;
-                const lastDeliveryError = describeError(err);
-                this.deps.store.updateFollowUpThreadState(thread.chatId, {
-                  deliveryFailureCount: failures,
-                  lastDeliveryError,
-                  nextNudgeAt: nowMs + NUDGE_RETRY_BACKOFF_MINUTES * 60_000,
-                }, nowMs);
-                logEvent('warn', 'executive_nudge_failed', { nudge: nextNudgeNumber, failures, error: lastDeliveryError });
-                this.deps.publishSse('message_delivery_failed', {
-                  chatId: thread.chatId, reason: 'executive_nudge_failed', nudge: nextNudgeNumber, failures,
-                });
-                this.deps.publishSse('chat_updated', { chatId: thread.chatId });
-                continue;
-              }
-            }
+            const delivered = await this.deliverToEmployee(
+              thread,
+              messages.nudge({ nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary }),
+              { kind: 'nudge', number: nextNudgeNumber },
+              settings.executionMode, nowMs,
+            );
+            // WA-AUDIT-03: an undelivered nudge keeps the thread due and never counts toward escalation.
+            if (!delivered) continue;
 
             this.deps.store.updateFollowUpThreadState(thread.chatId, {
               nudgeCount: nextNudgeNumber,
@@ -162,6 +191,85 @@ export class FollowUpAutopilot {
     } finally {
       this.isTicking = false;
     }
+  }
+
+  /** Sends a private message to the employee, or drafts it in approval mode. False when the send failed. */
+  private async deliverToEmployee(
+    thread: CeoFollowUpThread,
+    text: string,
+    step: { kind: 'nudge'; number: number } | { kind: 'check_in'; etaAt: number },
+    executionMode: ExecutiveExecutionMode,
+    nowMs: number,
+  ): Promise<boolean> {
+    const label = step.kind === 'nudge' ? `متابعة تلقائية #${step.number}` : 'سؤال بعد فوات الميعاد';
+    if (executionMode === 'approval') {
+      saveExecutiveDraft(this.deps, {
+        id: `autopilot_${step.kind}_${crypto.randomUUID()}`,
+        chatId: thread.chatId,
+        incomingMessageId: `autopilot_${nowMs}`,
+        incomingText: `[${label}]: ${thread.taskSummary}`,
+        proposedReply: text,
+        reasoning: `${label} لـ ${thread.employeeName ?? thread.chatId}`,
+        confidence: 0.95,
+        createdAt: nowMs,
+      });
+      return true;
+    }
+    const logicalId = step.kind === 'nudge'
+      ? `nudge:${thread.chatId}:${thread.taskKey}:${step.number}`
+      : `check_in:${thread.chatId}:${thread.taskKey}:${step.etaAt}`;
+    try {
+      await this.deps.sendDirectMessage(thread.chatId, text, logicalId);
+      return true;
+    } catch (err: unknown) {
+      const failures = thread.deliveryFailureCount + 1;
+      const lastDeliveryError = describeError(err);
+      this.deps.store.updateFollowUpThreadState(thread.chatId, {
+        deliveryFailureCount: failures,
+        lastDeliveryError,
+        nextNudgeAt: nowMs + NUDGE_RETRY_BACKOFF_MINUTES * 60_000,
+      }, nowMs);
+      const detail = step.kind === 'nudge'
+        ? { reason: 'executive_nudge_failed', nudge: step.number }
+        : { reason: 'executive_check_in_failed' };
+      logEvent('warn', detail.reason, { ...detail, failures, error: lastDeliveryError });
+      this.deps.publishSse('message_delivery_failed', { chatId: thread.chatId, ...detail, failures });
+      this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+      return false;
+    }
+  }
+
+  /** #303: tells the CEO only what the thread record shows, with wall-clock times in the workspace zone. */
+  private async escalate(
+    thread: CeoFollowUpThread,
+    cause: { kind: 'nudges_exhausted' } | { kind: 'check_in_unanswered' } | { kind: 'repeated_misses'; misses: number },
+    messages: ExecutiveMessages,
+    settings: CeoExecutiveSettings,
+    nowMs: number,
+  ): Promise<void> {
+    this.deps.store.updateFollowUpThreadState(thread.chatId, { state: 'escalated', nextNudgeAt: null }, nowMs);
+    const today = zonedSlot(nowMs, settings.timeZone).dateKey;
+    const clock = (ms: number) => {
+      const slot = zonedSlot(ms, settings.timeZone);
+      return slot.dateKey === today ? slot.hhmm : `${slot.dateKey} ${slot.hhmm}`;
+    };
+    const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : thread.chatId;
+    const brief = messages.escalation({
+      label,
+      count: thread.nudgeCount,
+      task: thread.taskSummary,
+      sentAt: clock(thread.createdAt),
+      lastReplyAt: thread.lastEmployeeReplyAt === null ? null : clock(thread.lastEmployeeReplyAt),
+      blocker: thread.blockerReason,
+      missedCommitment: cause.kind === 'nudges_exhausted' || thread.etaAt === null ? undefined : {
+        eta: clock(thread.etaAt),
+        misses: cause.kind === 'repeated_misses' ? cause.misses : thread.missedCommitments,
+        checkInAt: cause.kind === 'check_in_unanswered' && thread.checkInSentAt !== null ? clock(thread.checkInSentAt) : undefined,
+      },
+      draftsOnly: settings.executionMode === 'approval',
+    });
+    await this.deps.sendDirectMessage(thread.ceoChatId, brief, `escalation:${thread.chatId}:${thread.taskKey}`)
+      .catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
   }
 
   private async maybeSendDailyDigest(nowMs: number): Promise<boolean> {
