@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
 import { SessionOwnership } from '../transport/session-ownership';
+import { DataDirectoryUse } from './data-directory-use';
 import { openReadOnlyDatabase } from './sqlite/datastore';
 import { collectSchemaStatus } from './sqlite/db-status';
 import {
@@ -466,7 +467,15 @@ export function restoreBackup(options: {
   }
 
   mkdirSync(dataDir, { recursive: true });
-  const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+  // No runtime may have the stores open while files land under it, connected to WhatsApp or not.
+  const use = DataDirectoryUse.takeOver(dataDir);
+  let ownership: SessionOwnership;
+  try {
+    ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+  } catch (error) {
+    use.release();
+    throw error;
+  }
   const written: string[] = [];
   try {
     refuseOccupied();
@@ -491,6 +500,7 @@ export function restoreBackup(options: {
     throw error;
   } finally {
     ownership.release();
+    use.release();
   }
   return { files: manifest.entries.length, manifest, uncheckedStores: [...new Set(uncheckedStores)].toSorted() };
 }

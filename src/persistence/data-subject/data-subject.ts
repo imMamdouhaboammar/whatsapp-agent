@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { SessionOwnership } from '../../transport/session-ownership';
+import { DataDirectoryUse } from '../data-directory-use';
 import { openDatabase, openReadOnlyDatabase } from '../sqlite/datastore';
 import { DATA_DIRECTORIES, DATA_FILE_IDS, type DataFileId, dataFileSpec, existingDataFilePath } from '../sqlite/data-files';
 import { runMigrations } from '../sqlite/migrations';
@@ -49,6 +50,11 @@ export interface ContactExport {
   readonly tables: Record<string, Record<string, ExportedRow[]>>;
   /** The contact's lines from brand-wide documents, by where they were found. */
   readonly files: Record<string, readonly string[]>;
+  /**
+   * Records another contact also links to (an order two customers mention), with only the columns
+   * that may hold this contact's words: an erasure clears them. By data file, then by table.
+   */
+  readonly shared: Record<string, Record<string, ExportedRow[]>>;
   /** Names of the contact's WhatsApp session key files; their contents are keys and stay out. */
   readonly sessionFiles: readonly string[];
   /** `file/table` for tables this build does not know, so a reader can check them by hand. */
@@ -256,6 +262,12 @@ function sessionTokens(contact: ContactKeys): Set<string> {
   return tokens;
 }
 
+/**
+ * Baileys names a per-contact key file `<kind>-<address>.json`. Only these kinds hold a contact's
+ * keys; pre-keys and app state are the account's own, whatever number their id happens to be.
+ */
+const PER_CONTACT_SESSION_FILES = ['session-', 'device-list-', 'lid-mapping-', 'sender-key-'];
+
 function sessionFilesOf(dataDir: string, contact: ContactKeys): string[] {
   const dir = join(dataDir, DATA_DIRECTORIES.session.dir);
   if (!existsSync(dir)) return [];
@@ -263,7 +275,12 @@ function sessionFilesOf(dataDir: string, contact: ContactKeys): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name !== SESSION_GUARD)
     .map((entry) => entry.name)
-    .filter((name) => name.split(/[-_.]/).some((part) => tokens.has(part)))
+    .filter((name) => {
+      const kind = PER_CONTACT_SESSION_FILES.find((prefix) => name.startsWith(prefix) && !name.startsWith(`${prefix}memory-`));
+      if (!kind) return false;
+      const address = name.slice(kind.length).replace(/\.json$/, '');
+      return address.split(/[._:@-]+/).some((part) => tokens.has(part));
+    })
     .toSorted();
 }
 
@@ -357,11 +374,22 @@ function rowsByRowid(db: Database, table: string, rowids: readonly number[]): Ex
   return rows;
 }
 
+function columnsByRowid(db: Database, table: string, columns: readonly string[], rowids: readonly number[]): ExportedRow[] {
+  const list = columns.map((column) => `"${column}"`).join(', ');
+  const rows: ExportedRow[] = [];
+  for (let start = 0; start < rowids.length; start += ROWS_PER_STATEMENT) {
+    const chunk = rowids.slice(start, start + ROWS_PER_STATEMENT);
+    rows.push(...db.query<ExportedRow, number[]>(`SELECT ${list} FROM "${table}" WHERE rowid IN (${placeholders(chunk)})`).all(...chunk));
+  }
+  return rows;
+}
+
 export function exportContact(options: { dataDir: string; phone: string; now?: number }): ContactExport {
   const { dataDir } = options;
   const contact = resolveContactKeys(dataDir, options.phone);
   const keySet = new Set(contact.keys);
   const tables: Record<string, Record<string, ExportedRow[]>> = {};
+  const shared: Record<string, Record<string, ExportedRow[]>> = {};
   const files: Record<string, readonly string[]> = {};
   const unclassified: string[] = [];
   for (const file of existingDataFiles(dataDir)) {
@@ -375,6 +403,9 @@ export function exportContact(options: { dataDir: string; phone: string; now?: n
       const byTable: Record<string, ExportedRow[]> = {};
       for (const { table, rowids } of plan.tables) byTable[table] = rowsByRowid(db, table, rowids);
       if (Object.keys(byTable).length > 0) tables[file.name] = byTable;
+      const sharedByTable: Record<string, ExportedRow[]> = {};
+      for (const { table, columns, rowids } of plan.cleared) sharedByTable[table] = columnsByRowid(db, table, columns, rowids);
+      if (Object.keys(sharedByTable).length > 0) shared[file.name] = sharedByTable;
       for (const { table, rows } of plan.notebooks) {
         for (const row of rows) files[`${file.name}/${table}#${row.rowid}`] = scrubNotebook(row.text, keySet).removed;
       }
@@ -393,6 +424,7 @@ export function exportContact(options: { dataDir: string; phone: string; now?: n
     exportedAt: options.now ?? Date.now(),
     contact: { phone: `+${contact.digits}`, keys: contact.keys },
     tables,
+    shared,
     files,
     sessionFiles: sessionFilesOf(dataDir, contact),
     unclassified,
@@ -414,26 +446,75 @@ function openAudit(dataDir: string): Database {
   return db;
 }
 
-/** The erasure's audit row: a run that stopped before finishing is picked up, not started again. */
-function auditStarted(dataDir: string, contactHash: string, now: number): string {
-  const db = openAudit(dataDir);
+function emptyTally(): Tally {
+  return { removed: {}, wiped: {}, kept: {}, cleared: {}, notebooks: 0, sessionFiles: 0 };
+}
+
+function countsOf(value: unknown): Record<string, number> {
+  if (typeof value !== 'object' || value === null) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'));
+}
+
+/** The counts a stopped run recorded, so a rerun adds to them. */
+function tallyFrom(json: string): Tally {
+  let raw: unknown;
   try {
-    const open = db
-      .query<{ id: string }, [string]>("SELECT id FROM data_subject_erasures WHERE contact_hash = ? AND status = 'started' ORDER BY erased_at LIMIT 1")
+    raw = JSON.parse(json);
+  } catch {
+    return emptyTally();
+  }
+  if (typeof raw !== 'object' || raw === null) return emptyTally();
+  const field = (name: string): unknown => Reflect.get(raw, name);
+  const number = (name: string): number => (typeof field(name) === 'number' ? Number(field(name)) : 0);
+  return {
+    removed: countsOf(field('removed')),
+    wiped: countsOf(field('wiped')),
+    kept: countsOf(field('kept')),
+    cleared: countsOf(field('cleared')),
+    notebooks: number('notebooks'),
+    sessionFiles: number('sessionFiles'),
+  };
+}
+
+interface AuditRow {
+  readonly id: string;
+  readonly tally: Tally;
+}
+
+/** A run that stopped before finishing: its audit row is picked up, not started again. */
+function openAuditRow(dataDir: string, contactHash: string): AuditRow | undefined {
+  const path = existingDataFilePath(MAIN_FILE, dataDir);
+  if (!existsSync(path)) return undefined;
+  const db = openReadOnlyDatabase(path);
+  try {
+    if (!tableNames(db).includes('data_subject_erasures')) return undefined;
+    const row = db
+      .query<{ id: string; rows_json: string }, [string]>(
+        "SELECT id, rows_json FROM data_subject_erasures WHERE contact_hash = ? AND status = 'started' ORDER BY erased_at LIMIT 1"
+      )
       .get(contactHash);
-    if (open) return open.id;
-    const id = randomUUID();
-    db.query("INSERT INTO data_subject_erasures (id, contact_hash, erased_at, status, rows_json) VALUES (?, ?, ?, 'started', '{}')").run(id, contactHash, now);
-    return id;
+    return row ? { id: row.id, tally: tallyFrom(row.rows_json) } : undefined;
   } finally {
     db.close();
   }
 }
 
-function auditDone(dataDir: string, id: string, rows: object): void {
+function auditStarted(dataDir: string, contactHash: string, now: number): AuditRow {
   const db = openAudit(dataDir);
   try {
-    db.query("UPDATE data_subject_erasures SET status = 'done', rows_json = ? WHERE id = ?").run(JSON.stringify(rows), id);
+    const id = randomUUID();
+    db.query("INSERT INTO data_subject_erasures (id, contact_hash, erased_at, status, rows_json) VALUES (?, ?, ?, 'started', '{}')").run(id, contactHash, now);
+    return { id, tally: emptyTally() };
+  } finally {
+    db.close();
+  }
+}
+
+/** Written after each step, so a run that stops halfway leaves what it did in the audit row. */
+function auditProgress(dataDir: string, id: string, tally: Tally, status: 'started' | 'done'): void {
+  const db = openAudit(dataDir);
+  try {
+    db.query('UPDATE data_subject_erasures SET status = ?, rows_json = ? WHERE id = ?').run(status, JSON.stringify(tally), id);
   } finally {
     db.close();
   }
@@ -479,6 +560,10 @@ function wipeLedger(db: Database, table: string, entry: LedgerEntry, rowids: rea
   return wiped;
 }
 
+function add(counts: Record<string, number>, label: string, n: number): void {
+  counts[label] = (counts[label] ?? 0) + n;
+}
+
 interface Tally {
   readonly removed: Record<string, number>;
   readonly wiped: Record<string, number>;
@@ -491,17 +576,19 @@ interface Tally {
 function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, now: number, tally: Tally): void {
   const db = openDatabase(plan.file.path);
   try {
+    // Overwrite freed pages, so erased text cannot be read back from the file.
+    db.run('PRAGMA secure_delete = ON');
     db.transaction(() => {
       for (const { table, entry, rowids } of plan.tables) {
         const label = `${plan.file.name}/${table}`;
-        if (entry.kind === 'contact') tally.removed[label] = deleteRows(db, table, rowids);
-        else if (entry.kind === 'ledger') tally.wiped[label] = wipeLedger(db, table, entry, rowids, marker, now);
+        if (entry.kind === 'contact') add(tally.removed, label, deleteRows(db, table, rowids));
+        else if (entry.kind === 'ledger') add(tally.wiped, label, wipeLedger(db, table, entry, rowids, marker, now));
         else if (entry.kind === 'suppression') tally.kept[label] = rowids.length;
       }
       for (const { table, columns, rowids } of plan.cleared) {
         const sets = columns.map((column) => `"${column}" = NULL`).join(', ');
         for (const rowid of rowids) db.query(`UPDATE "${table}" SET ${sets} WHERE rowid = ?`).run(rowid);
-        tally.cleared[`${plan.file.name}/${table}`] = rowids.length;
+        add(tally.cleared, `${plan.file.name}/${table}`, rowids.length);
       }
       for (const { table, entry, rows } of plan.notebooks) {
         for (const row of rows) {
@@ -510,6 +597,8 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
         tally.notebooks += rows.length;
       }
     }).immediate();
+    // Copy the changes into the file and empty the write-ahead log, which still holds the old rows.
+    db.run('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     db.close();
   }
@@ -521,48 +610,70 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
  * removes the contact's session key files and writes an audit row with the number's hash. It holds
  * the session lease, so it refuses while an agent is running; stop the agent first.
  */
-export function eraseContact(options: { dataDir: string; phone: string; now?: number; beforeFile?: (name: string) => void }): ErasureResult {
+export function eraseContact(options: {
+  dataDir: string;
+  phone: string;
+  now?: number;
+  /** Test hooks: before each data file, and after everything but the audit's last update. */
+  beforeFile?: (name: string) => void;
+  afterApply?: () => void;
+}): ErasureResult {
   const { dataDir } = options;
   const now = options.now ?? Date.now();
-  const contact = resolveContactKeys(dataDir, options.phone);
+  const use = DataDirectoryUse.takeOver(dataDir);
+  let ownership: SessionOwnership | undefined;
+  try {
+    ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+    return erase(dataDir, options.phone, now, options);
+  } finally {
+    ownership?.release();
+    use.release();
+  }
+}
+
+function erase(dataDir: string, phone: string, now: number, hooks: { beforeFile?: (name: string) => void; afterApply?: () => void }): ErasureResult {
+  const contact = resolveContactKeys(dataDir, phone);
   const keySet = new Set(contact.keys);
   const contactHash = createHash('sha256').update(contact.digits).digest('hex');
   const marker = `erased:${contactHash.slice(0, 16)}`;
-  const tally: Tally = { removed: {}, wiped: {}, kept: {}, cleared: {}, notebooks: 0, sessionFiles: 0 };
-  const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
-  try {
-    const plans = existingDataFiles(dataDir).map((file) => planDataFile(file, contact, keySet));
-    const notebooks = notebookPaths(dataDir).flatMap((path) => {
-      const scrub = scrubNotebook(readFileSync(path, 'utf8'), keySet);
-      return scrub.removed.length > 0 ? [{ path, text: scrub.text }] : [];
-    });
-    const sessionFiles = sessionFilesOf(dataDir, contact);
-    // Opt-outs alone are not the contact's data to erase: they stay either way.
-    const erasable = plans.some((plan) => plan.tables.some(({ entry }) => entry.kind !== 'suppression') || plan.notebooks.length > 0 || plan.cleared.length > 0);
-    if (!erasable && notebooks.length === 0 && sessionFiles.length === 0) {
-      throw new Error(`No data found for +${contact.digits}; nothing was erased`);
-    }
-
-    const auditId = auditStarted(dataDir, contactHash, now);
-    // The directory goes last: until then a rerun still finds the contact's aliases.
-    const [directory, others] = [plans.filter((plan) => plan.file.name === DIRECTORY_NAME), plans.filter((plan) => plan.file.name !== DIRECTORY_NAME)];
-    for (const plan of others) {
-      options.beforeFile?.(plan.file.name);
-      applyPlan(plan, keySet, marker, now, tally);
-    }
-    for (const { path, text } of notebooks) writeAtomically(path, text);
-    tally.notebooks += notebooks.length;
-    for (const name of sessionFiles) rmSync(join(dataDir, DATA_DIRECTORIES.session.dir, name), { force: true });
-    tally.sessionFiles = sessionFiles.length;
-    for (const plan of directory) {
-      options.beforeFile?.(plan.file.name);
-      applyPlan(plan, keySet, marker, now, tally);
-    }
-    auditDone(dataDir, auditId, tally);
-    return { contactHash, ...tally, unclassified: plans.flatMap((plan) => plan.unclassified) };
-  } finally {
-    ownership.release();
+  const plans = existingDataFiles(dataDir).map((file) => planDataFile(file, contact, keySet));
+  const notebooks = notebookPaths(dataDir).flatMap((path) => {
+    const scrub = scrubNotebook(readFileSync(path, 'utf8'), keySet);
+    return scrub.removed.length > 0 ? [{ path, text: scrub.text }] : [];
+  });
+  const sessionFiles = sessionFilesOf(dataDir, contact);
+  const unclassified = plans.flatMap((plan) => plan.unclassified);
+  const resumed = openAuditRow(dataDir, contactHash);
+  // Opt-outs alone are not the contact's data to erase: they stay either way.
+  const erasable = plans.some((plan) => plan.tables.some(({ entry }) => entry.kind !== 'suppression') || plan.notebooks.length > 0 || plan.cleared.length > 0);
+  if (!erasable && notebooks.length === 0 && sessionFiles.length === 0) {
+    if (!resumed) throw new Error(`No data found for +${contact.digits}; nothing was erased`);
+    // A run stopped after its last change and before its audit row said so.
+    auditProgress(dataDir, resumed.id, resumed.tally, 'done');
+    return { contactHash, ...resumed.tally, unclassified };
   }
+
+  const audit = resumed ?? auditStarted(dataDir, contactHash, now);
+  const tally = audit.tally;
+  // The directory goes last: until then a rerun still finds the contact's aliases.
+  const directory = plans.filter((plan) => plan.file.name === DIRECTORY_NAME);
+  for (const plan of plans.filter((item) => item.file.name !== DIRECTORY_NAME)) {
+    hooks.beforeFile?.(plan.file.name);
+    applyPlan(plan, keySet, marker, now, tally);
+    auditProgress(dataDir, audit.id, tally, 'started');
+  }
+  for (const { path, text } of notebooks) writeAtomically(path, text);
+  tally.notebooks += notebooks.length;
+  for (const name of sessionFiles) rmSync(join(dataDir, DATA_DIRECTORIES.session.dir, name), { force: true });
+  tally.sessionFiles += sessionFiles.length;
+  auditProgress(dataDir, audit.id, tally, 'started');
+  for (const plan of directory) {
+    hooks.beforeFile?.(plan.file.name);
+    applyPlan(plan, keySet, marker, now, tally);
+  }
+  hooks.afterApply?.();
+  auditProgress(dataDir, audit.id, tally, 'done');
+  return { contactHash, ...tally, unclassified };
 }
 
 /** Written beside the target and renamed over it, so a crash never leaves a half-written notebook. */

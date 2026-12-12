@@ -80,8 +80,8 @@ settings. Stores the fresh runtime does not open are listed as not checked, and 
 check them on first open. Restore holds the session lease while it copies, never overwrites a file
 that appears in the meantime, and removes what it copied if it fails, so it can be run again. Paths
 in the manifest must be registered data files under the data directory, each store listed once;
-anything else is refused. Stop the agent before you restore: an agent opens its stores before it
-takes the session lease, and restore then fails rather than overwrite what the agent opened.
+anything else is refused. Restore refuses while any runtime shares the target directory (see
+below), and a runtime cannot start on it while a restore runs.
 
 ## One contact's data
 
@@ -93,18 +93,23 @@ readable by this user only. The contact is found by the number, its chat JIDs, e
 contact directory links to it (a LID, say, across merges the owner or the provider verified) and
 its directory contact ids. Rows found and rows read come from one snapshot per file.
 
-`bun run cli contact delete <phone> --yes` erases the contact. Stop the agent first: the command
-holds the session lease and refuses while an agent owns it. A number needs its country code, and
+`bun run cli contact delete <phone> --yes` erases the contact. Stop the agent first, the dashboard
+and the MCP server included: every runtime shares `.wa-runtime-use.lock` in the data directory for
+its whole life, connected to WhatsApp or not, and the command refuses while any of them does. A number needs its country code, and
 a number with no data is refused rather than recorded as erased. It deletes the contact's chats,
 messages, drafts, dossier, memory, folds, CRM tags, sales deals, follow-ups, workflows, facts,
 directory entries, order and ticket entities only that contact links to (one another contact also
-links to stays, with its summary cleared), its lines in the learning
-notebook (on disk and in the database copy) and its WhatsApp session key files. Send ledger rows
+links to stays, with its summary cleared; the export includes that summary), its lines in the learning
+notebook (on disk and in the database copy, every line of a summary) and its WhatsApp session key
+files (session, device list, LID mapping and sender keys; pre-keys and app state are the account's
+own and stay). Deletes overwrite the freed pages and empty the write-ahead log, so erased text cannot
+be read back from the files. Send ledger rows
 stay so counts and delivery state hold, with the message text taken out and the chat and source ids
 replaced by an erasure marker; a send still waiting is marked failed. Opt-outs stay on purpose, so
 the contact is not messaged again. The command finds everything first, records the erasure as
 started, then changes each file, the notebook and the session files, with the contact directory
-last, so a run that stops halfway can be run again and finishes the same audit row. A number with
+last, so a run that stops halfway can be run again and finishes the same audit row, which keeps the
+counts of every run. A number with
 only opt-outs left is refused. The audit row in `data_subject_erasures` holds the SHA-256 of the number, the date and
 the counts, opt-outs kept included; a phone number is short, so that hash proves an erasure for a number you
 already have and should be treated as personal data. Team Coordinator and executive assistant

@@ -38,14 +38,15 @@ export function scrubNotebook(text: string, keys: ReadonlySet<string>): Notebook
   const kept: string[] = [];
   const removed: string[] = [];
   let section: Section = 'other';
-  let inRemovedProfile = false;
+  // Inside an entry being removed: a profile block, or a thread summary that runs over several lines.
+  let inRemoved = false;
   for (const line of text.split('\n')) {
     section = sectionOf(line, section);
-    if (line.startsWith('## [') || (section === 'profiles' && profileKey(line) !== undefined)) inRemovedProfile = false;
     const thread = section === 'threads' ? threadKey(line) : undefined;
     const profile = section === 'profiles' ? profileKey(line) : undefined;
-    if (profile !== undefined && keys.has(profile)) inRemovedProfile = true;
-    if (inRemovedProfile || (thread !== undefined && keys.has(thread))) {
+    const startsEntry = line.startsWith('## [') || thread !== undefined || profile !== undefined || (section === 'threads' && line.trim() === '');
+    if (startsEntry) inRemoved = (thread !== undefined && keys.has(thread)) || (profile !== undefined && keys.has(profile));
+    if (inRemoved) {
       removed.push(line);
       continue;
     }

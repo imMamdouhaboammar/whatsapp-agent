@@ -13,6 +13,9 @@ async function createStandaloneRuntime() {
 
   resolveRuntimeDatastore();
   const dataDir = resolveDataDir();
+  const { DataDirectoryUse } = await import('../persistence/data-directory-use');
+  // #249: held for the process's life, so a restore or a contact erasure waits for it to stop.
+  DataDirectoryUse.share(dataDir);
   const memoryStore = new MemoryStore({ dataDir });
   const geminiClient = createGeminiClient(process.env);
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, { requirePersonaSetup: true });

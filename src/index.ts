@@ -56,6 +56,7 @@ import { RsiCycleOrchestrator } from './ai/rsi-loop';
 import { resolveRuntimeProfile, capabilityMatrix } from './runtime-profile';
 import { ReflectionWorker } from './agent/reflection-worker';
 import { PostgresLearningStore } from './persistence/postgres/learning-store';
+import { DataDirectoryUse } from './persistence/data-directory-use';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
@@ -92,6 +93,8 @@ export async function createFableWhatsAppAgent(options: {
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
   const dataDir = resolveDataDir(options.dataDir);
+  // #249: held for the runtime's life, so a restore or a contact erasure waits for it to stop.
+  const dataDirectoryUse = DataDirectoryUse.share(dataDir);
   const transportMode = options.transport ?? process.env.WHATSAPP_TRANSPORT ?? 'baileys';
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
@@ -1086,6 +1089,7 @@ export async function createFableWhatsAppAgent(options: {
     ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
+    dataDirectoryUse.release();
   };
 
   const unregSchedulers = defaultLifecycle.register('schedulers', 'stop_ingestion', async () => {
@@ -1120,6 +1124,7 @@ export async function createFableWhatsAppAgent(options: {
     ceoSettings.close();
     capabilities.close();
     await mcpClientManager.shutdown();
+    dataDirectoryUse.release();
   });
 
   return {

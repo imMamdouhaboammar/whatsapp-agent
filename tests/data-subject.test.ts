@@ -9,6 +9,7 @@ import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { CONTACT_DATA_INVENTORY, inventoryEntry } from '../src/persistence/data-subject/inventory';
 import { eraseContact, exportContact, resolveContactKeys } from '../src/persistence/data-subject/data-subject';
 import { SessionOwnership } from '../src/transport/session-ownership';
+import { DataDirectoryUse } from '../src/persistence/data-directory-use';
 
 const A = '201000000001';
 const B = '201000000002';
@@ -524,6 +525,101 @@ describe('contact erasure: second review (#249)', () => {
     const run = cli(freshDataDir(), 'contact', 'delete', A, '--yes');
     expect(run.out).toMatch(/Deleted \d+ rows/);
     expect(run.out).toMatch(/1 sent message/);
+  });
+});
+
+describe('contact erasure: third review (#249)', () => {
+  it('refuses while a runtime has the data directory open, even with WhatsApp disconnected', () => {
+    const dir = freshDataDir();
+    const runtime = DataDirectoryUse.share(dir);
+    try {
+      expect(() => eraseContact({ dataDir: dir, phone: A, now: 1 })).toThrow(/in use by a running agent/);
+    } finally {
+      runtime.release();
+    }
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [A_JID])).toBe(1);
+  });
+
+  it('keeps what a stopped run did in the audit row when a rerun finishes it', () => {
+    const dir = freshDataDir();
+    expect(() => eraseContact({
+      dataDir: dir, phone: A, now: 9,
+      beforeFile: (name) => { if (name === 'contact-identity.sqlite') throw new Error('stopped'); },
+    })).toThrow(/stopped/);
+    eraseContact({ dataDir: dir, phone: A, now: 10 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const audit = db.query<{ status: string; rows_json: string }, []>('SELECT status, rows_json FROM data_subject_erasures').all();
+    db.close();
+    expect(audit.map((row) => row.status)).toEqual(['done']);
+    const rows: unknown = JSON.parse(audit[0]?.rows_json ?? '{}');
+    const removed: unknown = typeof rows === 'object' && rows !== null ? Reflect.get(rows, 'removed') : undefined;
+    expect(removed).toMatchObject({ 'fable_whatsapp.db/messages': 2, 'contact-identity.sqlite/identity_aliases': 2 });
+  });
+
+  it('finishes the audit row of a run that stopped after the directory, instead of saying nothing was found', () => {
+    const dir = freshDataDir();
+    expect(() => eraseContact({ dataDir: dir, phone: A, now: 9, afterApply: () => { throw new Error('killed'); } })).toThrow(/killed/);
+    eraseContact({ dataDir: dir, phone: A, now: 10 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const audit = db.query<{ status: string }, []>('SELECT status FROM data_subject_erasures').all();
+    db.close();
+    expect(audit).toEqual([{ status: 'done' }]);
+  });
+
+  it('leaves no erased text in the database files or their write-ahead logs', () => {
+    const dir = freshDataDir();
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    for (const name of readdirSync(dir).filter((file) => file.startsWith('fable_whatsapp.db'))) {
+      expect(readFileSync(join(dir, name)).includes(Buffer.from('my address is street 201000000001'))).toBe(false);
+    }
+  });
+
+  it('removes every line of a thread summary that runs over several lines', () => {
+    const dir = freshDataDir();
+    mkdirSync(join(dir, 'learning'), { recursive: true });
+    writeFileSync(join(dir, 'learning', 'notebook.md'), [
+      '## [Active Thread Semantics & Context]',
+      `- [${A_JID}] Customer wants a refund`,
+      'Address: 12 Tahrir St',
+      `- [${B_JID}] asked about returns`,
+      '',
+      '## [Customer Profiles & Ephemeral Facts]',
+      '_No customer profiles recorded yet._',
+      '',
+    ].join('\n'));
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    const text = readFileSync(join(dir, 'learning', 'notebook.md'), 'utf8');
+    expect(text).not.toContain('Tahrir');
+    expect(text).toContain('asked about returns');
+  });
+
+  it('exports the contact’s words on a record another customer shares, before they are cleared', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'kg_entities', { id: 'cust-a', brand_id: 'brand', kind: 'customer', external_key: A_JID });
+      insertRow(db, 'kg_entities', { id: 'cust-b', brand_id: 'brand', kind: 'customer', external_key: B_JID });
+      insertRow(db, 'kg_entities', { id: 'order-shared', brand_id: 'brand', kind: 'order', external_key: 'order:555', summary: 'A wrote: deliver to 9 Y street' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-a', target_id: 'order-shared', relation: 'placed' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-b', target_id: 'order-shared', relation: 'placed' });
+    });
+    const exported = exportContact({ dataDir: dir, phone: A, now: 1 });
+    expect(JSON.stringify(exported.shared)).toContain('deliver to 9 Y street');
+  });
+
+  it('removes only per-contact session files, never a pre-key that happens to share the number', () => {
+    const dir = scratch('data-subject-short-');
+    cpSync(fixture, dir, { recursive: true });
+    const short = '6834002';
+    seedContact(dir, `${short}@s.whatsapp.net`, 'contact-short', short);
+    mkdirSync(join(dir, 'session'), { recursive: true });
+    for (const name of [`pre-key-${short}.json`, `session-${short}.0.json`, `device-list-${short}.json`, `app-state-sync-key-${short}.json`]) {
+      writeFileSync(join(dir, 'session', name), '{}');
+    }
+    eraseContact({ dataDir: dir, phone: `+${short}`, now: 9 });
+    expect(readdirSync(join(dir, 'session')).filter((name) => !name.startsWith('.')).toSorted()).toEqual([
+      `app-state-sync-key-${short}.json`,
+      `pre-key-${short}.json`,
+    ]);
   });
 });
 
