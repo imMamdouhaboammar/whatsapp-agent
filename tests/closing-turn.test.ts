@@ -121,6 +121,13 @@ describe('detectClosingTurn (#333)', () => {
     expect(detectClosingTurn('تمام', 'لو محتاج اي حاجة احنا موجودين')).toBeNull();
   });
 
+  it('reads polite requests and request nouns as requests', () => {
+    expect(detectClosingTurn('تمام', 'طلبك جاهز، برجاء تأكيد الطلب')).toBeNull();
+    expect(detectClosingTurn('تمام', 'يرجى إرسال صورة البطاقة')).toBeNull();
+    expect(detectClosingTurn('تمام', 'من فضلك كمل تحويل المبلغ')).toBeNull();
+    expect(detectClosingTurn('ok', 'الفاتورة جاهزة للسداد')).toBeNull();
+  });
+
   it('leaves a reply to a template or a message it cannot read to the model', () => {
     expect(detectClosingTurn('تمام', '[Meta template: appointment_reminder]')).toBeNull();
     expect(detectClosingTurn('👍', '[image]')).toBeNull();

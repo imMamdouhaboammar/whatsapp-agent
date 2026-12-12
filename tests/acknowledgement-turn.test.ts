@@ -106,7 +106,7 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(thanks.decision.suggestedReaction).toBeUndefined();
     expect(thanks.shouldSendImmediately).toBe(true);
 
-    const hold = await turn('ثواني', { persona: { ...textFirst, language: 'en' } });
+    const hold = await turn('ثواني', { persona: { ...textFirst, language: 'en' }, lastAgentMessage: 'Your order ships tomorrow' });
     expect(hold.decision.replyText).toBe('No rush');
   });
 
@@ -188,13 +188,67 @@ describe('acknowledgement-only turns (#333)', () => {
 
   it('writes Arabic for any Arabic persona language and English only for English', async () => {
     const cases: ReadonlyArray<[string, string]> = [
-      ['ar_EG', 'العفو يا فندم'], ['Egyptian Arabic', 'العفو يا فندم'], ['Arabic', 'عفوًا'], ['العربية', 'عفوًا'],
-      ['ar-AE', 'العفو'], ['en-US', "You're welcome"], ['English', "You're welcome"],
+      ['ar_EG', 'العفو يا فندم'], ['Egyptian Arabic', 'العفو يا فندم'], ['Arabic', 'عفوًا'], ['العربية', 'عفوًا'], ['ar-AE', 'العفو'],
     ];
     for (const [language, expected] of cases) {
       const result = await turn('شكرا', { persona: { ...textFirst, language } });
       expect(result.decision.replyText).toBe(expected);
     }
+    for (const language of ['en-US', 'English']) {
+      const result = await turn('thanks', { persona: { ...textFirst, language }, lastAgentMessage: 'Your order ships tomorrow' });
+      expect(result.decision.replyText).toBe("You're welcome");
+    }
+  });
+
+  it('answers in the language of the chat, not only the persona', async () => {
+    const arabicChat = await turn('شكرا', { persona: { ...textFirst, language: 'en' } });
+    expect(arabicChat.decision.replyText).toBe('عفوًا');
+    const englishChat = await turn('👍', { persona: textFirst, lastAgentMessage: 'Your order shipped' });
+    expect(englishChat.decision.replyText).toBe('Anytime');
+  });
+
+  it('lets a specific casual_chat rule win over a catch-all rule', async () => {
+    const policy: PolicyConfig = {
+      version: 1,
+      defaultAction: 'reply',
+      minConfidence: 0.75,
+      rules: [
+        { id: 'casual', intent: 'casual_chat', effect: 'require_approval', action: 'draft' },
+        { id: 'all', intent: '*', effect: 'allow', action: 'reply' },
+      ],
+    };
+    const result = await turn('شكرا', { persona: reactionFirst, policy });
+    expect(result.decision.acknowledgement).toBeUndefined();
+    expect(result.modelCalls).toBe(1);
+  });
+
+  it('does not answer again when the owner already wrote after the customer', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:' });
+    stores.push(memory);
+    let modelCalls = 0;
+    const gemini: Pick<GeminiClient, 'generateContent'> = {
+      generateContent: async () => {
+        modelCalls += 1;
+        return { text: JSON.stringify(MODEL_REPLY) };
+      },
+    };
+    const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
+    const chatId = '201000000337@s.whatsapp.net';
+    const now = Date.now();
+    memory.addMessage({ id: 'agent-337', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: now - 60_000, isFromMe: true, type: 'text' });
+    const message: ChatMessage = { id: 'thanks-337', chatId, sender: chatId, text: 'شكرا', timestamp: now, isFromMe: false, type: 'text' };
+    memory.addMessage(message);
+    memory.addMessage({ id: 'owner-337', chatId, sender: 'me', text: 'العفو يا فندم', timestamp: now + 500, isFromMe: true, type: 'text' });
+    memory.setChatMode(chatId, 'autopilot');
+    const result = await agent.processInboundMessage(message);
+    expect(result.decision.acknowledgement).toBeUndefined();
+    expect(modelCalls).toBe(1);
+  });
+
+  it('leaves the turn to the model when the agent turn may be cut off by the history window', async () => {
+    const bubbles = ['تحب نحجزلك ميعاد', ...Array.from({ length: 12 }, (_, index) => `تفاصيل الباقة رقم ${'ا'.repeat(index + 1)}`)];
+    const result = await turn('تمام', { persona: reactionFirst, lastAgentMessage: bubbles });
+    expect(result.modelCalls).toBe(1);
   });
 
   it('follows a policy that holds every reply by default', async () => {
@@ -266,6 +320,29 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.decision.action).toBe('ignore');
     expect(result.decision.acknowledgement).toEqual({ kind: 'thanks', mode: 'held' });
     expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('lets the model read the return after a hold it reacted to', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:' });
+    stores.push(memory);
+    let modelCalls = 0;
+    const gemini: Pick<GeminiClient, 'generateContent'> = {
+      generateContent: async () => {
+        modelCalls += 1;
+        return { text: JSON.stringify(MODEL_REPLY) };
+      },
+    };
+    const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
+    const chatId = '201000000338@s.whatsapp.net';
+    const now = Date.now();
+    memory.addMessage({ id: 'agent-338', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: now - 120_000, isFromMe: true, type: 'text' });
+    memory.addMessage({ id: 'hold-338', chatId, sender: chatId, text: 'ثواني هشوف', timestamp: now - 60_000, isFromMe: false, type: 'text' });
+    memory.addReaction(chatId, 'hold-338', '👍');
+    const message: ChatMessage = { id: 'ok-338', chatId, sender: chatId, text: 'تمام', timestamp: now, isFromMe: false, type: 'text' };
+    memory.addMessage(message);
+    memory.setChatMode(chatId, 'autopilot');
+    await agent.processInboundMessage(message);
+    expect(modelCalls).toBe(1);
   });
 
   it('stops after its own reaction instead of answering the next closing', async () => {

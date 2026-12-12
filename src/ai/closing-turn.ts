@@ -67,11 +67,17 @@ function normalizeWords(text: string): string {
  * They are matched anywhere in a word, so prefixed forms (تبعتلي، هأكدلك، تحول) count too; a
  * stray match only sends the turn to the model.
  */
-const ARABIC_REQUEST_STEMS = ['بعت', 'حول', 'قول', 'كتب', 'رسل', 'ختار', 'اكد', 'دفع', 'بلغ', 'عرفني', 'كلمني', 'جرب', 'حجز'];
+const ARABIC_REQUEST_STEMS = [
+  'بعت', 'حول', 'قول', 'كتب', 'رسل', 'ختار', 'اكد', 'دفع', 'بلغ', 'عرفني', 'كلمني', 'جرب', 'حجز',
+  // the nouns of the same requests ("برجاء تأكيد الطلب")
+  'تاكيد', 'ارسال', 'تحويل', 'سداد',
+];
 /** Words that open an offer or a question even without a question mark ("تحب نحجزلك ميعاد"). */
 const ARABIC_OFFER_OPENERS = new Set([
   'تحب', 'تحبي', 'تحبوا', 'حابب', 'حابه', 'عايز', 'عايزه', 'عاوز', 'عاوزه', 'ممكن', 'هل', 'تفضل', 'تبغي', 'تبي', 'ودك', 'نفسك',
   'نقدر', 'اقدر', 'تقدر', 'ينفع', 'يناسبك', 'يناسبكم', 'محتاج', 'محتاجه', 'محتاجين', 'لو',
+  // polite request markers
+  'برجاء', 'رجاء', 'الرجاء', 'يرجي', 'فضلك', 'فضلكم', 'سمحت', 'سمحتي',
 ]);
 /** A placeholder for content the agent cannot read back, such as a template send or a photo. */
 const PLACEHOLDER = /^\s*\[[^\]]*\]\s*$/m;
@@ -169,7 +175,23 @@ function reactionFor(kind: ClosingKind, inboundText: string): string {
   return DEFAULT_ALLOWED_REACTIONS.find((allowed) => sent.includes(allowed.replace(/[\uFE0E\uFE0F]/g, ''))) ?? '👍';
 }
 
-const latinOnly = (text: string): boolean => /\p{Script=Latin}/u.test(text) && !/\p{Script=Arabic}/u.test(text);
+const ARABIC_LETTER = /\p{Script=Arabic}/u;
+const LATIN_LETTER = /\p{Script=Latin}/u;
+
+/**
+ * The chat's language decides, as it does for the model: the agent's last turn first, then the
+ * customer's letters, then the persona. "ok" and "thanks" in Latin letters are common in Arabic
+ * chats, so an Arabic agent turn keeps the reply Arabic, in the persona dialect when it has one.
+ */
+function chatDialect(agentTurn: string, inboundText: string, language: string): Dialect {
+  const persona = dialectOf(language);
+  const arabic = persona === 'english' ? 'msa' : persona;
+  for (const text of [agentTurn, inboundText]) {
+    if (ARABIC_LETTER.test(text)) return arabic;
+    if (LATIN_LETTER.test(text)) return 'english';
+  }
+  return persona;
+}
 
 export interface AcknowledgementPlan {
   kind: ClosingKind;
@@ -189,12 +211,10 @@ export function planAcknowledgement(input: {
   preference: Exclude<AcknowledgementPreference, 'off'>;
   reactionsEnabled: boolean;
   language: string;
-  /** The agent's last turn; a chat held in English is answered in English whatever the persona. */
+  /** The agent's last turn, whose language the short text follows. */
   agentTurn: string;
 }): AcknowledgementPlan {
-  // "ok" and "thanks" in Latin letters are common in Arabic chats, so the chat decides, not one message.
-  const english = latinOnly(input.inboundText) && latinOnly(input.agentTurn);
-  const text = SHORT_TEXT[english ? 'english' : dialectOf(input.language)][input.kind];
+  const text = SHORT_TEXT[chatDialect(input.agentTurn, input.inboundText, input.language)][input.kind];
   if (input.preference === 'reaction_preferred') {
     const verdict = selectReaction({
       proposal: { emoji: reactionFor(input.kind, input.inboundText), fit: 'clear', reason: 'closing turn' },
