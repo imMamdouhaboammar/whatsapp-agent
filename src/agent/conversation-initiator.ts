@@ -78,17 +78,23 @@ function toRecord(row: InitiationRow): InitiatedConversationRecord {
 }
 
 /**
+ * #246: sends the opening message under the initiation's id. Resolves 'sent' once WhatsApp
+ * accepted it, 'pending' when the outcome is not known yet, and throws when it was refused.
+ */
+export type InitiationSender = (chatId: string, text: string, initiationId: string) => Promise<'sent' | 'pending'>;
+
+/**
  * ConversationInitiator (Ruflo MessageBus + QueenCoordinator inspired)
  * Proactively opens outbound WhatsApp conversations with anti-spam cooldowns,
  * goal tracking, and automatic inbound reply correlation.
  */
 export class ConversationInitiator {
   private readonly db: Database;
-  private readonly sendDirectMessage: (chatId: string, text: string) => Promise<void>;
+  private readonly sendDirectMessage: InitiationSender;
 
   constructor(deps: {
     dbPath?: string;
-    sendDirectMessage: (chatId: string, text: string) => Promise<void>;
+    sendDirectMessage: InitiationSender;
   }) {
     const dbPath = deps.dbPath ?? resolveDataPath('initiated-conversations.sqlite');
     if (dbPath !== ':memory:') {
@@ -166,9 +172,11 @@ export class ConversationInitiator {
     );
 
     try {
-      await this.sendDirectMessage(chatId, message);
-      this.db.query('UPDATE initiated_conversations SET status = ?, updated_at = ? WHERE id = ?')
-        .run('sent', Date.now(), id);
+      // A pending send stays 'queued', so the cooldown keeps a retry from opening the chat twice.
+      if (await this.sendDirectMessage(chatId, message, id) === 'sent') {
+        this.db.query('UPDATE initiated_conversations SET status = ?, updated_at = ? WHERE id = ?')
+          .run('sent', Date.now(), id);
+      }
     } catch (err) {
       this.db.query('UPDATE initiated_conversations SET status = ?, updated_at = ? WHERE id = ?')
         .run('failed', Date.now(), id);
@@ -186,7 +194,7 @@ export class ConversationInitiator {
   correlateInboundReply(chatId: string, replyText: string, now = Date.now()): InitiatedConversationRecord | null {
     const open = this.db.query<InitiationRow, [string]>(
       `SELECT * FROM initiated_conversations
-       WHERE chat_id = ? AND status = 'sent'
+       WHERE chat_id = ? AND status IN ('sent', 'queued')
        ORDER BY created_at DESC LIMIT 1`
     ).get(chatId.trim());
 

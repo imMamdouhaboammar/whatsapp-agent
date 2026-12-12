@@ -25,9 +25,13 @@ import { isRecord } from './records';
 export type McpToolTransport = Pick<WhatsAppSocketClient, 'getState' | 'sendMessage' | 'sendReaction'>
   & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect' | 'sendSticker' | 'sendVoiceNote'>>;
 
+/** #246: what tools see of the transport. Sends go through ctx.getDelivery() and the send ledger. */
+export type McpToolConnection = Pick<WhatsAppSocketClient, 'getState'>
+  & Partial<Pick<WhatsAppSocketClient, 'canonicalizeJid' | 'start' | 'disconnect'>>;
+
 export interface McpToolContext {
   memoryStore: MemoryStore;
-  whatsappClient: McpToolTransport;
+  whatsappClient: McpToolConnection;
   moderatorAgent: ModeratorAgent;
   getDelivery: () => SendIntentService;
   audioTranscriber?: AudioTranscriber;

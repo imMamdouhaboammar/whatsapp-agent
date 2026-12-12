@@ -951,7 +951,8 @@
       "source": {
         "path": "src/mcp/tools/team-and-tasks.ts",
         "directContextReferences": [
-          "whatsappClient"
+          "getDelivery",
+          "memoryStore"
         ],
         "explicitlyRequiredServices": []
       },
