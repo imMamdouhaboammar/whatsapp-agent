@@ -111,6 +111,8 @@ export interface SalesPlaybookConfig {
   maxDiscountPct: number;
   requireApprovalAboveCents: number;
   autoFollowUpHours: number;
+  /** Approved Meta template for follow-ups outside the 24-hour window; empty when none is configured. */
+  followUpTemplate: string;
   valueProposition: string;
   guaranteeStatement: string;
   updatedAt: number;

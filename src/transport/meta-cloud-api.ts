@@ -126,6 +126,7 @@ const META_MESSAGE_ID = /^wamid[.][A-Za-z0-9_+\-./:]{1,510}={0,2}$/;
 const PHONE_NUMBER = /^\d{6,15}$/;
 const CLOUD_JID = /^(\d{6,15})@s[.]whatsapp[.]net$/;
 const TEMPLATE_NAME = /^[a-z][a-z0-9_]{0,511}$/;
+export const isMetaTemplateName = (name: string): boolean => TEMPLATE_NAME.test(name);
 const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
 const MEDIA_ID = /^\d{1,64}$/;
 const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;

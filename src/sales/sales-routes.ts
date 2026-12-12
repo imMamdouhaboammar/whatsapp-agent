@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { isRecord } from '../mcp/records';
 import type { SalesCatalogStore } from './catalog-store';
-import type { SalesPipelineStore } from './pipeline-store';
+import { InvalidSalesConfigError, type SalesPipelineStore } from './pipeline-store';
 import type { SalesAgent } from './sales-agent';
 import { isSalesDialect, isSalesPersonaStyle, type CatalogItem, type SalesPlaybookConfig } from './types';
 
@@ -41,14 +41,22 @@ export function registerSalesRoutes(
     if (typeof raw.autoFollowUpHours === 'number' && Number.isFinite(raw.autoFollowUpHours)) {
       patch.autoFollowUpHours = raw.autoFollowUpHours;
     }
+    if (raw.followUpTemplate !== undefined) {
+      if (typeof raw.followUpTemplate !== 'string') return c.json({ error: 'followUpTemplate must be a string' }, 400);
+      patch.followUpTemplate = raw.followUpTemplate;
+    }
     if (typeof raw.valueProposition === 'string' && raw.valueProposition.trim().length <= 500) {
       patch.valueProposition = raw.valueProposition.trim();
     }
     if (typeof raw.guaranteeStatement === 'string' && raw.guaranteeStatement.trim().length <= 500) {
       patch.guaranteeStatement = raw.guaranteeStatement.trim();
     }
-    const config = deps.pipeline.saveConfig(brandId, patch);
-    return c.json({ config });
+    try {
+      return c.json({ config: deps.pipeline.saveConfig(brandId, patch) });
+    } catch (error) {
+      if (error instanceof InvalidSalesConfigError) return c.json({ error: error.message }, 400);
+      throw error;
+    }
   });
 
   app.get('/api/brands/:brandId/sales/catalog', (c) => {

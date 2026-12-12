@@ -11,7 +11,7 @@ import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import type {GeminiClient} from '../ai/gemini-client';
 import {CustomerContextStore} from './customer-context';
-import {FollowUpStore} from './follow-ups';
+import {FollowUpContactIdError,FollowUpStore} from './follow-ups';
 import {QualityLoop} from './quality-loop';
 import {DocumentExtractionService} from './media-service';
 import {clockTruth} from '../ai/temporal-guard';
@@ -22,6 +22,7 @@ import {
   registerSalesRoutes,
   registerSalesTools
 } from '../sales';
+import type { SalesFollowUpContactResolver } from '../sales/follow-up-routing';
 import { registerOfferLabTools } from './harness-tools';
 import { registerRufloHarnessTools } from './ruflo-harness-tools';
 import { TaskSwitchEngine } from './task-switch-engine';
@@ -43,7 +44,7 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>) {
+export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact}:{resolveFollowUpContact?:SalesFollowUpContactResolver}={}) {
  const path=(filename:string)=>dataDir===':memory:' ? ':memory:' : join(dataDir,filename);
  const knowledge=new BrandKnowledgeStore({dbPath:path('agent-knowledge.sqlite')});
  const journal=new ActionJournal({dbPath:path('agent-actions.sqlite')});
@@ -59,8 +60,9 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
  const webScout=model ? new WebScout(model) : undefined;
  const operator=new AutonomousOperator({knowledge,journal,registry,webScout});
  const planner=model ? new BoundedPlanner({model,registry,journal}) : undefined;
- const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups}) : undefined;
- registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups});
+ const salesAgent=model ? new SalesAgent({model,catalog:salesCatalog,pipeline:salesPipeline,knowledge,followups,resolveFollowUpContact}) : undefined;
+ registerSalesTools({registry,brandId:'default',catalog:salesCatalog,pipeline:salesPipeline,followups,resolveFollowUpContact,
+  workflowContact:journal.workflowContact.bind(journal)});
  registerOfferLabTools(registry,'default');
  registerRufloHarnessTools(registry,'default',{taskEngine});
  const registerSheet=(brandId:string,sheetId:string,gid?:string)=>{
@@ -226,7 +228,7 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
   try{
    const triggerId=capabilities.followups.schedule({brandId,contactId:body.contactId,reason:body.reason,dueAt:body.dueAt,sourceWorkflowId:body.sourceWorkflowId,consentRef:body.consentRef,templateRef:body.templateRef});
    return c.json({triggerId},201);
-  }catch{return c.json({error:'Invalid followup'},400);}
+  }catch(error){return c.json({error:error instanceof FollowUpContactIdError?error.message:'Invalid followup'},400);}
  });
  app.get('/api/brands/:brandId/followups/:id',(c)=>{
   const brandId=c.req.param('brandId');

@@ -17,7 +17,7 @@ import {
 export const salesTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_sales_config',
-    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, valueProposition, guaranteeStatement).',
+    description: 'Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement).',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: {
@@ -45,6 +45,10 @@ export const salesTools: McpToolDefinition[] = [
         maxDiscountPct: { type: 'number' },
         requireApprovalAboveCents: { type: 'number' },
         autoFollowUpHours: { type: 'number' },
+        followUpTemplate: {
+          type: 'string',
+          description: 'Approved Meta template name used for sales follow-ups (lowercase letters, digits, underscores); empty clears it. Without it no follow-up is scheduled.',
+        },
         valueProposition: { type: 'string' },
         guaranteeStatement: { type: 'string' },
       },
@@ -71,6 +75,8 @@ export const salesTools: McpToolDefinition[] = [
       if (requireApprovalAboveCents !== undefined) patch.requireApprovalAboveCents = requireApprovalAboveCents;
       const autoFollowUpHours = optionalNumber(args.autoFollowUpHours, 'autoFollowUpHours');
       if (autoFollowUpHours !== undefined) patch.autoFollowUpHours = autoFollowUpHours;
+      const followUpTemplate = optionalString(args.followUpTemplate, 'followUpTemplate');
+      if (followUpTemplate !== undefined) patch.followUpTemplate = followUpTemplate;
       const valueProposition = optionalString(args.valueProposition, 'valueProposition')?.trim();
       if (valueProposition !== undefined) patch.valueProposition = valueProposition.slice(0, 500);
       const guaranteeStatement = optionalString(args.guaranteeStatement, 'guaranteeStatement')?.trim();

@@ -7,6 +7,8 @@ import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
 import { analyzeSalesSignals } from './signal-detector';
+import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
+import { describeError, logEvent } from '../observability/safe-log';
 import {
   isSalesStage,
   type BundleOfferCalculation,
@@ -124,7 +126,8 @@ export class SalesAgent {
       catalog: SalesCatalogStore;
       pipeline: SalesPipelineStore;
       knowledge?: Pick<BrandKnowledgeStore, 'retrieve'>;
-      followups?: Pick<FollowUpStore, 'schedule'>;
+      followups?: Pick<FollowUpStore, 'schedule' | 'isOptedOut'>;
+      resolveFollowUpContact?: SalesFollowUpContactResolver;
     }
   ) {}
 
@@ -267,6 +270,7 @@ export class SalesAgent {
       ? { ...dealInput, turnCount: (existingDeal?.turnCount ?? 0) + 1, lastUpdatedAt: Date.now() }
       : this.deps.pipeline.upsertDeal(dealInput);
 
+    let followUpSkipped: string | undefined;
     if (
       !dryRun &&
       finalAction === 'reply' &&
@@ -277,15 +281,25 @@ export class SalesAgent {
         ? Math.min(168, parsed.followUpInHours)
         : config.autoFollowUpHours;
       try {
-        this.deps.followups.schedule({
+        const followUp = scheduleSalesFollowUp({
+          followups: this.deps.followups,
+          resolveContact: this.deps.resolveFollowUpContact ?? proactiveDeliveryOff,
+          followUpTemplate: config.followUpTemplate
+        }, {
           brandId,
-          contactId: message.chatId,
+          chatId: message.chatId,
           reason: `متابعة عرض مبيعات (${nextStage})`,
-          dueAt: Date.now() + hours * 3_600_000,
+          dueAt: Date.now() + Math.round(hours * 3_600_000),
           sourceWorkflowId: `sales:${message.chatId}:${message.id}`
         });
-      } catch {
-        // Opted-out contacts must never fail the active reply turn.
+        if (!followUp.scheduled) {
+          followUpSkipped = followUp.reason;
+          logEvent('info', 'sales_followup_not_scheduled', { reason: followUp.reason });
+        }
+      } catch (error) {
+        // The customer reply still goes out when the follow-up store fails.
+        logEvent('error', 'sales_followup_failed', { error: describeError(error) });
+        followUpSkipped = 'store_error';
       }
     }
 
@@ -297,6 +311,7 @@ export class SalesAgent {
         reasoning: [
           `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
           ...holdReasons.map((reason) => `[Claim gate: ${reason}]`),
+          ...(followUpSkipped ? [`[Follow-up not scheduled: ${followUpSkipped}]`] : []),
         ].join(' '),
         confidence: 0.9,
         simulatedDelayMs: 1200,
