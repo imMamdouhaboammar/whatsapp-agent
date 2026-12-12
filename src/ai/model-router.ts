@@ -8,6 +8,7 @@ import { isRecord } from './response-validation';
  */
 
 import { scrubCredentials } from '../domain/learning-memory';
+import { logEvent } from '../observability/safe-log';
 
 export type RouterTier = 'trivial' | 'standard' | 'complex';
 export type GeminiModelName = string;
@@ -360,7 +361,7 @@ export async function routeTurnModel(input: JevRouteRequest): Promise<RoutingDec
     const latencyMs = Math.round(performance.now() - start);
 
     if (!res.ok) {
-      console.warn(`[JevRouter] Optional classifier returned HTTP ${res.status}; using ${DEFAULT_BYPASS_MODEL}.`);
+      logEvent('warn', 'router_classifier_http_error', { status: res.status, fallbackModel: DEFAULT_BYPASS_MODEL });
       return {
         selectedModel: DEFAULT_BYPASS_MODEL,
         tier: 'standard',
@@ -375,7 +376,7 @@ export async function routeTurnModel(input: JevRouteRequest): Promise<RoutingDec
     return parseJevResponse(data, latencyMs, threshold);
   } catch {
     const latencyMs = Math.round(performance.now() - start);
-    console.warn('[JevRouter] Optional classifier failed or timed out; using local Gemini fallback.');
+    logEvent('warn', 'router_classifier_failed');
     return {
       selectedModel: DEFAULT_BYPASS_MODEL,
       tier: 'standard',

@@ -24,6 +24,7 @@ import type {
   ContactDossier,
   ContactStage
 } from './types';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -380,7 +381,7 @@ export class SqliteStore {
             for (const item of raw) {
               const chat = decodeLegacyChat(item);
               if (chat) this.saveChat(chat);
-              else console.warn('[SQLite] Skipped malformed legacy chat record');
+              else logEvent('warn', 'sqlite_legacy_chat_skipped');
             }
           }
         } catch {
@@ -1100,7 +1101,7 @@ export class SqliteStore {
       }
     } catch (err: unknown) {
       if (!isRecord(err) || err.code !== 'ENOENT') {
-        console.warn('[SqliteStore] Could not determine database file size:', err);
+        logEvent('warn', 'sqlite_size_check_failed', { error: describeErrorDetail(err) });
       }
     }
 
@@ -1139,7 +1140,7 @@ export class SqliteStore {
       this.db.run('VACUUM;');
     } catch (err: unknown) {
       if (!isRecord(err) || err.code !== 'SQLITE_IOERR_VNODE') {
-        console.warn('[SqliteStore] Error during checkpoint and vacuum:', err);
+        logEvent('warn', 'sqlite_vacuum_failed', { error: describeErrorDetail(err) });
       }
     }
   }

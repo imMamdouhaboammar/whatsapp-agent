@@ -2,6 +2,7 @@ import type { GeminiClient } from '../../../ai/gemini-client';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread, TeamConflict } from './ceo-settings';
+import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 
 export interface ConflictMediatorDeps {
   store: CeoExecutiveSettingsStore;
@@ -87,7 +88,7 @@ export class ConflictMediator {
 
     if (analysis.outcome === 'auto_resolved' && analysis.messageToEmployee?.trim()) {
       await this.deps.sendDirectMessage(input.thread.chatId, analysis.messageToEmployee.trim()).catch((err) => {
-        console.warn('[ConflictMediator] Failed to notify employee A:', err);
+        logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) });
       });
       return this.deps.store.createConflict({
         threadChatId: input.thread.chatId,
@@ -119,7 +120,7 @@ export class ConflictMediator {
       'رد بـ A أو B لتنفيذ القرار فوراً.',
     ].join('\n');
     await this.deps.sendDirectMessage(input.thread.ceoChatId, ceoNotice).catch((err) => {
-      console.warn('[ConflictMediator] Failed to escalate conflict to CEO:', err);
+      logEvent('warn', 'executive_conflict_escalation_failed', { error: describeErrorDetail(err) });
     });
     return conflict;
   }

@@ -11,6 +11,7 @@ import {
   formatConversationalFeedbackForReflection,
   type ConversationalFeedbackSignal
 } from './conversational-feedback';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 export interface ModerationFeedbackEvent {
   chatId: string;
@@ -415,8 +416,7 @@ Return JSON:
         return true;
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn('⚠️ [ReflectionEngine] Context compaction failed:', msg);
+      logEvent('warn', 'reflection_compaction_failed', { error: describeErrorDetail(err) });
     }
     return false;
   }

@@ -1,4 +1,5 @@
 import { isRecord } from './response-validation';
+import { logEvent } from '../observability/safe-log';
 
 export interface GeminiGenerateOptions {
   googleSearch?: boolean;
@@ -272,10 +273,10 @@ export class GeminiClient {
         fallbackModel = 'gemini-3.8-flash';
       }
       if (fallbackModel === model) fallbackModel = 'gemini-2.5-flash';
-      console.warn(`⚠️ [GeminiClient] Model "${model}" encountered HTTP ${apiResult.status} on Vertex, gracefully falling back to "${fallbackModel}"`);
+      logEvent('warn', 'gemini_model_fallback', { model, status: apiResult.status, fallbackModel });
       apiResult = await readGeminiResponse(await callApi(fallbackModel));
       if (!apiResult.ok && (apiResult.status === 404 || apiResult.status === 429) && fallbackModel !== 'gemini-2.5-flash') {
-        console.warn(`⚠️ [GeminiClient] Intermediate fallback "${fallbackModel}" also returned ${apiResult.status}, falling back to "gemini-2.5-flash"`);
+        logEvent('warn', 'gemini_model_fallback', { model: fallbackModel, status: apiResult.status, fallbackModel: 'gemini-2.5-flash' });
         apiResult = await readGeminiResponse(await callApi('gemini-2.5-flash'));
       }
     }

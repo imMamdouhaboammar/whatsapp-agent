@@ -64,6 +64,36 @@
       "rules": {
         "react/only-export-components": "off"
       }
+    },
+    {
+      "files": [
+        "src/**/*.ts"
+      ],
+      "rules": {
+        "no-console": "error"
+      }
+    },
+    {
+      "files": [
+        "src/cli.ts",
+        "src/mcp/cli.ts",
+        "src/evaluation-lab/cli.ts",
+        "src/persistence/postgres/cli.ts",
+        "src/observability/safe-log.ts"
+      ],
+      "rules": {
+        "no-console": "off"
+      }
+    },
+    {
+      "files": [
+        "src/index.ts",
+        "src/ai/moderator-agent.ts",
+        "src/agent/team-coordinator/executive/followup-autopilot.ts"
+      ],
+      "rules": {
+        "no-console": "off"
+      }
     }
   ],
   "ignorePatterns": [

@@ -1,6 +1,7 @@
 import { isRecord } from './response-validation';
 import type { ModeratorPersona, VoiceProfile } from '../domain/types';
 import { createHash } from 'node:crypto';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 export function selectVoiceProfile(persona: ModeratorPersona, chatId: string): VoiceProfile | string | undefined {
   const active = persona.voiceProfiles?.filter(profile => profile.enabled) ?? [];
@@ -136,8 +137,7 @@ export class VoiceSynthesizer {
       }
       throw new Error(`ffmpeg transcoding failed with exit code ${exitCode}`);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn('⚠️ [VoiceSynthesizer] ffmpeg transcoding failed:', msg);
+      logEvent('warn', 'voice_transcode_failed', { error: describeErrorDetail(err) });
       throw err;
     }
   }
@@ -218,12 +218,11 @@ export class VoiceSynthesizer {
 
     // 1. Primary: Try Gemini 3.8 Flash TTS
     try {
-      console.log(`🎙️ [VoiceSynthesizer] Synthesizing via ${profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts'}...`);
+      logEvent('info', 'voice_synthesis_started', { model: profile?.model || process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' });
       return await this.synthesizeWithGeminiTts(cleanedText, requestedVoice, token, project, profile);
     } catch (err: unknown) {
       if (this.vertexOnly || profile || (err instanceof GeminiTtsError && (err.status === 401 || err.status === 403))) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`⚠️ [VoiceSynthesizer] gemini-3.8-flash-tts attempt failed (${msg}). Falling back to Chirp3-HD...`);
+      logEvent('warn', 'voice_synthesis_fallback', { from: 'gemini-3.8-flash-tts', to: 'chirp3-hd', error: describeErrorDetail(err) });
     }
 
     // 2. Fallback: Google Cloud Chirp 3 HD

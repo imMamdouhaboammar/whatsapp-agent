@@ -3,6 +3,7 @@ import { scrubCredentials } from './learning-memory';
 import type { MemoryStore } from './memory-store';
 import type { ChatMessage, ContextBudgetStatus, ConversationFold } from './types';
 import { evaluateContextBudgetStatus } from './dynamic-context-window';
+import { logEvent } from '../observability/safe-log';
 
 export interface FoldSummary {
   topic: string;
@@ -305,7 +306,7 @@ export class ContextFoldEngine {
           // Log only bounded diagnostics, never source messages or provider payloads.
           const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
           const category = error instanceof Error && error.message === 'Invalid fold model output' ? 'invalid_model_output' : error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : status ? 'provider_http_error' : 'worker_error';
-          console.warn('[ContextFold] Compression failed', { category, status, partial: Boolean(fold) });
+          logEvent('warn', 'context_fold_failed', { category, status, partial: Boolean(fold) });
           // Keep successfully persisted earlier tiers, but report a partial outcome.
           return { status: fold ? 'partial' : 'failed', fold };
         }
