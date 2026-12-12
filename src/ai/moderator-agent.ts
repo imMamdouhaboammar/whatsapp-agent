@@ -761,6 +761,8 @@ ${message.text || message.transcription || `[${message.type}]`}
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
+    // #320 checks the model's own words; the owner's disclosure line is not a claim the model made.
+    const modelReplyText = parsedDecision.replyText;
     if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
       parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
         firstReplyInChat: !history.some((entry) => entry.isFromMe)
@@ -786,9 +788,9 @@ ${message.text || message.transcription || `[${message.type}]`}
     }
     // #320: a price, a discount or a promise that nothing in this turn backs up waits for the owner.
     // A code check on the final text, no model call; it only ever lowers a send to a draft.
-    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText, inboundText) : [];
+    const unbacked = modelReplyText ? unbackedCommercialClaims(modelReplyText, inboundText) : [];
     if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
-      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} not backed by the catalog, an offer or the customer's message]`.trim();
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} not backed by anything in this turn]`.trim();
       if (finalAction === 'reply' || finalAction === 'act') finalAction = 'draft';
     }
     parsedDecision.action = finalAction;

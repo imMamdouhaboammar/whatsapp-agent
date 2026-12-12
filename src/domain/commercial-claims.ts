@@ -124,30 +124,59 @@ export function verifyCommercialClaims(claims: CommercialClaim[], evidence: Clai
 export type Commitment = 'free' | 'guarantee' | 'refund' | 'same_day';
 
 const COMMITMENTS: Array<[Commitment, RegExp]> = [
-  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?<![\p{L}])free(?![\p{L}])/iu],
-  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان".
-  ['guarantee', /(?<![\p{L}])(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/iu],
-  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت)?ترجع/iu],
+  // English "free" counts only next to what is given away, so "feel free" and "sugar-free" do not.
+  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?<![\p{L}-])free\s+(?:shipping|delivery|trial|gift|installation|consultation|session|of\s+charge)|for\s+free/iu],
+  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان"; one prefix letter is allowed.
+  ['guarantee', /(?<![\p{L}])[وفبل]?(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])مضمون(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/iu],
+  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت)?ترجع|(?:هن|ن|هت|ت)رجع(?:لك|لكم|ك)\s+(?:ال)?فلوس/iu],
   // "النهاردة" alone is too common; it counts with a delivery verb next to it.
-  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|ت|ي)وصل\S*\s+(?:\S+\s+)?النهارد[هة]|توصيل\s+النهارد[هة]/iu],
+  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|هن|ت|ي|ن)وصل\S*\s+(?:\S+\s+)?النهارد[هة]|توصيل\s+النهارد[هة]/iu],
 ];
+/** A promise right after one of these words is denied ("التوصيل مش مجاني", "no refunds"). */
+const NEGATION_BEFORE = /(?:^|[\s،,.])(?:مش|مفيش|مافيش|ما\s*في|لا|غير|بدون|ليس|مو|no|not|non|without|isn't|aren't)\s+$/iu
 
 /** The promises a reply makes, once per kind, with the words that make each one. */
 export function extractCommitments(text: string): Array<{ commitment: Commitment; text: string }> {
   return COMMITMENTS.flatMap(([commitment, pattern]) => {
     const match = pattern.exec(text);
-    return match ? [{ commitment, text: match[0] }] : [];
+    if (!match || NEGATION_BEFORE.test(text.slice(Math.max(0, match.index - 12), match.index))) return [];
+    return [{ commitment, text: match[0] }];
   });
 }
 
 /**
+ * Amounts the customer stated as facts about themselves, such as a budget, with the multiplier and any
+ * currency they named. A number they put forward as a price or a discount ("بـ 2000", "خصم 30%") is an
+ * ask, not evidence, and a bare count never backs a percentage.
+ */
+function customerAmounts(customerText: string): ClaimEvidence['amounts'] {
+  const normalized = asciiDigits(customerText);
+  const amounts: ClaimEvidence['amounts'] = [];
+  for (const match of normalized.matchAll(NUMBER)) {
+    const start = match.index;
+    let end = start + match[0].length;
+    const before = normalized.slice(Math.max(0, start - BEFORE_WINDOW), start);
+    let value = numberValue(match[1] ?? '0', match[2]);
+    const multiplier = MULTIPLIER.exec(normalized.slice(end));
+    if (multiplier?.[1]) {
+      value *= MULTIPLIER_VALUE[multiplier[1]] ?? 1;
+      end += multiplier[0].length;
+    }
+    if (PERCENT_AFTER.test(normalized.slice(end)) || PRICE_WORD_BEFORE.test(before) || DISCOUNT_WORD_BEFORE.test(before)) continue;
+    const currency = currencyAfter(normalized.slice(end))?.code ?? CURRENCY_BEFORE.exec(before)?.[1];
+    amounts.push(currency ? { value, currency: currencyCode(currency) } : { value });
+  }
+  return amounts;
+}
+
+/**
  * #320: what a reply states commercially that nothing in the turn backs up. Today the only evidence
- * on the moderator path is the customer's own message: repeating their number is not a promise.
- * Every promise (free, guarantee, refund, same-day) needs the owner until owner-approved values exist.
+ * on the moderator path is an amount the customer stated about themselves: repeating it is not a
+ * promise. Every percentage and every promise (free, guarantee, refund, same-day) needs the owner
+ * until owner-approved values exist.
  */
 export function unbackedCommercialClaims(replyText: string, customerText: string): string[] {
-  const customerNumbers = [...asciiDigits(customerText).matchAll(NUMBER)].map((match) => numberValue(match[1] ?? '0', match[2]));
-  const evidence: ClaimEvidence = { amounts: customerNumbers.map((value) => ({ value })), percents: customerNumbers };
+  const evidence: ClaimEvidence = { amounts: customerAmounts(customerText), percents: [] };
   return [
     ...verifyCommercialClaims(extractCommercialClaims(replyText), evidence).map((claim) => claim.text),
     ...extractCommitments(replyText).map((promise) => promise.text),

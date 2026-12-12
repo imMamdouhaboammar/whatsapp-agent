@@ -50,6 +50,39 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     expect(result.shouldSendImmediately).toBe(true);
   });
 
+  it('holds a reply that agrees to a price or a discount the customer proposed', async () => {
+    const cases: Array<[string, string]> = [
+      ['ممكن خصم 30%؟', 'تمام، خصم 30% ليك'],
+      ['ممكن أخدها بـ 2000؟', 'تمام نعملهالك بـ 2000 جنيه'],
+      ['عندي 20 موظف', 'ليكم خصم 20% على الباقة'],
+      ['ميزانيتي 5000 دولار', 'الباقة 5000 جنيه'],
+    ];
+    for (const [inbound, reply] of cases) {
+      expect((await runTurn(reply, inbound)).decision.action).toBe('draft');
+    }
+  });
+
+  it('sends a reply that repeats a budget the customer wrote with a multiplier', async () => {
+    expect((await runTurn('الباقة بـ 5000 جنيه تمام', 'ميزانيتي 5 آلاف')).decision.action).toBe('reply');
+  });
+
+  it('checks the model\'s words, not the owner\'s disclosure line', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:' });
+    memories.push(memory);
+    const gemini: Pick<GeminiClient, 'generateContent'> = {
+      generateContent: async () => ({ text: JSON.stringify({ action: 'reply', intent: 'general_faq', replyText: 'أهلاً بيك', reasoning: 'hi', confidence: 0.95 }) }),
+    };
+    const moderator = new ModeratorAgent(gemini, memory, {
+      persona: { disclosure: { mode: 'always_signature', text: 'مساعد آلي مجاني', identityQuestion: 'answer_honestly' } },
+    });
+    const message = { id: 'm-d', chatId: CHAT, sender: CHAT, text: 'أهلاً', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
+    memory.addMessage(message);
+    memory.setChatMode(CHAT, 'autopilot');
+    const result = await moderator.processInboundMessage(message);
+    expect(result.decision.action).toBe('reply');
+    expect(result.decision.replyText).toContain('مجاني');
+  });
+
   it('sends replies with phone numbers, dates and counts', async () => {
     for (const text of ['كلمنا على 01012345678', 'ميعادك يوم 15/12 الساعة 4.30', 'عندنا 3 باقات وكل باقة فيها 10 جلسات']) {
       const result = await runTurn(text);
@@ -83,6 +116,16 @@ describe('extractCommitments (#320)', () => {
     ['إزيك النهاردة؟', []],
     ['الباقة فيها 10 جلسات', []],
     ['ضمانك إنك تكلمنا في أي وقت', []],
+    ['بضمان سنتين', ['guarantee']],
+    ['وضمان سنة كمان', ['guarantee']],
+    ['الجودة مضمونة', ['guarantee']],
+    ['هنوصلهالك النهاردة', ['same_day']],
+    ['هنرجعلك فلوسك كاملة', ['refund']],
+    ['Feel free to ask anything!', []],
+    ['the sugar-free option', []],
+    ['free delivery this week', ['free']],
+    ['التوصيل مش مجاني', []],
+    ['مفيش استرجاع على العروض', []],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
