@@ -350,7 +350,8 @@ export function registerRufloHarnessTools(
         validate: (v): v is Record<string, unknown> => isRecord(v),
         execute: async () => ({
           deadlocks: consensus.detectDeadlocks(
-            ceoSettings.listFollowUpThreads(100),
+            ceoSettings.listFollowUpThreads(500, 'active'),
+            ceoSettings.listRoster(),
             taskEngine ? taskEngine.listTasks({ brandId, status: 'active', limit: 200 }) : []
           ),
         }),

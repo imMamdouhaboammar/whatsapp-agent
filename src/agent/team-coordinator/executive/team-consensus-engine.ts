@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { resolveDataPath } from '../../../domain/data-dir';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { TaskClaimRecord } from '../../task-switch-engine';
-import type { CeoFollowUpThread } from './ceo-settings';
+import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
 
 export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
 
@@ -279,20 +279,27 @@ export class TeamConsensusEngine {
 
   /**
    * Detect circular waiting between follow-up threads (A waiting on B, B waiting on A)
-   * and staff overload bottlenecks across active task claims.
+   * and staff overload bottlenecks across active task claims. A thread names the roster
+   * member it waits on, so the roster links each member to their chat.
    */
-  detectDeadlocks(threads: CeoFollowUpThread[], taskClaims: TaskClaimRecord[] = []): DeadlockReport[] {
+  detectDeadlocks(
+    threads: CeoFollowUpThread[],
+    roster: Pick<TeamRosterMember, 'id' | 'chatId'>[],
+    taskClaims: TaskClaimRecord[] = [],
+  ): DeadlockReport[] {
     const reports: DeadlockReport[] = [];
-    const byChat = new Map<string, CeoFollowUpThread>();
+    const memberByChat = new Map(roster.map((member) => [member.chatId, member.id]));
+    const byMember = new Map<string, CeoFollowUpThread>();
     for (const t of threads) {
-      if (t.status === 'active') byChat.set(t.chatId, t);
+      const memberId = memberByChat.get(t.chatId);
+      if (t.status === 'active' && memberId) byMember.set(memberId, t);
     }
 
     const seenPairs = new Set<string>();
-    for (const t of byChat.values()) {
+    for (const [memberId, t] of byMember) {
       if (!t.waitingOnMemberId) continue;
-      const peer = byChat.get(t.waitingOnMemberId);
-      if (peer && peer.waitingOnMemberId === t.chatId) {
+      const peer = byMember.get(t.waitingOnMemberId);
+      if (peer && peer !== t && peer.waitingOnMemberId === memberId) {
         const pairKey = [t.chatId, peer.chatId].toSorted().join('::');
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);
@@ -309,13 +316,15 @@ export class TeamConsensusEngine {
       }
     }
 
-    // Overload bottleneck check
+    // Overload bottleneck check. A claim names its assignee by member id or by chat, so both map to the chat.
+    const chatByMember = new Map(roster.map((member) => [member.id, member.chatId]));
     const activeByAssignee = new Map<string, TaskClaimRecord[]>();
     for (const task of taskClaims) {
       if (task.status !== 'active' || !task.assigneeId) continue;
-      const list = activeByAssignee.get(task.assigneeId) ?? [];
+      const assignee = chatByMember.get(task.assigneeId) ?? task.assigneeId;
+      const list = activeByAssignee.get(assignee) ?? [];
       list.push(task);
-      activeByAssignee.set(task.assigneeId, list);
+      activeByAssignee.set(assignee, list);
     }
     for (const [assigneeId, tasks] of activeByAssignee.entries()) {
       if (tasks.length >= 4) {
