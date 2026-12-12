@@ -1,6 +1,6 @@
 # S05 Reply Evaluation Lab
 
-A local, recorded-response evaluation runner for moderation policy changes. It replays the real `ModeratorAgent.processInboundMessage(..., { dryRun: true })` decision path, including the production `evaluatePermission` function. The model is replaced with an in-process recording, and each case uses an ephemeral in-memory database. No WhatsApp socket, HTTP sender, external model client or production database is instantiated.
+A local, recorded-response evaluation runner for moderation policy changes. It replays the real `ModeratorAgent.processInboundMessage(..., { dryRun: true })` decision path, including the production `evaluatePermission` function. The model is replaced with an in-process recording, and each case uses an ephemeral in-memory database. Outside Human mode the model is offered the core tools production registers for brand `default` (sales, offer lab and task tools), so the replay takes the same tool-calling path as a live turn. Broadcast, operational and context tools, connected MCP servers and another autopilot brand are not reproduced. Each result lists the tools the model saw in `offered_tools`, which is absent when the turn ended before the model was called. Recordings hold a final decision only, so no tool runs during replay. No WhatsApp socket, HTTP sender, external model client or production database is instantiated.
 
 ## Run
 
