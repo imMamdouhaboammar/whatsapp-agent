@@ -39,6 +39,7 @@ describe('Parallel Test Orchestrator (Multi-Core)', () => {
     expect(cmd).toEqual([
       'bun',
       'test',
+      '--timeout=20000',
       '--parallel=10',
       '--parallel-delay=0',
       '--bail',

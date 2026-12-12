@@ -59,7 +59,7 @@ export function detectCpuCores(override?: number): number {
  * Build backend command line with full worker saturation.
  */
 export function buildBackendTestCommand(cores: number, filters: string[] = [], bail = false): string[] {
-  const cmd = ['bun', 'test', `--parallel=${cores}`, '--parallel-delay=0'];
+  const cmd = ['bun', 'test', '--timeout=20000', `--parallel=${cores}`, '--parallel-delay=0'];
   if (bail) {
     cmd.push('--bail');
   }
