@@ -83,7 +83,7 @@ describe('employee reply triage (#306)', () => {
   it('tells acknowledgements apart from short replies that carry news', () => {
     for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم', '🙏🏽']) expect(isAcknowledgementOnly(text)).toBe(true);
     // A yes or no answers the last reminder's question, and a status emoji is news.
-    for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '', 'أيوه', 'آه', 'اكيد', 'sure', 'ان شاء الله', '✅', '❌', '🤒', '?']) {
+    for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '', 'أيوه', 'آه', 'اكيد', 'sure', 'ان شاء الله', '✅', '❌', '🤒', '?', 'تمام ✅', 'ok 🤒', 'okay но не успею', 'تمام؟', 'ok?']) {
       expect(isAcknowledgementOnly(text)).toBe(false);
     }
   });
@@ -108,12 +108,46 @@ describe('employee reply triage (#306)', () => {
       f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: Date.now() - 60_000, checkInSentAt: Date.now() - 30_000, nextNudgeAt: null });
       await f.reply('تمام');
       const answered = f.store.getFollowUpThread(EMPLOYEE);
-      expect(answered?.checkInSentAt).toBeNull();
+      expect(answered).toMatchObject({ state: 'replied', etaAt: null, checkInSentAt: null });
       expect(answered?.nextNudgeAt).toBeGreaterThan(Date.now());
 
       f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'pending', etaAt: null, checkInSentAt: null, nextNudgeAt: Date.now() + 60_000 });
       await f.reply('ok');
       expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'replied', nextNudgeAt: null });
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('sends a file with a short caption to the classifier', async () => {
+    const f = fixture({ intent: 'done', ceoSummary: 'Sara sent the deck.' });
+    try {
+      const file: ChatMessage = { ...message('تمام 👍'), type: 'document' };
+      await f.handleRaw(file);
+      expect(f.prompts).toHaveLength(1);
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps following up after a reply kept for the digest', async () => {
+    const f = fixture({ intent: 'general_update', ceoSummary: 'Sara is working on it.' });
+    try {
+      await f.reply('شغالة عليها');
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.nextNudgeAt).toBeGreaterThan(Date.now());
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('leaves the task as it stands when the classifier cannot read the reply', async () => {
+    const f = fixture(undefined, { failModel: true });
+    try {
+      const eta = Date.now() + 60 * 60_000;
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000, blockerReason: 'waiting on print shop' });
+      await f.reply('...');
+      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'eta_committed', etaAt: eta, blockerReason: 'waiting on print shop' });
     } finally {
       f.store.close();
     }
@@ -283,6 +317,24 @@ describe('digest summary freshness (#306)', () => {
       expect(f.store.latestReplySummaries().get(EMPLOYEE)).toBe('Will deliver by 3 PM');
       f.store.recordReplyRouting({ ...base, messageId: 'c', routing: 'notify', reason: 'absence', summary: null }, 3);
       expect(f.store.latestReplySummaries().has(EMPLOYEE)).toBe(false);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('reply routing retention (#306)', () => {
+  it('prunes old rows but keeps the newest summary of each task', () => {
+    const f = fixture();
+    try {
+      const taskKey = f.store.getFollowUpThread(EMPLOYEE)?.taskKey ?? '';
+      const day = 24 * 60 * 60_000;
+      const base = { chatId: EMPLOYEE, taskKey, messagedCeo: false } as const;
+      f.store.recordReplyRouting({ ...base, messageId: 'a', routing: 'digest', reason: 'progress_update', summary: 'Old' }, 1);
+      f.store.recordReplyRouting({ ...base, messageId: 'b', routing: 'digest', reason: 'waiting_on_peer', summary: 'Waiting on the client' }, 2);
+      f.store.recordReplyRouting({ chatId: 'other@s.whatsapp.net', taskKey: 'x', messagedCeo: false, messageId: 'c', routing: 'ignore', reason: 'acknowledgement', summary: null }, 40 * day);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.messageId)).toEqual(['b']);
+      expect(f.store.latestReplySummaries().get(EMPLOYEE)).toBe('Waiting on the client');
     } finally {
       f.store.close();
     }

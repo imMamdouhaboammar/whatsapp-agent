@@ -355,7 +355,8 @@ export class CeoCommandHandler {
     const settings = this.deps.store.getSettings();
     const replyText = message.text.trim();
     // #306: an acknowledgement needs no model call and never reaches the CEO under the default policy.
-    const acknowledgement = isAcknowledgementOnly(replyText);
+    // A file's caption is never one: the file itself may be the finished work.
+    const acknowledgement = message.type === 'text' && isAcknowledgementOnly(replyText);
     const classified: ClassifiedEmployeeReply = acknowledgement
       ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }
       : await classifyEmployeeReply(this.deps.geminiClient, {
@@ -373,16 +374,24 @@ export class CeoCommandHandler {
       chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, messagedCeo, summary,
     }, now);
 
-    if (acknowledgement) {
-      // An acknowledgement keeps an agreed time, a blocker or a snooze as they stand. It answers an open
-      // check-in the way #303 handles any answer, and a plain reminder the way any reply did before.
-      const interval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+    const firstInterval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+    const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
+    const verbatim = (badge: string) => `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`;
+
+    if (acknowledgement || classified.unreadable) {
+      // An acknowledgement or a reply nobody could read says nothing new about the task, so an agreed time,
+      // a blocker or a snooze stays as it is. It still answers an open check-in the way #303 handles any
+      // answer, and a plain reminder the way any reply did before.
       const answered = thread.checkInSentAt !== null
-        ? { checkInSentAt: null, nextNudgeAt: now + interval }
+        ? { state: 'replied' as const, etaAt: null, checkInSentAt: null, nextNudgeAt: now + firstInterval }
         : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
       this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
-      const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
-      record(messageCeo && await this.forwardToCeo(thread, message, `📩 رد جديد من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`));
+      const text = settings.notifyPolicy === 'all'
+        ? verbatim('📩 رد جديد')
+        : executiveMessages(settings.messageLocale).employeeReply({
+          label, task: thread.taskSummary, kind: 'unreadable', summary: null, blocker: null, decisionNeeded: false,
+        });
+      record(messageCeo && await this.forwardToCeo(thread, message, text));
       return;
     }
 
@@ -417,9 +426,10 @@ export class CeoCommandHandler {
       const peer = match?.chatId === message.chatId ? undefined : match;
       waitingOnMemberId = peer?.id ?? null;
       badge = `🔗 منتظر زميل (${peer?.name ?? classified.peerNameOrRole ?? 'غير محدد'})`;
-    } else if (thread.checkInSentAt !== null) {
+    } else if (thread.checkInSentAt !== null || (route.routing === 'digest' && settings.notifyPolicy !== 'all')) {
       // #303: an answer to the check-in that names no new time keeps the missed task followed up.
-      nextNudgeAt = now + (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+      // #306: so does a reply kept for the digest, since the CEO was not told about it right away.
+      nextNudgeAt = now + firstInterval;
     }
 
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.chatId, {
@@ -435,15 +445,13 @@ export class CeoCommandHandler {
       checkInSentAt: null,
     }, now);
 
-    const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
     // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
     const notifyText = settings.notifyPolicy === 'all'
-      ? `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`
+      ? verbatim(badge)
       : executiveMessages(settings.messageLocale).employeeReply({
         label,
         task: thread.taskSummary,
-        kind: route.reason === 'unreadable' ? 'unreadable'
-          : classified.intent === 'sick_leave' ? 'absence'
+        kind: classified.intent === 'sick_leave' ? 'absence'
           : classified.intent === 'done' || classified.intent === 'waiting_on_peer' ? classified.intent : 'other',
         summary,
         blocker: classified.intent === 'sick_leave' ? null : classified.blockerReason,

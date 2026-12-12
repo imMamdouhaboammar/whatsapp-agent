@@ -58,7 +58,7 @@ export interface ReplyRoutingRecord {
   createdAt: number;
 }
 
-/** Routing records older than this are pruned as new ones arrive. */
+/** Routing records older than this are pruned as new ones arrive, except each task's newest. */
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export interface CeoFollowUpThread {
@@ -478,7 +478,10 @@ export class CeoExecutiveSettingsStore {
       .prepare(`INSERT OR IGNORE INTO ceo_reply_routing (chat_id, task_key, message_id, routing, reason, messaged_ceo, summary, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(record.chatId, record.taskKey, record.messageId, record.routing, record.reason, record.messagedCeo ? 1 : 0, record.summary, now);
-    this.db.prepare('DELETE FROM ceo_reply_routing WHERE created_at < ?').run(now - REPLY_ROUTING_RETENTION_MS);
+    // The newest reply that says something about a task stays, however old, so the digest keeps its context.
+    this.db.prepare(`DELETE FROM ceo_reply_routing WHERE created_at < ? AND id NOT IN (
+      SELECT MAX(id) FROM ceo_reply_routing WHERE routing != 'ignore' GROUP BY chat_id, task_key
+    )`).run(now - REPLY_ROUTING_RETENTION_MS);
   }
 
   /**

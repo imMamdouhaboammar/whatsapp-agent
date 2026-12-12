@@ -50,6 +50,10 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const ACK_EMOJI = /[\u{1F44D}\u{1F44C}\u{1F64F}\u{1F44F}\u{1F4AA}\u{1FAE1}\u{2764}\u{1F642}\u{1F60A}\u{1F339}]/gu;
 /** Variation selector, joiner, skin tones and spaces that can sit beside an acknowledgement emoji. */
 const EMOJI_MODIFIERS = /\u{FE0F}|\u{200D}|\u{1F3FB}|\u{1F3FC}|\u{1F3FD}|\u{1F3FE}|\u{1F3FF}|\s/gu;
+const PICTOGRAPH = /\p{Extended_Pictographic}/u;
+const QUESTION = /[?؟]/;
+const LETTER = /\p{L}/gu;
+const READ_LETTER = /[a-zA-Z]|\p{Script=Arabic}/u;
 
 function phraseAt(words: string[], index: number): number {
   for (const phrase of ACK_PHRASES) {
@@ -62,10 +66,14 @@ function phraseAt(words: string[], index: number): number {
 export function isAcknowledgementOnly(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
+  // A question is never an acknowledgement, and neither is a status emoji such as ✅ or 🤒.
+  if (QUESTION.test(trimmed) || PICTOGRAPH.test(trimmed.replace(ACK_EMOJI, ''))) return false;
   if (!LETTER_OR_DIGIT.test(trimmed)) {
     const ackEmoji = trimmed.match(ACK_EMOJI)?.length ?? 0;
     return ackEmoji > 0 && trimmed.replace(ACK_EMOJI, '').replace(EMOJI_MODIFIERS, '') === '';
   }
+  // Words in a script the tokenizer drops (Cyrillic, accented Latin, ...) may carry news it cannot see.
+  if ((trimmed.match(LETTER) ?? []).some((letter) => !READ_LETTER.test(letter))) return false;
   const words = tokens(trimmed);
   if (words.length === 0 || words.length > MAX_ACK_TOKENS) return false;
   let acknowledged = false;

@@ -312,7 +312,9 @@ export class FollowUpAutopilot {
       if (t.status === 'completed' || t.state === 'done' as string) {
         done.push(`• ${label}: ${t.taskSummary}${latest}`);
       } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
-        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${t.blockerReason ? ` · ${t.blockerReason}` : ''}${latest}`);
+        // The summary usually restates the blocker, so the line shows one or the other.
+        const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';
+        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${why}${latest}`);
       } else {
         waiting.push(`• ${label}: ${t.taskSummary}${latest}`);
       }
