@@ -29,13 +29,15 @@ const WORDS: ReadonlyArray<[WordRole, readonly string[]]> = [
     'براحتك', 'ok', 'okay', 'okey', 'alright', 'great', 'perfect', 'cool', 'noted', 'got', 'sure',
   ]],
   ['hold', [
-    'ثواني', 'ثانيه', 'لحظه', 'لحظات', 'دقيقه', 'دقايق', 'دقائق', 'شويه', 'بعدين',
+    'ثواني', 'ثانيه', 'لحظه', 'لحظات', 'دقيقه', 'دقايق', 'دقائق', 'شويه',
     'هرد', 'ارد', 'وهرد', 'هرجع', 'ارجع', 'هرجعلك', 'ارجعلك', 'وارجعلك', 'وهرجعلك', 'هشوف', 'اشوف', 'وهشوف',
     'هكلمك', 'اكلمك', 'وهكلمك', 'later', 'minute', 'sec', 'second', 'moment', 'back', 'brb',
   ]],
   ['filler', [
     'يا', 'فندم', 'افندم', 'باشا', 'حبيبي', 'حبيبتي', 'غالي', 'غاليه', 'جدا', 'خالص', 'كتير', 'اوي', 'قوي', 'جزيلا',
     'ايدك', 'ربنا', 'الله', 'العافيه', 'خير', 'و', 'عليك', 'عليكي', 'عليكم',
+    // alone, "بعدين" is often "and then?", so it only closes beside a hold word ("هرد عليك بعدين")
+    'بعدين',
     'you', 'so', 'much', 'very', 'a', 'to', 'will', 'get', 'me', 'give', 'just', 'it', 'i', 'll', 'lot', 'for', 'all',
   ]],
 ];
@@ -88,14 +90,23 @@ const ENGLISH_REQUESTS = new Set([
 /** Bad news from the agent; a short "ok" after it is often disappointment, which the model should answer. */
 const BAD_NEWS_WORDS = new Set(['للاسف', 'ناسف', 'نعتذر', 'اسفين', 'اسف', 'خلص', 'خلصت', 'نفد', 'نفدت', 'نفذ', 'متوفرش', 'sorry', 'unfortunately', 'unavailable']);
 const BAD_NEWS_PHRASES = ['مش متوفر', 'غير متوفر', 'out of stock', 'sold out'];
+/**
+ * A price, an offer or a list of choices waits for the customer's decision, so an "ok" after it
+ * is an answer. Any digit counts too (amounts, sizes, dates).
+ */
+const DECISION_WORDS = new Set([
+  'سعر', 'السعر', 'بسعر', 'اسعار', 'الاسعار', 'عرض', 'العرض', 'عروض', 'خصم', 'الخصم', 'متاح', 'متاحه', 'المتاح', 'المتاحه',
+  'جنيه', 'ريال', 'درهم', 'دينار', 'مقاس', 'المقاس', 'مقاسات', 'المقاسات', 'لون', 'الوان', 'باقه', 'الباقه',
+  'price', 'prices', 'costs', 'cost', 'offer', 'discount', 'available', 'egp', 'sar', 'aed', 'usd', 'size', 'sizes',
+]);
 
 function asksOrBringsBadNews(agentTurn: string): boolean {
-  if (QUESTION.test(agentTurn) || PLACEHOLDER.test(agentTurn) || mentionsTrouble(agentTurn)) return true;
+  if (QUESTION.test(agentTurn) || DIGIT.test(agentTurn) || PLACEHOLDER.test(agentTurn) || mentionsTrouble(agentTurn)) return true;
   const normalized = normalizeWords(agentTurn);
   if (BAD_NEWS_PHRASES.some((phrase) => normalized.includes(phrase))) return true;
   return normalized.split(/\s+/).some((word) => {
     const bare = word.replace(/^[وف](?=\p{L}{3})/u, '');
-    return BAD_NEWS_WORDS.has(word) || ENGLISH_REQUESTS.has(word) || ARABIC_OFFER_OPENERS.has(bare) ||
+    return BAD_NEWS_WORDS.has(word) || DECISION_WORDS.has(bare) || ENGLISH_REQUESTS.has(word) || ARABIC_OFFER_OPENERS.has(bare) ||
       ARABIC_REQUEST_STEMS.some((request) => word.includes(request));
   });
 }
