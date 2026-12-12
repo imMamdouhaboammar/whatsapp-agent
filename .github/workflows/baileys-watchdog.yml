@@ -3,16 +3,16 @@ name: Baileys Upstream Watchdog & Sync Monitor
 'on':
   schedule:
     # Runs 3 times daily (02:00, 10:00, 18:00 UTC) to monitor upstream Baileys updates
-    - cron: '0 2,10,18 * * *'
+    - cron: 0 2,10,18 * * *
   workflow_dispatch:
     inputs:
       force:
-        description: 'Force update/re-check even if state has not changed'
+        description: Force update/re-check even if state has not changed
         required: false
         default: false
         type: boolean
       dry_run:
-        description: 'Dry run check without creating or editing GitHub issues'
+        description: Dry run check without creating or editing GitHub issues
         required: false
         default: false
         type: boolean
@@ -48,11 +48,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          FLAGS=""
+          ARGS=()
           if [ "${{ inputs.force }}" = "true" ]; then
-            FLAGS="$FLAGS --force"
+            ARGS+=("--force")
           fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            FLAGS="$FLAGS --dry-run"
+            ARGS+=("--dry-run")
           fi
-          bun run scripts/baileys-watchdog.ts $FLAGS
+          bun run scripts/baileys-watchdog.ts "${ARGS[@]}"

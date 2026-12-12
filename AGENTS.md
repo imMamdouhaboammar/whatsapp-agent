@@ -40,6 +40,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Fail-Closed Intent Evaluation**: Default unmapped, ambiguous, or novel customer intents to owner review drafts rather than speculative autopilot replies ([FL-068](./failure-lessons/068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md)).
 
 ### 6. Security, SAST & DevSecOps
+
 - **Deterministic Commercial Claim Verification**: Validate every customer-facing price, discount, and SKU in `replyText` against canonical catalog evidence via `verifyCommercialClaims`, holding ungrounded claims for owner review ([FL-062](./failure-lessons/062-hallucinated-commercial-claims-and-unanchored-offer-drift.md)).
 - **Regex Class Hygiene (CWE-20) & Table Parsing**: Escape hyphens in character classes (`[\s:|\-]`); validate markdown table separators cell-by-cell (`/^:?-+:?$/`) without useless escapes ([FL-007](./failure-lessons/007-codeql-regex-range-ascii-collision.md), [FL-016](./failure-lessons/016-markdown-table-parsing-and-regex-escapes.md)).
 - **Atomic File Access (No TOCTOU, CWE-367)**: Omit `existsSync` before read/write; handle `ENOENT` in `try/catch` ([FL-008](./failure-lessons/008-file-system-race-condition-toctou.md)).
