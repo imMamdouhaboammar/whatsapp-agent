@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -406,5 +406,75 @@ describe('backup and restore: second review (#249)', () => {
     const target = scratch('backup-unlisted-dst-');
     restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
     expect(existsSync(join(target, 'rsi-ledger.sqlite'))).toBe(false);
+  });
+});
+
+describe('backup and restore: third review (#249)', () => {
+  it('backs up a session that keeps changing for several passes, copying again only what changed', () => {
+    const source = scratch('backup-busy-');
+    seed(source);
+    const creds = join(source, 'session', 'creds.json');
+    let copies = 0;
+    const archive = join(scratch('backup-busy-out-'), 'archive');
+    createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => {
+        if (path !== creds) return;
+        copies += 1;
+        if (copies <= 5) writeFileSync(creds, JSON.stringify({ me: { id: '201000000002' }, counter: copies }));
+      }
+    });
+    expect(JSON.parse(readFileSync(join(archive, 'data', 'session', 'creds.json'), 'utf8'))).toEqual({ me: { id: '201000000002' }, counter: 5 });
+  });
+
+  it('leaves out a session file that was deleted after an earlier pass copied it', () => {
+    const source = scratch('backup-stray-');
+    seed(source);
+    const oldKey = join(source, 'session', 'app-state-sync-key-9.json');
+    writeFileSync(oldKey, JSON.stringify({ key: 'old' }));
+    const archive = join(scratch('backup-stray-out-'), 'archive');
+    createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => { if (path.endsWith('creds.json') && existsSync(oldKey)) rmSync(oldKey); }
+    });
+    expect(existsSync(join(archive, 'data', 'session', 'app-state-sync-key-9.json'))).toBe(false);
+    expect(() => verifyBackup(archive)).not.toThrow();
+  });
+
+  it('refuses to back up a data directory that does not exist or holds no data', () => {
+    const missing = join(scratch('backup-missing-'), 'nope');
+    expect(() => createBackup({ dataDir: missing, outDir: join(scratch('backup-missing-out-'), 'a'), appVersion: '1.10.0' })).toThrow(/does not exist/);
+    const empty = scratch('backup-empty-');
+    expect(() => createBackup({ dataDir: empty, outDir: join(scratch('backup-empty-out-'), 'a'), appVersion: '1.10.0' })).toThrow(/no data/);
+  });
+
+  it('refuses a listed database whose schema cannot be read', () => {
+    const { source, archive } = archiveOf('backup-unreadable');
+    const followups = join(archive, 'data', 'agent-followups.sqlite');
+    writeFileSync(followups, 'damaged');
+    const { raw, entries } = manifestEntries(archive);
+    for (const entry of entries) {
+      if (typeof entry === 'object' && entry !== null && Reflect.get(entry, 'path') === 'data/agent-followups.sqlite') {
+        Reflect.set(entry, 'sha256', sha(followups));
+        Reflect.set(entry, 'bytes', statSync(followups).size);
+      }
+    }
+    writeFileSync(join(archive, 'manifest.json'), JSON.stringify(raw));
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-unreadable-dst-'), supportedVersions: () => supported(source) })).toThrow(/agent-followups.sqlite.*could not be read/);
+  });
+
+  it('creates no missing parent folders for the backup and leaves a folder the user made at its mode', () => {
+    const source = scratch('backup-parent-');
+    seed(source);
+    const parent = join(scratch('backup-parent-out-'), 'not-there');
+    expect(() => createBackup({ dataDir: source, outDir: join(parent, 'a'), appVersion: '1.10.0' })).toThrow(/parent folder/);
+    expect(existsSync(parent)).toBe(false);
+    const premade = scratch('backup-mode-');
+    chmodSync(premade, 0o755);
+    expect(() => createBackup({
+      dataDir: source, outDir: premade, appVersion: '1.10.0',
+      beforeCopy: (path) => { if (path.endsWith('workbook.md')) throw new Error('disk full'); }
+    })).toThrow(/disk full/);
+    expect(statSync(premade).mode & 0o777).toBe(0o755);
   });
 });

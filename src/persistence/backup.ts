@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -63,8 +66,23 @@ export interface BackupManifest {
   entries: BackupEntry[];
 }
 
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/** Hashed in chunks, so a database of several gigabytes needs no buffer of its size. */
 function sha256(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
+  const hash = createHash('sha256');
+  const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
+  const fd = openSync(path, 'r');
+  try {
+    let read = readSync(fd, buffer, 0, HASH_CHUNK_BYTES, null);
+    while (read > 0) {
+      hash.update(buffer.subarray(0, read));
+      read = readSync(fd, buffer, 0, HASH_CHUNK_BYTES, null);
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 function sqlString(value: string): string {
@@ -130,36 +148,59 @@ function privateFile(path: string): void {
   chmodSync(path, 0o600);
 }
 
-/** Tries to get one unchanged pass over a folder the app keeps rewriting, such as the session keys. */
-const DIRECTORY_COPY_ATTEMPTS = 3;
+/** Rounds of copying again what changed, for a folder the app keeps rewriting such as the session keys. */
+const DIRECTORY_COPY_ROUNDS = 20;
+/** Pause between rounds, so a rotation Baileys is in the middle of can finish. */
+const DIRECTORY_COPY_PAUSE_MS = 50;
 
-/** Size and change time of every file under a folder, to tell whether it changed during a copy. */
-function folderState(root: string, skip: string | undefined): string {
-  return filesUnder(root, skip)
-    .map((file) => {
-      try {
-        const { size, mtimeMs, ctimeMs } = lstatSync(join(root, file));
-        return `${file}:${size}:${mtimeMs}:${ctimeMs}`;
-      } catch (error) {
-        if (isMissing(error)) return `${file}:gone`;
-        throw error;
-      }
-    })
-    .join('\n');
+/** Size and change times of every file under a folder, to tell which ones changed since they were copied. */
+function folderState(root: string, skip: string | undefined): Map<string, string> {
+  const state = new Map<string, string>();
+  for (const file of filesUnder(root, skip)) {
+    try {
+      const { size, mtimeMs, ctimeMs } = lstatSync(join(root, file));
+      state.set(file, `${size}:${mtimeMs}:${ctimeMs}`);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+  }
+  return state;
 }
 
 /**
- * Copies a folder until one pass sees no file change. Baileys rewrites `creds.json` and the key
- * files together, so a pass that caught a rotation half done is copied again; the files a backup
- * keeps then come from one moment, and the restored session decrypts.
+ * Copies a folder, then copies again only the files that changed or appeared since their copy and
+ * drops the copies of files that went away, until a full look finds nothing new. Baileys rewrites
+ * `creds.json` and the key files together, so the files a backup keeps then come from one moment
+ * and the restored session decrypts, even on a number that is busy while the backup runs.
  */
-function copyStableDirectory(root: string, skip: string | undefined, copyFile: (file: string) => BackupEntry | undefined): BackupEntry[] {
-  for (let attempt = 1; attempt <= DIRECTORY_COPY_ATTEMPTS; attempt += 1) {
-    const before = folderState(root, skip);
-    const copied = filesUnder(root, skip).flatMap((file) => copyFile(file) ?? []);
-    if (folderState(root, skip) === before) return copied;
+function copyStableDirectory(
+  root: string,
+  skip: string | undefined,
+  copyFile: (file: string) => BackupEntry | undefined,
+  removeCopy: (file: string) => void
+): BackupEntry[] {
+  const copied = new Map<string, { state: string; entry: BackupEntry }>();
+  for (let round = 1; round <= DIRECTORY_COPY_ROUNDS; round += 1) {
+    const current = folderState(root, skip);
+    for (const file of copied.keys()) {
+      if (current.has(file)) continue;
+      removeCopy(file);
+      copied.delete(file);
+    }
+    const changed = [...current].filter(([file, state]) => copied.get(file)?.state !== state);
+    if (changed.length === 0) return [...copied.values()].map(({ entry }) => entry).toSorted((a, b) => a.path.localeCompare(b.path));
+    if (round > 1) Bun.sleepSync(DIRECTORY_COPY_PAUSE_MS);
+    for (const [file, state] of changed) {
+      const entry = copyFile(file);
+      if (entry) {
+        copied.set(file, { state, entry });
+      } else {
+        removeCopy(file);
+        copied.delete(file);
+      }
+    }
   }
-  throw new Error(`${root} kept changing while it was copied; run the backup again`);
+  throw new Error(`${root} kept changing while it was copied; run the backup again, or use --no-session`);
 }
 
 /**
@@ -175,9 +216,13 @@ export function createBackup(options: {
   /** Test hook: runs before each non-SQLite file is copied. */
   beforeCopy?: (path: string) => void;
 }): BackupManifest {
-  const { outDir } = options;
+  const { dataDir, outDir } = options;
+  if (!existsSync(dataDir)) throw new Error(`The data directory ${dataDir} does not exist; check DATA_DIR`);
   if (!isEmptyDirectory(outDir)) throw new Error(`The backup folder ${outDir} is not empty`);
   const premade = existsSync(outDir);
+  if (!premade && !existsSync(dirname(outDir))) {
+    throw new Error(`The parent folder of ${outDir} does not exist; create it first`);
+  }
   try {
     return writeBackup(options);
   } catch (error) {
@@ -192,12 +237,18 @@ export function createBackup(options: {
   }
 }
 
+/** Mode for a backup folder the backup creates; a folder the user made keeps its own. */
+const PRIVATE_FOLDER = 0o700;
+
 function writeBackup(options: Parameters<typeof createBackup>[0]): BackupManifest {
   const { dataDir, outDir, appVersion, beforeCopy } = options;
   const includeSession = options.includeSession ?? true;
-  mkdirSync(join(outDir, DATA_ROOT), { recursive: true, mode: 0o700 });
-  chmodSync(outDir, 0o700);
-  chmodSync(join(outDir, DATA_ROOT), 0o700);
+  if (!existsSync(outDir)) {
+    mkdirSync(outDir, { mode: PRIVATE_FOLDER });
+    chmodSync(outDir, PRIVATE_FOLDER);
+  }
+  mkdirSync(join(outDir, DATA_ROOT), { mode: PRIVATE_FOLDER });
+  chmodSync(join(outDir, DATA_ROOT), PRIVATE_FOLDER);
   const entries: BackupEntry[] = [];
 
   const copy = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => boolean | void): BackupEntry | undefined => {
@@ -231,12 +282,23 @@ function writeBackup(options: Parameters<typeof createBackup>[0]): BackupManifes
     if (key === 'session' && !includeSession) continue;
     const root = join(dataDir, dir);
     const skip = key === 'session' ? SESSION_GUARD : undefined;
-    entries.push(...copyStableDirectory(root, skip, (file) => copy('directory', join(dir, file), (target) => copyLiveFile(join(root, file), target, beforeCopy))));
+    entries.push(
+      ...copyStableDirectory(
+        root,
+        skip,
+        (file) => copy('directory', join(dir, file), (target) => copyLiveFile(join(root, file), target, beforeCopy)),
+        (file) => rmSync(join(outDir, toArchivePath(join(dir, file))), { force: true })
+      )
+    );
   }
 
   for (const { file } of Object.values(STATE_FILES)) {
     const source = join(dataDir, file);
     if (existsSync(source)) add('state', file, (target) => copyLiveFile(source, target, beforeCopy));
+  }
+
+  if (!entries.some((entry) => entry.kind === 'database')) {
+    throw new Error(`${dataDir} holds no data files; check DATA_DIR`);
   }
 
   const versions = new Map(collectSchemaStatus(join(outDir, DATA_ROOT)).map((status) => [toArchivePath(status.file), status.stores]));
@@ -352,12 +414,15 @@ function occupiedBy(dataDir: string): string | undefined {
 
 /** The schema versions read from the archived database files the manifest lists; an unreadable one is refused. */
 function archivedVersions(archiveDir: string, manifest: BackupManifest): SchemaVersion[] {
-  const listed = new Set(manifest.entries.filter((entry) => entry.kind === 'database').map((entry) => entry.path));
-  return collectSchemaStatus(join(archiveDir, DATA_ROOT))
-    .filter(({ file }) => listed.has(toArchivePath(file)))
-    .flatMap(({ file, stores, error }) => {
-      if (error) throw new Error(`The backup's ${file} could not be read: ${error}`);
-      return stores;
+  const status = new Map(collectSchemaStatus(join(archiveDir, DATA_ROOT)).map((item) => [toArchivePath(item.file), item]));
+  return manifest.entries
+    .filter((entry) => entry.kind === 'database')
+    .flatMap(({ path }) => {
+      const item = status.get(path);
+      const file = path.slice(DATA_ROOT.length + 1);
+      if (!item) throw new Error(`The backup's ${file} could not be read: it is not a SQLite database`);
+      if (item.error) throw new Error(`The backup's ${file} could not be read: ${item.error}`);
+      return item.stores;
     });
 }
 

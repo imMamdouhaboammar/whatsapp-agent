@@ -3,8 +3,8 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { createPointInTimeMemoryView, MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { WhatsAppSocketClient } from './transport/whatsapp-socket';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
@@ -210,11 +210,14 @@ function backup(options: string[]) {
     return;
   }
   const includeSession = !options.includes('--no-session');
-  const stamp = new Date().toISOString().replaceAll(':', '-').replace(/\.\d+Z$/, 'Z');
-  const outDir = out ?? join('backups', `wa-backup-${stamp}`);
+  // Milliseconds keep two backups started in the same second apart.
+  const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+  if (!out) mkdirSync('backups', { recursive: true });
+  const outDir = resolve(out ?? join('backups', `wa-backup-${stamp}`));
   const manifest = createBackup({ dataDir: resolveDataDir(), outDir, appVersion: appVersion(), includeSession });
   const bytes = manifest.entries.reduce((sum, entry) => sum + entry.bytes, 0);
   console.log(`Backed up ${manifest.entries.length} files (${bytes} bytes) to ${outDir}`);
+  if (!out) console.log('In a container, pass --out on a mounted volume, or the backup goes when the container does.');
   if (manifest.entries.some((entry) => entry.path.startsWith(`data/${DATA_DIRECTORIES.session.dir}/`))) {
     console.log('This backup holds the WhatsApp session keys: anyone who has it can use the number. Keep it private, or run with --no-session.');
   }
