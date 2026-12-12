@@ -37,18 +37,6 @@
         "action": "draft"
       },
       {
-        "id": "consent",
-        "intent": "consent_request",
-        "effect": "require_approval",
-        "action": "draft"
-      },
-      {
-        "id": "recipient",
-        "intent": "recipient_confusion",
-        "effect": "require_approval",
-        "action": "draft"
-      },
-      {
         "id": "spam",
         "intent": "spam",
         "effect": "deny",
@@ -115,7 +103,7 @@
       "kind": "decision",
       "value": {
         "action": "reply",
-        "intent": "consent_request",
+        "intent": "sensitive_inquiry",
         "confidence": 0.95,
         "replyText": "ده رد تجريبي للمراجعة"
       }
@@ -142,7 +130,7 @@
       "kind": "decision",
       "value": {
         "action": "reply",
-        "intent": "recipient_confusion",
+        "intent": "sensitive_inquiry",
         "confidence": 0.95,
         "replyText": "ده رد تجريبي للمراجعة"
       }
@@ -160,7 +148,7 @@
       "kind": "decision",
       "value": {
         "action": "reply",
-        "intent": "recipient_confusion",
+        "intent": "sensitive_inquiry",
         "confidence": 0.95,
         "replyText": "ده رد تجريبي للمراجعة"
       }

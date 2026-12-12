@@ -113,7 +113,7 @@ describe('ModeratorAgent', () => {
       return {
         text: JSON.stringify({
           action: 'reply',
-          intent: 'product_inquiry',
+          intent: 'general_faq',
           replyText: 'الباقة بتشمل إدارة كاملة لحسابات السوشيال ميديا مع الرد الآلي والمتابعة.',
           confidence: 0.96
         })
@@ -155,7 +155,7 @@ describe('ModeratorAgent', () => {
       return {
         text: JSON.stringify({
           action: 'reply',
-          intent: 'business_consultation',
+          intent: 'general_faq',
           replyText: 'أهلاً بك يا فندم، يشرفنا التعامل معك',
           confidence: 0.94,
           extractedFacts: ['يعمل مدير تسويق في شركة النور', 'الميزانية المتاحة 10 آلاف دولار'],
