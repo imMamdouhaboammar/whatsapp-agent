@@ -681,6 +681,23 @@ export class SendLedger {
     });
   }
 
+  /**
+   * WA-AUDIT-06: intents for one chat whose WhatsApp call started at or after `sinceMs`,
+   * newest first. Bounded, because the outbound gate only needs the last minute.
+   */
+  recentNetworkStarts(chatId: string, sinceMs: number, limit = 200): Array<{ intent: SendIntent; networkStartedAt: number }> {
+    const rows = this.db.prepare(`
+      SELECT i.*, MAX(a.network_started_at) AS gate_network_started_at
+      FROM send_intents i JOIN send_attempts a ON a.intent_id = i.id
+      WHERE i.chat_id = ? AND a.network_started_at IS NOT NULL AND a.network_started_at >= ?
+      GROUP BY i.id ORDER BY gate_network_started_at DESC LIMIT ?
+    `).all(chatId, sinceMs, limit);
+    return rows.map((row) => {
+      const startedAt = readRow(row).gate_network_started_at;
+      return { intent: this.rowToIntent(row), networkStartedAt: typeof startedAt === 'number' ? startedAt : 0 };
+    });
+  }
+
   due(now = Date.now(), limit = 20): SendIntent[] {
     const rows = this.db.prepare(`
       SELECT * FROM send_intents WHERE state='queued' AND next_attempt_at <= ?

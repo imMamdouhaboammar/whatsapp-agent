@@ -205,7 +205,7 @@ describe('S08 and S01 durable send diagnostics integration', () => {
 
     diagnostics.startTrace = realStart;
     diagnostics.recordStage = () => { throw new Error('instrumentation unavailable'); };
-    const second = await service.sendText(intent({ sourceId: 'another-independent-intent' }));
+    const second = await service.sendText(intent({ sourceId: 'another-independent-intent', text: `${messageText} (second)` }));
     expect(second.intent.state).toBe('accepted');
     diagnostics.recordReceipt = () => { throw new Error('instrumentation unavailable'); };
     expect(service.receipt(chatId, nativeId, 'read')?.state).toBe('read');
