@@ -97,14 +97,18 @@ export class FollowUpAutopilot {
       let nudged = 0;
       let escalated = 0;
 
+      // #295: a wait that is over goes back to the mediator outside quiet hours, whether or not
+      // follow-up nudges are on, since mediation runs on every employee report.
+      if (!isInsideQuietHours(zonedSlot(nowMs, settings.timeZone).hour, settings.quietStartHour, settings.quietEndHour)) {
+        await this.deps.resumeMediations?.().catch((err: unknown) => {
+          logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
+        });
+      }
+
       if (settings.autoFollowUpEnabled) {
         // WA-AUDIT-05: wall-clock hours come from the workspace zone, not the server's TZ.
         const { hour } = zonedSlot(nowMs, settings.timeZone);
         if (!isInsideQuietHours(hour, settings.quietStartHour, settings.quietEndHour)) {
-          // #295: a wait that is over goes back to the mediator, under the same rules as a nudge.
-          await this.deps.resumeMediations?.().catch((err: unknown) => {
-            logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
-          });
           const threads = this.deps.store.listFollowUpThreads(50);
           for (const thread of threads) {
             if (thread.status !== 'active') continue;

@@ -81,10 +81,12 @@ const MEDIATION_TIMING_SCHEMA = `
     peer_name TEXT NOT NULL,
     peer_key TEXT NOT NULL,
     source_message_id TEXT NOT NULL,
+    origin_message_id TEXT NOT NULL,
     decision TEXT NOT NULL CHECK (decision IN ('intervene_now', 'wait')),
     reason TEXT NOT NULL,
     wait_until INTEGER,
     conflict_id TEXT REFERENCES team_conflicts(id),
+    clock_start INTEGER NOT NULL,
     closed_at INTEGER,
     created_at INTEGER NOT NULL,
     UNIQUE (thread_chat_id, source_message_id)
@@ -168,10 +170,12 @@ export interface MediationDecision {
   peerChatId: string | null;
   peerName: string;
   sourceMessageId: string;
+  originMessageId: string;
   decision: 'intervene_now' | 'wait';
   reason: string;
   waitUntil: number | null;
   conflictId: string | null;
+  clockStart: number;
   closedAt: number | null;
   createdAt: number;
 }
@@ -182,10 +186,12 @@ interface MediationDecisionRow {
   peer_chat_id: string | null;
   peer_name: string;
   source_message_id: string;
+  origin_message_id: string;
   decision: MediationDecision['decision'];
   reason: string;
   wait_until: number | null;
   conflict_id: string | null;
+  clock_start: number;
   closed_at: number | null;
   created_at: number;
 }
@@ -199,10 +205,12 @@ function mapMediationDecision(row: MediationDecisionRow): MediationDecision {
     peerChatId: row.peer_chat_id,
     peerName: row.peer_name,
     sourceMessageId: row.source_message_id,
+    originMessageId: row.origin_message_id,
     decision: row.decision,
     reason: row.reason,
     waitUntil: row.wait_until,
     conflictId: row.conflict_id,
+    clockStart: row.clock_start,
     closedAt: row.closed_at,
     createdAt: row.created_at,
   };
@@ -993,6 +1001,10 @@ export class CeoExecutiveSettingsStore {
     threadChatId: string;
     peer: MediationPeer;
     sourceMessageId: string;
+    /** The employee message the wait started from; a resumed run names it too. */
+    originMessageId?: string;
+    /** When the minimum wait started counting; defaults to now. */
+    clockStart?: number;
     decision: MediationDecision['decision'];
     reason: string;
     waitUntil: number | null;
@@ -1000,10 +1012,11 @@ export class CeoExecutiveSettingsStore {
   }, now = Date.now()): void {
     this.db.query(`
       INSERT OR IGNORE INTO team_mediation_decisions (thread_chat_id, peer_chat_id, peer_name, peer_key,
-        source_message_id, decision, reason, wait_until, conflict_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        source_message_id, origin_message_id, decision, reason, wait_until, conflict_id, clock_start, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(input.threadChatId, input.peer.chatId, input.peer.name, mediationPeerKey(input.peer), input.sourceMessageId,
-      input.decision, input.reason, input.waitUntil, input.conflictId, now);
+      input.originMessageId ?? input.sourceMessageId, input.decision, input.reason, input.waitUntil, input.conflictId,
+      input.clockStart ?? now, now);
   }
 
   getMediationDecision(threadChatId: string, sourceMessageId: string): MediationDecision | undefined {
@@ -1021,16 +1034,16 @@ export class CeoExecutiveSettingsStore {
   }
 
   /**
-   * #295: when this employee began waiting on this colleague: the first open decision on that wait
-   * since `since` (the start of the current task), or undefined when this is the first report.
+   * #295: the latest open wait of this employee on this colleague since `since` (the start of the
+   * current task), which carries the minimum-wait clock forward; undefined on a first report.
    */
-  waitingSince(threadChatId: string, peer: MediationPeer, since: number): number | undefined {
-    const row = this.db.query<{ created_at: number }, [string, string, number]>(`
-      SELECT created_at FROM team_mediation_decisions
-      WHERE thread_chat_id = ? AND peer_key = ? AND closed_at IS NULL AND created_at >= ?
-      ORDER BY id ASC LIMIT 1
+  openMediationWait(threadChatId: string, peer: MediationPeer, since: number): MediationDecision | undefined {
+    const row = this.db.query<MediationDecisionRow, [string, string, number]>(`
+      SELECT * FROM team_mediation_decisions
+      WHERE thread_chat_id = ? AND peer_key = ? AND decision = 'wait' AND closed_at IS NULL AND created_at >= ?
+      ORDER BY id DESC LIMIT 1
     `).get(threadChatId, mediationPeerKey(peer), since);
-    return row?.created_at;
+    return row ? mapMediationDecision(row) : undefined;
   }
 
   /** #295: ends the open waits of one employee, on one colleague or on all of them. */
