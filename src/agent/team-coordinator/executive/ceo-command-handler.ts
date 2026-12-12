@@ -372,7 +372,9 @@ export class CeoCommandHandler {
       badge = '⚠️ متوقف (Blocker)';
     } else if (classified.intent === 'waiting_on_peer') {
       nextState = 'blocked';
-      const peer = classified.peerNameOrRole ? this.deps.store.resolveRosterMember(classified.peerNameOrRole) : undefined;
+      const match = classified.peerNameOrRole ? this.deps.store.resolveRosterMember(classified.peerNameOrRole) : undefined;
+      // A loose name or role match can land on the employee who is replying; they never wait on themselves.
+      const peer = match?.chatId === message.chatId ? undefined : match;
       waitingOnMemberId = peer?.id ?? null;
       badge = `🔗 منتظر زميل (${peer?.name ?? classified.peerNameOrRole ?? 'غير محدد'})`;
     }

@@ -708,10 +708,10 @@ export class CeoExecutiveSettingsStore {
     return {items,total,nextOffset:offset+limit<total?offset+limit:null};
   }
 
-  listFollowUpThreads(limit = 20): CeoFollowUpThread[] {
-    const rows = this.db
-      .query('SELECT * FROM ceo_followup_threads ORDER BY updated_at DESC LIMIT ?')
-      .all(limit);
+  listFollowUpThreads(limit = 20, status?: CeoFollowUpThread['status']): CeoFollowUpThread[] {
+    const rows = status
+      ? this.db.query('SELECT * FROM ceo_followup_threads WHERE status = ? ORDER BY updated_at DESC LIMIT ?').all(status, limit)
+      : this.db.query('SELECT * FROM ceo_followup_threads ORDER BY updated_at DESC LIMIT ?').all(limit);
     const threads: CeoFollowUpThread[] = [];
     for (const row of rows) {
       const mapped = this.mapFollowUpRow(row);

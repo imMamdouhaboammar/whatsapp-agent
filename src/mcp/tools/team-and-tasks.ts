@@ -284,8 +284,9 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
           });
         }
         if (action === 'detect_deadlocks') {
-          const threads = ctx.ceoSettings ? ctx.ceoSettings.listFollowUpThreads(100) : [];
-          return { deadlocks: consensus.detectDeadlocks(threads, taskEngine.listTasks({ status: 'active', limit: 200 })) };
+          const threads = ctx.ceoSettings ? ctx.ceoSettings.listFollowUpThreads(500, 'active') : [];
+          const roster = ctx.ceoSettings ? ctx.ceoSettings.listRoster() : [];
+          return { deadlocks: consensus.detectDeadlocks(threads, roster, taskEngine.listTasks({ status: 'active', limit: 200 })) };
         }
         if (action === 'recommend_assignee') {
           const roster = ctx.ceoSettings ? ctx.ceoSettings.listRoster(true) : [];
