@@ -105,6 +105,10 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
+/** #292: asked of the model in group chats only; any value but null holds the reply for the owner. */
+const GROUP_INTERVENTION_FIELD = `,
+  "groupIntervention": null // للجروب بس: "correction" لو ردك بيصحح كلام عضو، "dispute" لو بتدخل في خلاف بين أعضاء أو بتاخد صف حد، "personal" لو بيلمس موضوع شخصي لعضو. أي قيمة غير null بتروح لصاحب الحساب كمسودة وما بتتبعتش في الجروب`;
+
 export class ModeratorAgent {
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
@@ -502,7 +506,7 @@ ${message.text || message.transcription || `[${message.type}]`}
   "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
   "extractedFacts": ["أي معلومة جديدة مفيدة عن الشخص أو متطلباته، مثل: ميزانيته، طبيعة عمله"],
   "extractedCommitments": ["أي وعد أو التزام قدمه أحد الطرفين، مثل: وعدته بالتواصل غداً"],
-  "contactStage": "lead | qualified | negotiation | customer | vip"
+  "contactStage": "lead | qualified | negotiation | customer | vip"${isGroup ? GROUP_INTERVENTION_FIELD : ''}
 }`;
 
     const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}`;
@@ -757,6 +761,12 @@ ${message.text || message.transcription || `[${message.type}]`}
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
+    // #292: a group reply that corrects a member, steps into a dispute or touches a member's personal
+    // matter goes to the owner as a draft; the flag means nothing outside a group.
+    if (isGroup && parsedDecision.groupIntervention && parsedDecision.action === 'reply') {
+      parsedDecision.action = 'draft';
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${parsedDecision.groupIntervention} is held for the owner]`.trim();
+    }
     if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
       parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
         firstReplyInChat: !history.some((entry) => entry.isFromMe)
@@ -875,6 +885,7 @@ ${message.text || message.transcription || `[${message.type}]`}
       extractedFacts: output.extractedFacts,
       extractedCommitments: output.extractedCommitments,
       contactStage: output.contactStage,
+      groupIntervention: output.groupIntervention,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls
     };

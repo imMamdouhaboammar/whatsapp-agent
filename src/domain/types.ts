@@ -150,6 +150,9 @@ export interface SecurityAlertTrace {
   autoFallbackMode?: AgentMode;
 }
 
+/** #292: a group reply that the model judged sensitive; it goes to the owner as a draft. */
+export type GroupIntervention = 'correction' | 'dispute' | 'personal';
+
 export interface AgentDecision {
   action: AutonomyAction;
   intent: string;
@@ -162,6 +165,8 @@ export interface AgentDecision {
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
+  /** Group chats only; undefined when the model flagged nothing. */
+  groupIntervention?: GroupIntervention;
   modelRouting?: ModelRoutingTrace;
   worldPrediction?: WorldPredictionTrace;
   externalToolCalls?: ExternalToolTrace[];

@@ -1,0 +1,85 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { ChatContent, GeminiClient } from '../src/ai/gemini-client';
+import { parseModeratorDecision } from '../src/ai/moderator-decision';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { MemoryStore } from '../src/domain/memory-store';
+
+// #292 follow-up: in a group, a reply that corrects a member, takes a side in a dispute or touches a
+// member's personal matter goes to the owner as a draft instead of being posted in the group.
+const GROUP = '120363000000000292@g.us';
+const MEMBER = '201000000292@s.whatsapp.net';
+const DIRECT = '201000000293@s.whatsapp.net';
+
+const decision = (overrides: Record<string, unknown> = {}) => JSON.stringify({
+  action: 'reply',
+  intent: 'general_faq',
+  replyText: 'لا يا أحمد، المعاد اتغير للساعة 5 مش 4.',
+  reasoning: 'answering the member',
+  confidence: 0.95,
+  ...overrides,
+});
+
+const memories: MemoryStore[] = [];
+afterEach(() => {
+  for (const memory of memories.splice(0)) memory.close();
+});
+
+async function runTurn(chatId: string, response: string) {
+  const memory = new MemoryStore({ dbPath: ':memory:' });
+  memories.push(memory);
+  const prompts: ChatContent[][] = [];
+  const gemini: Pick<GeminiClient, 'generateContent'> = {
+    generateContent: async (sent) => {
+      prompts.push(sent);
+      return { text: response };
+    },
+  };
+  const moderator = new ModeratorAgent(gemini, memory);
+  const message = {
+    id: `msg-${crypto.randomUUID()}`, chatId, sender: MEMBER, text: 'المعاد الساعة 4 صح؟',
+    timestamp: Date.now(), isFromMe: false, isGroup: chatId.endsWith('@g.us'), type: 'text' as const,
+  };
+  memory.addMessage(message);
+  memory.setChatMode(chatId, 'autopilot');
+  const result = await moderator.processInboundMessage(message);
+  const promptText = prompts.flatMap((content) => content.flatMap((c) => c.parts.map((p) => p.text ?? ''))).join('\n');
+  return { result, memory, promptText };
+}
+
+describe('sensitive group interventions go to the owner as a draft (#292)', () => {
+  it.each(['correction', 'dispute', 'personal'])('holds a %s reply in a group for the owner', async (kind) => {
+    const { result, memory } = await runTurn(GROUP, decision({ groupIntervention: kind }));
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.action).toBe('draft');
+    expect(result.decision.reasoning).toContain(`[Group guard: ${kind}`);
+    expect(result.draftCreated?.proposedReply).toContain('المعاد اتغير');
+    expect(memory.getPendingDrafts().map((draft) => draft.chatId)).toEqual([GROUP]);
+  });
+
+  it('posts an ordinary group reply the model did not flag', async () => {
+    for (const flag of [undefined, null, 'none', 'something_else']) {
+      const { result } = await runTurn(GROUP, decision({ groupIntervention: flag }));
+      expect(result.decision.action).toBe('reply');
+      expect(result.shouldSendImmediately).toBe(true);
+    }
+  });
+
+  it('leaves one-to-one chats alone, flag or not', async () => {
+    const { result } = await runTurn(DIRECT, decision({ groupIntervention: 'correction' }));
+    expect(result.decision.action).toBe('reply');
+    expect(result.shouldSendImmediately).toBe(true);
+  });
+
+  it('asks the model for the flag in groups only', async () => {
+    expect((await runTurn(GROUP, decision())).promptText).toContain('"groupIntervention"');
+    expect((await runTurn(DIRECT, decision())).promptText).not.toContain('groupIntervention');
+  });
+
+  it('reads only the three known kinds from the model output', () => {
+    const kinds = ['correction', 'dispute', 'personal', 'none', '', 7, null, undefined].map((value) => {
+      const parsed = parseModeratorDecision(decision({ groupIntervention: value }));
+      return parsed.ok ? parsed.value.groupIntervention : 'unparsed';
+    });
+    expect(kinds).toEqual(['correction', 'dispute', 'personal', undefined, undefined, undefined, undefined, undefined]);
+  });
+});
