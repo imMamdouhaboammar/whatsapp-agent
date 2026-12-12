@@ -54,7 +54,7 @@ that work without extra credentials; the rest are listed so a self-hosted build
 can add them deliberately.
 
 | Binary | Feature | In the stock image | Without it |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `cwebp` (Debian `webp`) | Sticker Studio (`POST /api/media/sticker`, `POST /api/chats/:chatId/stickers`) | Yes | Sticker endpoints answer `503 cwebp utility is not installed on this server` |
 | `ffmpeg` | Voice-note replies (WAV to OGG Opus) | No | Voice synthesis fails; it also needs Google Cloud credentials from `gcloud`, which the stock image does not include |
 | `gcloud` | `GEMINI_PROVIDER=vertex` or `auto` credential lookup | No | Use `GEMINI_PROVIDER=api_key` with `GEMINI_API_KEY` (the image default) |
