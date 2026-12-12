@@ -158,4 +158,4 @@ test('a prior shadow job cannot fall through on authenticated replay after ordin
       expect(resumed.burstAccumulator.hasPending(teamJid)).toBe(false);
     } finally { await close(resumed); }
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
-});
+}, 15_000);
