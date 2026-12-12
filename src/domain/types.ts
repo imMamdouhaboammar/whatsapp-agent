@@ -270,6 +270,14 @@ export interface AgentDraft {
   createdAt: number;
   modelRouting?: ModelRoutingTrace;
   toolCall?: PendingToolCall;
+  /** #308: set on a message to an employee drafted by the executive assistant, never on a customer reply. */
+  executive?: ExecutiveDraftOrigin;
+}
+
+/** #308: why the executive assistant drafted a message to an employee. */
+export interface ExecutiveDraftOrigin {
+  purpose: 'command' | 'nudge' | 'check_in' | 'mediation';
+  employeeChatId: string;
 }
 
 export type ContactStage = 'lead' | 'qualified' | 'negotiation' | 'customer' | 'vip' | 'archived';

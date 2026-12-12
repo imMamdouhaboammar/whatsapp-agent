@@ -19,6 +19,7 @@ import { scrubCredentials } from './learning-memory';
 import { validateReadOnlySql } from './sql-guardrail';
 import type {
   AgentDraft,
+  ExecutiveDraftOrigin,
   AgentMode,
   ChatMessage,
   ChatSummary,
@@ -183,8 +184,17 @@ function decodeDraft(value: unknown): AgentDraft {
     confidence: numberColumn(row, 'confidence'),
     status: enumColumn(row, 'status', 'pending', 'approved', 'rejected', 'sent'),
     createdAt: numberColumn(row, 'created_at'),
-    toolCall: isPendingToolCall(toolCall) ? toolCall : undefined
+    toolCall: isPendingToolCall(toolCall) ? toolCall : undefined,
+    executive: decodeExecutiveOrigin(parseJson(optionalText(row, 'executive')))
   };
+}
+
+const EXECUTIVE_PURPOSES: ReadonlyArray<ExecutiveDraftOrigin['purpose']> = ['command', 'nudge', 'check_in', 'mediation'];
+
+function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
+  if (!isRecord(value) || typeof value.employeeChatId !== 'string') return undefined;
+  const purpose = EXECUTIVE_PURPOSES.find((candidate) => candidate === value.purpose);
+  return purpose ? { purpose, employeeChatId: value.employeeChatId } : undefined;
 }
 
 function decodeReflection(value: unknown) {
@@ -265,7 +275,11 @@ export class SqliteStore {
     this.db.run('PRAGMA busy_timeout = 5000;');
     this.db.run('PRAGMA temp_store = MEMORY;');
     this.db.run('PRAGMA cache_size = -16000;');
-    runMigrations(this.db, 'memory.core', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+    runMigrations(this.db, 'memory.core', [
+      { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
+      // #308: an executive draft names its purpose and employee, so its edits teach the executive assistant.
+      { version: 2, name: 'draft_executive_origin', up: (db) => addColumnIfMissing(db, 'drafts', 'executive', 'executive TEXT') },
+    ]);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -750,8 +764,8 @@ export class SqliteStore {
   // --- Drafts ---
   saveDraft(draft: AgentDraft) {
     const stmt = this.db.prepare(`
-      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call)
-      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call)
+      INSERT INTO drafts (id, chat_id, incoming_message_id, incoming_text, proposed_reply, reasoning, confidence, status, created_at, tool_call, executive)
+      VALUES ($id, $chat_id, $incoming_message_id, $incoming_text, $proposed_reply, $reasoning, $confidence, $status, $created_at, $tool_call, $executive)
       ON CONFLICT(id) DO UPDATE SET
         proposed_reply = excluded.proposed_reply,
         status = excluded.status,
@@ -768,7 +782,8 @@ export class SqliteStore {
       $confidence: draft.confidence,
       $status: draft.status,
       $created_at: draft.createdAt,
-      $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null
+      $tool_call: draft.toolCall ? JSON.stringify(draft.toolCall) : null,
+      $executive: draft.executive ? JSON.stringify(draft.executive) : null
     });
   }
 
