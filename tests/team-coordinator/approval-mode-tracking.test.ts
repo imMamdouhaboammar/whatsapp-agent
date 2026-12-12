@@ -126,6 +126,45 @@ describe('executive follow-ups in approval mode', () => {
     expect(f.store.getFollowUpThread(EMPLOYEE)).toBeUndefined();
   });
 
+  it('hands the chat back when the retry of an unresolved send fails, since nothing else will be offered', async () => {
+    const f = await approvalModeCommand();
+    f.useTransport(ambiguous);
+    const approved = await f.delivery.approveDraft(f.draft.id);
+    f.useTransport(notConnected);
+    await f.delivery.retryUncertain(approved.result?.intent.id ?? '', 'retry-1');
+    const [exhausted] = await f.delivery.dispatchDue(Date.now() + 120_000);
+    expect(exhausted?.intent.state).toBe('failed');
+
+    await f.autopilot.tick();
+    expect(await f.handler.tryHandle(message(EMPLOYEE, 'hi, any news?'))).toBeNull();
+  });
+
+  it('counts the draft as sent when the first send is accepted late and its queued retry is cancelled', async () => {
+    const f = await approvalModeCommand();
+    f.memoryStore.updateDraftStatus(f.draft.id, 'approved');
+    const ledger = f.memoryStore.getSendLedger();
+    const send = { sourceRevision: 1, actionKind: 'text', chatId: EMPLOYEE, text: 'Hi Sara, where is the deck?', policyRevision: 1 } as const;
+    const first = ledger.createIntent({ ...send, sourceKind: 'draft', sourceId: f.draft.id });
+    const claimed = ledger.claim(first.id, 'worker', Date.now(), 1);
+    ledger.recoverInterrupted(Date.now() + 10);
+    const retry = ledger.createRetryIntent({ ...send, sourceKind: 'ui', sourceId: `retry:${first.id}:1`, parentIntentId: first.id });
+    ledger.accepted(first.id, claimed?.attempt.id ?? '', 'native-late');
+    expect(ledger.getIntent(retry.id)?.state).toBe('failed');
+
+    expect(f.memoryStore.getDraftOutcome(f.draft.id)).toBe('sent');
+  });
+
+  it('starts no tracking when WhatsApp reports the sent draft as failed', async () => {
+    const f = await approvalModeCommand();
+    const approved = await f.delivery.approveDraft(f.draft.id);
+    f.delivery.deliveryFailed(EMPLOYEE, approved.result?.intent.nativeMessageId ?? '');
+    expect(f.memoryStore.getDraft(f.draft.id)?.status).toBe('sent');
+
+    await f.autopilot.tick();
+    expect(f.store.getFollowUpThread(EMPLOYEE)).toBeUndefined();
+    expect(await f.handler.tryHandle(message(EMPLOYEE, 'hi, any news?'))).toBeNull();
+  });
+
   it('hands the chat back to the customer lanes when the draft is rejected', async () => {
     const f = await approvalModeCommand();
     f.memoryStore.updateDraftStatus(f.draft.id, 'rejected');
