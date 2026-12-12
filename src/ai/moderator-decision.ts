@@ -1,4 +1,4 @@
-import type { AutonomyAction, ContactStage } from '../domain/types';
+import type { AutonomyAction, ContactStage, GroupIntervention } from '../domain/types';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { isModeratorIntent } from '../domain/moderator-intents';
 import type { ReactionProposal } from '../domain/reaction-guard';
@@ -21,6 +21,8 @@ export interface ModeratorOutput {
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
+  /** #292: set when the model flags a group reply as sensitive; see NOT_FLAGGED for what reads as no flag. */
+  groupIntervention?: GroupIntervention;
 }
 
 export type ParsedModeratorOutput = { ok: true; value: ModeratorOutput } | { ok: false; error: string };
@@ -44,6 +46,9 @@ function reasoningOf(reasoning: unknown, intent: unknown): string {
 
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
+const GROUP_INTERVENTIONS: readonly GroupIntervention[] = ['correction', 'dispute', 'personal'];
+/** Ways a model writes "no flag"; the prompt shows the field as null, which some models echo as text. */
+const NOT_FLAGGED: ReadonlySet<unknown> = new Set([undefined, null, false, '', 'none', 'null', 'false', 'no', 'n/a']);
 const FENCE_TAG = /^[\w-]*/;
 
 function reactionOf(value: unknown): ReactionProposal | undefined {
@@ -57,6 +62,12 @@ function reactionOf(value: unknown): ReactionProposal | undefined {
 
 const isAction = (value: unknown): value is AutonomyAction => ACTIONS.some((action) => action === value);
 const isStage = (value: unknown): value is ContactStage => STAGES.some((stage) => stage === value);
+/** Fails closed: any flag outside the named kinds still holds the reply, as 'unspecified'. */
+function groupInterventionOf(value: unknown): GroupIntervention | undefined {
+  const flag = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  if (NOT_FLAGGED.has(flag)) return undefined;
+  return GROUP_INTERVENTIONS.find((kind) => kind === flag) ?? 'unspecified';
+}
 
 /** Strings only, without prompt-injection or memory-poisoning candidates. */
 function memoryCandidates(value: unknown): string[] | undefined {
@@ -111,6 +122,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       extractedFacts: memoryCandidates(value.extractedFacts),
       extractedCommitments: memoryCandidates(value.extractedCommitments),
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,
+      groupIntervention: groupInterventionOf(value.groupIntervention),
     },
   };
 }

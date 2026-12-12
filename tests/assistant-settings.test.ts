@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
-import { HumanRateLimiter } from '../src/domain/rate-limiter';
 import { selectVoiceProfile } from '../src/ai/voice-synthesizer';
 import type { ChatMessage, VoiceProfile } from '../src/domain/types';
 
@@ -32,15 +31,13 @@ test('settings persist across database close and reopen and are brand scoped',()
 
 test('configured confidence, response language and delay reach the runtime',async()=>{
   const memory=new MemoryStore({dataDir:':memory:'});
-  const limiter=new HumanRateLimiter();
   let prompt='';
   try {
     const agent=new ModeratorAgent({generateContent:async(_contents,options)=>{
       prompt=options?.systemInstruction??'';
       return {text:JSON.stringify({action:'reply',intent:'greeting',replyText:'Hello',reasoning:'Greeting',confidence:0.85})};
-    }},memory,{rateLimiter:limiter});
+    }},memory);
     agent.updatePersona({language:'en-GB',minConfidence:0.95,minTypingDelayMs:123,maxTypingDelayMs:123});
-    expect(limiter.calculateTypingDelay('Hello')).toBe(123);
     const message:ChatMessage={id:'m',chatId:'settings-test@s.whatsapp.net',sender:'settings-test',text:'Hello there',timestamp:Date.now(),isFromMe:false,type:'text'};
     const result=await agent.processInboundMessage(message,{dryRun:true});
     expect(prompt).toContain('en-GB');

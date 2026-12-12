@@ -28,7 +28,7 @@ import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
-import { MessageSplitter } from './domain/message-splitter';
+import { planReplyBubbles } from './domain/reply-pacing';
 import { MemoryStore } from './domain/memory-store';
 import { resolveDataDir, resolveDataPath } from './domain/data-dir';
 import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/send-intent-service';
@@ -148,12 +148,7 @@ export async function createFableWhatsAppAgent(options: {
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
-  const rateLimiter = new HumanRateLimiter({
-    minDelayMs: 1500,
-    maxDelayMs: 4500
-  });
-
-  const messageSplitter = new MessageSplitter();
+  const rateLimiter = new HumanRateLimiter();
 
   // WA-009: the Postgres learning mirror activates only through the explicit resolver.
   // SQLite stays authoritative; a mirror construction failure is degraded, never silent.
@@ -219,7 +214,6 @@ export async function createFableWhatsAppAgent(options: {
 
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
     requirePersonaSetup: true,
-    rateLimiter,
     dualMemoryManager,
     worldModel: jepaWorldModel,
     mcpClientManager,
@@ -432,21 +426,21 @@ export async function createFableWhatsAppAgent(options: {
             }
 
             // Natural multi-bubble human splitting for text replies
-            const bubbles = messageSplitter.split(replyText);
+            const bubbles = planReplyBubbles(replyText, moderatorAgent.getPersona(), fusedMsg.id);
             logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
             // A crash mid-replay resumes from the ledger instead of re-splitting, and the
             // predecessor gate keeps bubbles strictly ordered across retries.
-            const batch = await sendIntents.createTextBatch(bubbles.map((bubbleText, i) => ({
+            const batch = await sendIntents.createTextBatch(bubbles.map((bubble, i) => ({
               sourceKind: 'autopilot',
               sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:part-${i + 1}-of-${bubbles.length}`,
               sourceRevision: 1,
               actionKind: 'text' as const,
               chatId: fusedMsg.chatId,
-              text: bubbleText,
+              text: bubble.text,
               replyToMessageId: i === 0 ? fusedMsg.id : undefined,
-              simulatedDelayMs: messageSplitter.calculateDelay(bubbleText, i === 0),
+              simulatedDelayMs: bubble.simulatedDelayMs,
               policyRevision: moderatorAgent.getPolicy().version
             })));
 
