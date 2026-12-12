@@ -24,7 +24,7 @@ import { DEFAULT_DIALECT, dialectPreset, dialectStyleFragment } from './persona-
 import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
-import { detectClosingTurn, planAcknowledgement } from './closing-turn';
+import { detectClosingTurn, isAcknowledgementTurn, planAcknowledgement } from './closing-turn';
 import { claimsToBeHuman, compileDisclosureRules, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
@@ -875,9 +875,11 @@ ${message.text || message.transcription || `[${message.type}]`}
 
   /**
    * #333: the answer to a closing turn when the owner turned acknowledgements on. Only a 1:1
-   * autopilot chat whose last message came from the agent or the owner qualifies, so the customer
-   * has nothing unanswered. The owner's setting is the permission for these turns; a policy rule
-   * for the acknowledgement intent (or "*") that does not reply keeps them on the model path.
+   * autopilot chat qualifies, and only when the customer's message follows a turn of the agent or
+   * the owner and quotes nothing, so it cannot be the answer to an earlier question. The owner's
+   * setting is the permission for these turns under the policy: a rule for the acknowledgement
+   * intent (or "*") decides, and without one the turn follows the casual_chat rule, so a policy
+   * that holds every reply keeps these on the model path too.
    */
   private acknowledgementTurn(
     message: ChatMessage,
@@ -887,17 +889,33 @@ ${message.text || message.transcription || `[${message.type}]`}
   ): { decision: AgentDecision; shouldSendImmediately: boolean } | undefined {
     const preference = this.persona.acknowledgements ?? 'off';
     if (preference === 'off' || agentMode !== 'autopilot' || message.chatId.endsWith('@g.us')) return undefined;
-    const previous = history.findLast((entry) => entry.id !== message.id);
-    const kind = detectClosingTurn(inboundText, previous?.isFromMe ? (previous.text || previous.transcription) : undefined);
+    if (message.quotedMessage || message.replyToId) return undefined;
+    const earlier = history.filter((entry) => entry.id !== message.id);
+    const agentTurn = earlier.slice(earlier.findLastIndex((entry) => !entry.isFromMe) + 1)
+      .map((entry) => entry.text || entry.transcription || '');
+    const kind = detectClosingTurn(inboundText, agentTurn.length > 0 ? agentTurn.join('\n') : undefined);
     if (!kind) return undefined;
 
-    const permission = evaluatePermission(this.policy, {
-      intent: ACKNOWLEDGEMENT_INTENT,
-      confidence: 1,
-      requestedAction: 'reply',
-      inboundText
-    });
-    if (permission.matchedRuleId !== null && permission.action !== 'reply') return undefined;
+    const permitted = (intent: string) => evaluatePermission(this.policy, { intent, confidence: 1, requestedAction: 'reply', inboundText });
+    const byAcknowledgementRule = permitted(ACKNOWLEDGEMENT_INTENT);
+    const permission = byAcknowledgementRule.matchedRuleId === null ? permitted('casual_chat') : byAcknowledgementRule;
+    if (permission.action !== 'reply') return undefined;
+
+    // The agent already closed the thread with a short text; a person would not answer again.
+    if (isAcknowledgementTurn(agentTurn)) {
+      logEvent('info', 'acknowledgement_turn', { kind, mode: 'none' });
+      return {
+        decision: {
+          action: 'ignore',
+          intent: ACKNOWLEDGEMENT_INTENT,
+          acknowledgement: { kind, mode: 'none' },
+          reasoning: `Closing turn (${kind}) after the agent's own acknowledgement; nothing more to send`,
+          confidence: 1,
+          simulatedDelayMs: 0
+        },
+        shouldSendImmediately: false
+      };
+    }
 
     const plan = planAcknowledgement({
       kind,
@@ -908,9 +926,8 @@ ${message.text || message.transcription || `[${message.type}]`}
     });
     // The agent or the owner has written before, so a first-message disclosure is not due here;
     // a signature the owner asked for on every text still goes on the short text.
-    const replyText = plan.text
-      ? withDisclosure(plan.text, resolveDisclosurePolicy(this.persona.disclosure), this.persona, { firstReplyInChat: false })
-      : undefined;
+    const shortText = withDisclosure(plan.text, resolveDisclosurePolicy(this.persona.disclosure), this.persona, { firstReplyInChat: false });
+    const replyText = plan.mode === 'short_text' ? shortText : undefined;
     logEvent('info', 'acknowledgement_turn', { kind: plan.kind, mode: plan.mode });
     return {
       decision: {
@@ -918,7 +935,9 @@ ${message.text || message.transcription || `[${message.type}]`}
         intent: ACKNOWLEDGEMENT_INTENT,
         replyText,
         suggestedReaction: plan.reaction,
-        acknowledgement: { kind: plan.kind, mode: plan.mode },
+        acknowledgement: plan.mode === 'reaction'
+          ? { kind: plan.kind, mode: plan.mode, fallbackText: shortText }
+          : { kind: plan.kind, mode: plan.mode },
         reasoning: `Closing turn (${plan.kind}) answered with a ${plan.mode === 'reaction' ? 'reaction' : 'short text'} under the owner's acknowledgement setting; no model call`,
         confidence: 1,
         simulatedDelayMs: replyText

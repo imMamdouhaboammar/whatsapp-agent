@@ -1,5 +1,5 @@
-import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
-import type { AcknowledgementPreference, AcknowledgementTrace, ClosingKind } from '../domain/types';
+import { DEFAULT_ALLOWED_REACTIONS, mentionsTrouble, selectReaction } from '../domain/reaction-guard';
+import type { AcknowledgementPreference, ClosingKind } from '../domain/types';
 import { isIdentityQuestion } from './disclosure-policy';
 
 export type { ClosingKind } from '../domain/types';
@@ -11,8 +11,9 @@ export type { ClosingKind } from '../domain/types';
  *
  * The detector is narrow on purpose, because a false closing is worse than an unneeded reply:
  * every word of the message has to be a closing word, so anything that also asks or tells
- * something goes to the model. A question mark, any digit (order numbers, dates, prices), a
- * sincere identity question, or an earlier agent message that asked something all rule it out.
+ * something goes to the model. A question mark, any digit (order numbers, dates, prices) or a
+ * sincere identity question rules it out, and so does a last agent turn that asked something,
+ * asked the customer to do something ("ابعتلي الإيصال", then "تم") or brought bad news.
  */
 
 type WordRole = 'thanks' | 'ok' | 'hold' | 'filler';
@@ -24,7 +25,7 @@ const WORDS: ReadonlyArray<[WordRole, readonly string[]]> = [
     'thanks', 'thank', 'thx', 'ty', 'tnx', 'appreciated', 'appreciate',
   ]],
   ['ok', [
-    'تمام', 'ماشي', 'اوكي', 'اوك', 'اوكيه', 'حاضر', 'اتفقنا', 'طيب', 'زين', 'تم', 'جميل', 'حلو', 'عظيم', 'ممتاز', 'اكيد',
+    'تمام', 'ماشي', 'اوكي', 'اوك', 'اوكيه', 'حاضر', 'اتفقنا', 'طيب', 'زين', 'جميل', 'حلو', 'عظيم', 'ممتاز', 'اكيد',
     'براحتك', 'ok', 'okay', 'okey', 'alright', 'great', 'perfect', 'cool', 'noted', 'got', 'sure',
   ]],
   ['hold', [
@@ -61,9 +62,30 @@ function normalizeWords(text: string): string {
     .replace(/[\p{P}\p{S}]/gu, ' ');
 }
 
-/** The kind of closing message, or null when the turn needs the model. */
-export function detectClosingTurn(text: string, lastAgentMessage: string | undefined): ClosingKind | null {
-  if (!lastAgentMessage?.trim() || QUESTION.test(lastAgentMessage)) return null;
+/** Verbs that ask the customer to do something; an "ok" or "done" after them is an answer. */
+const ARABIC_REQUEST_STEMS = ['ابعت', 'حول', 'قول', 'اكتب', 'ارسل', 'اختار', 'اكد', 'ادفع', 'بلغ', 'ابلغ', 'عرفني', 'كلمني', 'جرب', 'اعمل'];
+const ENGLISH_REQUESTS = new Set(['send', 'share', 'confirm', 'reply', 'choose', 'pick', 'transfer', 'pay', 'tell', 'let', 'please', 'try']);
+/** Bad news from the agent; a short "ok" after it is often disappointment, which the model should answer. */
+const BAD_NEWS_WORDS = new Set(['للاسف', 'ناسف', 'نعتذر', 'اسفين', 'اسف', 'خلص', 'خلصت', 'نفد', 'نفدت', 'نفذ', 'متوفرش', 'sorry', 'unfortunately', 'unavailable']);
+const BAD_NEWS_PHRASES = ['مش متوفر', 'غير متوفر', 'out of stock', 'sold out'];
+
+function asksOrBringsBadNews(agentTurn: string): boolean {
+  if (QUESTION.test(agentTurn) || mentionsTrouble(agentTurn)) return true;
+  const normalized = normalizeWords(agentTurn);
+  if (BAD_NEWS_PHRASES.some((phrase) => normalized.includes(phrase))) return true;
+  return normalized.split(/\s+/).some((word) => {
+    const stem = word.replace(/^[وف]/, '');
+    return BAD_NEWS_WORDS.has(word) || ENGLISH_REQUESTS.has(word) ||
+      ARABIC_REQUEST_STEMS.some((request) => word.startsWith(request) || stem.startsWith(request));
+  });
+}
+
+/**
+ * The kind of closing message, or null when the turn needs the model. `lastAgentTurn` is every
+ * message the agent or the owner sent after the customer's previous message.
+ */
+export function detectClosingTurn(text: string, lastAgentTurn: string | undefined): ClosingKind | null {
+  if (!lastAgentTurn?.trim() || asksOrBringsBadNews(lastAgentTurn)) return null;
   if (!text.trim() || QUESTION.test(text) || DIGIT.test(text) || isIdentityQuestion(text)) return null;
 
   const emoji = text.replace(EMOJI_JOINERS, '').match(EMOJI) ?? [];
@@ -97,11 +119,20 @@ const SHORT_TEXT: Record<Dialect, Record<ClosingKind, string>> = {
 
 const GULF_LANGUAGES = new Set(['ar-sa', 'ar-ae', 'ar-kw', 'ar-qa', 'ar-bh', 'ar-om']);
 
+/** Like the disclosure text, every persona language is Arabic unless it names English. */
 function dialectOf(language: string): Dialect {
-  const normalized = language.trim().toLowerCase();
-  if (normalized === 'ar-eg') return 'egyptian';
-  if (GULF_LANGUAGES.has(normalized)) return 'gulf';
-  return normalized === 'ar' || normalized.startsWith('ar-') ? 'msa' : 'english';
+  const normalized = language.trim().toLowerCase().replace(/_/g, '-');
+  if (normalized.startsWith('en')) return 'english';
+  if (normalized === 'ar-eg' || /egypt|مصر/.test(normalized)) return 'egyptian';
+  if (GULF_LANGUAGES.has(normalized) || /gulf|saudi|خليج|سعود/.test(normalized)) return 'gulf';
+  return 'msa';
+}
+
+const ACKNOWLEDGEMENT_TEXTS = new Set(Object.values(SHORT_TEXT).flatMap((texts) => Object.values(texts)));
+
+/** True when the agent's last turn was one of its own short acknowledgements. */
+export function isAcknowledgementTurn(agentTurn: readonly string[]): boolean {
+  return agentTurn.some((message) => ACKNOWLEDGEMENT_TEXTS.has(message.split('\n')[0]?.trim() ?? ''));
 }
 
 const REACTION: Record<Exclude<ClosingKind, 'emoji_only'>, string> = { thanks: '🙏', ok: '👍', hold: '👍' };
@@ -113,9 +144,12 @@ function reactionFor(kind: ClosingKind, inboundText: string): string {
   return DEFAULT_ALLOWED_REACTIONS.find((allowed) => sent.includes(allowed.replace(/[\uFE0E\uFE0F]/g, ''))) ?? '👍';
 }
 
-export interface AcknowledgementPlan extends AcknowledgementTrace {
+export interface AcknowledgementPlan {
+  kind: ClosingKind;
+  mode: 'reaction' | 'short_text';
   reaction?: string;
-  text?: string;
+  /** The short text; with a reaction it is the fallback when the reaction cannot be delivered. */
+  text: string;
 }
 
 /**
@@ -129,13 +163,14 @@ export function planAcknowledgement(input: {
   reactionsEnabled: boolean;
   language: string;
 }): AcknowledgementPlan {
+  const text = SHORT_TEXT[dialectOf(input.language)][input.kind];
   if (input.preference === 'reaction_preferred') {
     const verdict = selectReaction({
       proposal: { emoji: reactionFor(input.kind, input.inboundText), fit: 'clear', reason: 'closing turn' },
       inboundText: input.inboundText,
       enabled: input.reactionsEnabled,
     });
-    if ('emoji' in verdict) return { kind: input.kind, mode: 'reaction', reaction: verdict.emoji };
+    if ('emoji' in verdict) return { kind: input.kind, mode: 'reaction', reaction: verdict.emoji, text };
   }
-  return { kind: input.kind, mode: 'short_text', text: SHORT_TEXT[dialectOf(input.language)][input.kind] };
+  return { kind: input.kind, mode: 'short_text', text };
 }

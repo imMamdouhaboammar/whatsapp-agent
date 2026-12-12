@@ -386,6 +386,7 @@ export async function createFableWhatsAppAgent(options: {
 
             // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
             const emoji = result.decision.suggestedReaction;
+            let reactionSent = false;
             if (emoji) {
               try {
                 const reaction = await sendIntents.sendReaction({
@@ -398,6 +399,7 @@ export async function createFableWhatsAppAgent(options: {
                   replyToMessageId: fusedMsg.id,
                   policyRevision: moderatorAgent.getPolicy().version
                 });
+                reactionSent = ['accepted', 'delivered', 'read'].includes(reaction.intent.state);
                 if (reaction.intent.state !== 'accepted') {
                   logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
                 }
@@ -406,7 +408,9 @@ export async function createFableWhatsAppAgent(options: {
               }
             }
 
-            const replyText = result.decision.replyText ?? '';
+            // #333: an acknowledgement whose reaction could not be delivered is answered in a few words.
+            const replyText = result.decision.replyText
+              ?? (reactionSent ? '' : result.decision.acknowledgement?.fallbackText ?? '');
             if (!replyText) {
               sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
