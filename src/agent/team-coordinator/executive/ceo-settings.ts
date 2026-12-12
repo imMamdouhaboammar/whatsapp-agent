@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
@@ -24,6 +25,8 @@ export interface CeoExecutiveSettings {
   nudgeIntervalsMinutes: number[];
   digestTimes: string[];
   lastDigestSlot: string | null;
+  /** IANA zone for quiet hours, working hours and digest times; null keeps the server's local clock. */
+  timeZone: string | null;
   updatedAt: number;
 }
 
@@ -226,6 +229,7 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_executive_settings', 'nudge_intervals_json', `nudge_intervals_json TEXT NOT NULL DEFAULT '[180,360,60]'`);
     addIfMissing('ceo_executive_settings', 'digest_times_json', `digest_times_json TEXT NOT NULL DEFAULT '["10:00","18:00"]'`);
     addIfMissing('ceo_executive_settings', 'last_digest_slot', 'last_digest_slot TEXT');
+    addIfMissing('ceo_executive_settings', 'time_zone', 'time_zone TEXT');
 
     addIfMissing('ceo_followup_threads', 'state', `state TEXT NOT NULL DEFAULT 'pending'`);
     addIfMissing('ceo_followup_threads', 'eta_at', 'eta_at INTEGER');
@@ -243,7 +247,7 @@ export class CeoExecutiveSettingsStore {
     const row = this.db
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-                nudge_intervals_json, digest_times_json, last_digest_slot, updated_at
+                nudge_intervals_json, digest_times_json, last_digest_slot, time_zone, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -257,6 +261,7 @@ export class CeoExecutiveSettingsStore {
         nudgeIntervalsMinutes: [...DEFAULT_NUDGE_INTERVALS],
         digestTimes: [...DEFAULT_DIGEST_TIMES],
         lastDigestSlot: null,
+        timeZone: null,
         updatedAt: 0,
       };
     }
@@ -269,6 +274,7 @@ export class CeoExecutiveSettingsStore {
       nudgeIntervalsMinutes: sanitizeNudgeIntervals(parseJsonArrayRaw(row.nudge_intervals_json) ?? DEFAULT_NUDGE_INTERVALS),
       digestTimes: sanitizeDigestTimes(parseJsonArrayRaw(row.digest_times_json) ?? DEFAULT_DIGEST_TIMES),
       lastDigestSlot: typeof row.last_digest_slot === 'string' ? row.last_digest_slot : null,
+      timeZone: typeof row.time_zone === 'string' && isValidTimeZone(row.time_zone) ? row.time_zone : null,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -282,6 +288,7 @@ export class CeoExecutiveSettingsStore {
     nudgeIntervalsMinutes?: number[];
     digestTimes?: string[];
     lastDigestSlot?: string | null;
+    timeZone?: string | null;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -307,14 +314,20 @@ export class CeoExecutiveSettingsStore {
       ? sanitizeDigestTimes(input.digestTimes)
       : current.digestTimes;
     const nextDigestSlot = input.lastDigestSlot !== undefined ? input.lastDigestSlot : current.lastDigestSlot;
+    let nextTimeZone = current.timeZone;
+    if (input.timeZone !== undefined) {
+      const zone = input.timeZone?.trim() ?? '';
+      if (zone && !isValidTimeZone(zone)) throw new Error('Invalid time zone (expected an IANA zone such as Africa/Cairo)');
+      nextTimeZone = zone || null;
+    }
 
     this.db
       .prepare(`
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-          nudge_intervals_json, digest_times_json, last_digest_slot, updated_at
+          nudge_intervals_json, digest_times_json, last_digest_slot, time_zone, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -324,6 +337,7 @@ export class CeoExecutiveSettingsStore {
           nudge_intervals_json = excluded.nudge_intervals_json,
           digest_times_json = excluded.digest_times_json,
           last_digest_slot = excluded.last_digest_slot,
+          time_zone = excluded.time_zone,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -335,6 +349,7 @@ export class CeoExecutiveSettingsStore {
         JSON.stringify(nextIntervals),
         JSON.stringify(nextDigestTimes),
         nextDigestSlot,
+        nextTimeZone,
         now
       );
     return this.getSettings();

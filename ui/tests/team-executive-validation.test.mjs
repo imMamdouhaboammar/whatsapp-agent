@@ -15,3 +15,7 @@ void test('phone validation accepts formatted international numbers but rejects 
  assert.equal(panel.validExecutivePhone('+1 (202) 555-0100'),true);
  for(const value of ['', 'abc12025550100','123','120255501000000000'])assert.equal(panel.validExecutivePhone(value),false);
 });
+void test('time zone validation accepts IANA zones or empty, and rejects unknown zones (WA-AUDIT-05)',()=>{
+ for(const zone of ['','Africa/Cairo','Asia/Riyadh',' UTC '])assert.equal(panel.validTimeZone(zone),true);
+ for(const zone of ['Cairo','Mars/Base','not a zone'])assert.equal(panel.validTimeZone(zone),false);
+});
