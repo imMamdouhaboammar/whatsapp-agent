@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
 import {resolveDataPath} from '../domain/data-dir';
+import {addColumnIfMissing,migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 
 export interface FollowUpInput {
  brandId:string;contactId:string;reason:string;dueAt:number;sourceWorkflowId:string;consentRef?:string;templateRef?:string;
@@ -28,16 +29,15 @@ export class FollowUpStore {
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode = WAL');
   this.db.run('PRAGMA busy_timeout = 5000');
-  this.db.run('CREATE TABLE IF NOT EXISTS engagement_triggers(trigger_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,reason TEXT NOT NULL,due_at INTEGER NOT NULL,source_workflow_id TEXT NOT NULL,consent_ref TEXT,template_ref TEXT,status TEXT NOT NULL,receipt_id TEXT,updated_at INTEGER NOT NULL,decision_reason TEXT)');
-  // Additive migration for databases created before durable decision tracking.
-  if(!this.db.query<{name:string}, []>('PRAGMA table_info(engagement_triggers)').all().some(row=>row.name==='decision_reason')) {
-   this.db.run('ALTER TABLE engagement_triggers ADD COLUMN decision_reason TEXT');
-  }
-  this.db.run('CREATE INDEX IF NOT EXISTS idx_followup_due ON engagement_triggers(status,due_at)');
-  this.db.run('CREATE INDEX IF NOT EXISTS idx_followup_brand_recent ON engagement_triggers(brand_id,updated_at)');
+  migrateOwnedDatabase(this.db,'followups',[{version:1,name:'baseline',up:(db)=>{
+   db.run('CREATE TABLE IF NOT EXISTS engagement_triggers(trigger_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,reason TEXT NOT NULL,due_at INTEGER NOT NULL,source_workflow_id TEXT NOT NULL,consent_ref TEXT,template_ref TEXT,status TEXT NOT NULL,receipt_id TEXT,updated_at INTEGER NOT NULL,decision_reason TEXT)');
+   addColumnIfMissing(db,'engagement_triggers','decision_reason','decision_reason TEXT');
+   db.run('CREATE INDEX IF NOT EXISTS idx_followup_due ON engagement_triggers(status,due_at)');
+   db.run('CREATE INDEX IF NOT EXISTS idx_followup_brand_recent ON engagement_triggers(brand_id,updated_at)');
+   db.run('CREATE TABLE IF NOT EXISTS engagement_optouts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,contact_id))');
+  }}]);
   // Older sales follow-ups were keyed by chat JID without consent or template evidence and can never be sent.
   this.db.query("UPDATE engagement_triggers SET status='cancelled',decision_reason='legacy_identity',updated_at=? WHERE status='scheduled' AND instr(contact_id,'@')>0").run(Date.now());
-  this.db.run('CREATE TABLE IF NOT EXISTS engagement_optouts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,contact_id))');
  }
  schedule(input:FollowUpInput):string {
   if(!input.brandId || !input.contactId || !input.reason || !input.sourceWorkflowId || !Number.isFinite(input.dueAt))throw new Error('Invalid followup');

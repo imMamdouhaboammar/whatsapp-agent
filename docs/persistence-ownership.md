@@ -24,3 +24,19 @@ One authoritative store per domain. Configuration can never silently switch owne
    startup continues on the authoritative SQLite store.
 5. Cutover path: when the S01 async migration lands, ownership moves per domain with a
    documented migration + rollback, never by environment side effect.
+
+## Schema versions
+
+Stores whose tables have changed between releases record their schema in a `schema_migrations`
+table inside their own file: the main database (`memory.core`, `memory.send_ledger`,
+`memory.enterprise`), `executive-ceo.sqlite` (`executive`), `agent-followups.sqlite` (`followups`)
+and `sales-pipeline.sqlite` (`sales.pipeline`). `runMigrations` in
+`src/persistence/sqlite/migrations.ts` applies them at startup:
+
+- Migration 1 is each store's baseline. It recreates the schema that releases up to 1.9 built and
+  adds any column an older release lacked, so it upgrades any existing data directory.
+- Each later change is a new numbered migration. It runs once, inside a transaction with its
+  version record, so a failure rolls back and stops startup.
+- A data directory written by a newer release is refused with a message to update the app.
+- After moving back to a 1.9 release, that release's PostgreSQL importer does not know the
+  `schema_migrations` table; drop it before running that importer.
