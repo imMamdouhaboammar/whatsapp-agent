@@ -48,3 +48,12 @@ void test('a saved introduction shows its text field in Arabic too', () => {
   assert.match(html, /<option value="handoff_to_human" selected="">/);
   assert.match(html, /value="معاك مساعد المحل الآلي"/);
 });
+
+void test('#329: the emoji reactions switch is on by default and shows a saved off', () => {
+  const on = render('en', basePersona);
+  assert.match(on, /Emoji reactions/);
+  assert.match(on, /<input id="wa-ps-reactions"[^>]*checked=""/);
+  const off = render('ar', { ...basePersona, reactions: 'off' });
+  assert.match(off, /ريأكشن بالإيموجي/);
+  assert.doesNotMatch(off, /<input id="wa-ps-reactions"[^>]*checked=""/);
+});

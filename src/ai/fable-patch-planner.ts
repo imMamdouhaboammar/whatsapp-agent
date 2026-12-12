@@ -55,6 +55,7 @@ export async function planFablePatch(
                   simulateTypingDelay: { type: 'BOOLEAN' },
                   minTypingDelayMs: { type: 'INTEGER' },
                   maxTypingDelayMs: { type: 'INTEGER' },
+                  reactions: { type: 'STRING', enum: ['on', 'off'] },
                 },
               },
               policy: {

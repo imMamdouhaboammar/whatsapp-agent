@@ -505,6 +505,11 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                       <p className="wa-ps-field-meta">{tr('قوانين الإفصاح بتختلف من بلد للتاني، وانت المسؤول عن الاختيار المناسب لنشاطك.', 'Disclosure rules differ by country; you are responsible for the setting that fits your business.')}</p>
                     </div>
                   </section>
+                  <section className="wa-ps-card" aria-labelledby="wa-ps-reactions-label">
+                    <div className="wa-ps-section-body">
+                    <label className="wa-ps-switch-row" htmlFor="wa-ps-reactions" aria-labelledby="wa-ps-reactions-label"><span><strong id="wa-ps-reactions-label">{tr('ريأكشن بالإيموجي', 'Emoji reactions')}</strong><small>{tr('المساعد يحط ريأكشن بس لما يكون مناسب تماماً، وما بيضحكش أبداً على شكوى أو خبر حزين', 'The assistant reacts only when it clearly fits, and never laughs at a complaint or bad news')}</small></span><input id="wa-ps-reactions" type="checkbox" role="switch" aria-checked={persona.reactions !== 'off'} checked={persona.reactions !== 'off'} onChange={(event) => setField('reactions', event.target.checked ? 'on' : 'off')} /></label>
+                    </div>
+                  </section>
                   <section className="wa-ps-card wa-ps-instructions">
                     <div className="wa-ps-card-head"><div><h2>{tr('التعليمات الأساسية', 'Core instructions')}</h2><p>{tr('يرجع المساعد للتعليمات دي أثناء التعامل مع المحادثات', 'The agent uses these directions when handling conversations')}</p></div></div>
                     <div className="wa-ps-section-body">

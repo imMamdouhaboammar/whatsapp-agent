@@ -196,6 +196,8 @@ export interface ModeratorPersona {
   voiceProfiles?: VoiceProfile[];
   /** WA-AUDIT-10 (#251): owner-chosen self-introduction; the never-claim-human guardrail is fixed. */
   disclosure?: DisclosurePolicy;
+  /** #329: the owner can turn emoji reactions off entirely; on by default. */
+  reactions?: 'on' | 'off';
 }
 
 export type DisclosureMode = 'off' | 'first_message' | 'always_signature';

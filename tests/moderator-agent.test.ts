@@ -21,7 +21,7 @@ describe('ModeratorAgent', () => {
         replyText: 'أهلاً يا صديقي! إزيك؟',
         reasoning: 'Warm greeting',
         confidence: 0.95,
-        suggestedReaction: '👋'
+        reaction: { emoji: '👍', fit: 'clear', reason: 'warm greeting' }
       })
     }));
 
@@ -41,7 +41,7 @@ describe('ModeratorAgent', () => {
     expect(result.decision.action).toBe('reply');
     expect(result.shouldSendImmediately).toBe(true);
     expect(result.decision.replyText).toBe('أهلاً يا صديقي! إزيك؟');
-    expect(result.decision.suggestedReaction).toBe('👋');
+    expect(result.decision.suggestedReaction).toBe('👍');
   });
 
   it('generates a draft when intent is sensitive or requires approval', async () => {
