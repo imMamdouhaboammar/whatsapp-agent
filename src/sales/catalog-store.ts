@@ -1,10 +1,11 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
 import { isObjectionType, type BundleOfferCalculation, type CatalogItem, type ObjectionType } from './types';
 import { isRecord } from '../mcp/records';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 function normalizeSearchText(text: string): string {
   return text
@@ -79,9 +80,7 @@ export class SalesCatalogStore {
 
   constructor({ dbPath = resolveDataPath('sales-catalog.sqlite') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'sales.catalog', [{ version: 1, name: 'baseline', up: (db) => {
       db.run(`
         CREATE TABLE IF NOT EXISTS sales_catalog (

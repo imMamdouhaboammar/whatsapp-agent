@@ -1,10 +1,11 @@
 import { isRecord } from '../mcp/records';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export type ToolResult = {status:'confirmed'|'uncertain';output?:unknown;reason?:string;receiptId?:string};
 type ToolContext = {brandId:string;workflowId:string;idempotencyKey:string};
@@ -60,9 +61,7 @@ export class ActionJournal {
   private db:Database;
   constructor({dbPath=resolveDataPath('agent-actions.sqlite')}:{dbPath?:string}={}) {
     if (dbPath!==':memory:') mkdirSync(dirname(dbPath),{recursive:true});
-    this.db=new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db=openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'agent.actions', [{ version: 1, name: 'baseline', up: (db) => {
       db.run('CREATE TABLE IF NOT EXISTS agent_workflows (workflow_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,goal TEXT NOT NULL,state TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)');
       db.run('CREATE TABLE IF NOT EXISTS agent_tool_runs (brand_id TEXT NOT NULL,key TEXT NOT NULL,workflow_id TEXT NOT NULL,tool_name TEXT NOT NULL,input_hash TEXT NOT NULL,status TEXT NOT NULL,output_json TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(brand_id,key))');

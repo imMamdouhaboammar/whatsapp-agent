@@ -1,7 +1,8 @@
-import { constants, Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { readSchemaVersions, type SchemaVersion } from './migrations';
+import { openImmutableDatabase, openReadOnlyDatabase } from './datastore';
 
 /** #248: one data file and the schema version of each store inside it. */
 export interface DataFileStatus {
@@ -78,8 +79,8 @@ function teamCoordinatorVersions(db: Database): SchemaVersion[] {
  * back; SQLite may then add a missing -shm file.
  */
 function openForStatus(path: string): Database {
-  if (existsSync(`${path}-wal`) || existsSync(`${path}-journal`)) return new Database(path, { readonly: true });
-  return new Database(`file:${path.split('/').map(encodeURIComponent).join('/')}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+  if (existsSync(`${path}-wal`) || existsSync(`${path}-journal`)) return openReadOnlyDatabase(path);
+  return openImmutableDatabase(path);
 }
 
 /** Reads every data file read-only; nothing is created or migrated. */

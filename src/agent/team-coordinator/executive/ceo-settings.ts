@@ -1,5 +1,5 @@
 import type { DraftOutcome } from '../../../domain/send-ledger';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
@@ -13,6 +13,7 @@ import {
   DEFAULT_NOTIFY_POLICY, isNotifyPolicy, NOTIFY_POLICIES,
   type NotifyPolicy, type ReplyRouting, type ReplyRoutingReason
 } from './reply-triage';
+import { openDatabase } from '../../../persistence/sqlite/datastore';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 export type FollowUpThreadState =
@@ -225,9 +226,7 @@ export class CeoExecutiveSettingsStore {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'executive', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'reply_routing', up: (db) => db.exec(REPLY_ROUTING_SCHEMA) },

@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { InboundJobLedger, type InboundJob, type MetaInboundProvenance, type MetaReplyContext } from '../../domain/inbound-job-ledger';
 import { sqliteTransaction } from '../../domain/sqlite-values';
@@ -7,6 +7,7 @@ import type { ContactIdentityDirectory } from '../../identity/contact-directory'
 import { TeamPolicyStore, type TeamAuthority } from './policy-store';
 import { migrateCoordinatorSchema } from './schema';
 import { TeamInboundRouter } from './routing';
+import { openDatabase } from '../../persistence/sqlite/datastore';
 
 export interface ShadowMetaSetup {
   syntheticTestOnly: true;
@@ -35,9 +36,8 @@ export class ShadowMetaIngress {
 
   constructor(dataDir: string, setup: ShadowMetaSetup, directory: ContactIdentityDirectory) {
     this.mapping = Object.freeze({ ...setup.mapping });
-    this.db = new Database(join(dataDir, 'fable_whatsapp.db'), { create: false });
+    this.db = openDatabase(join(dataDir, 'fable_whatsapp.db'), { create: false, foreignKeys: true });
     try {
-      this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
       this.ledger = new InboundJobLedger(this.db);
       migrateCoordinatorSchema(this.db);
       const store = new TeamPolicyStore(this.db, this.mapping, directory);

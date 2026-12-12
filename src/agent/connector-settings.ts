@@ -1,15 +1,15 @@
-import {Database} from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {resolveDataPath} from '../domain/data-dir';
 import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export class ConnectorSettings {
  private db:Database;
  constructor({dbPath=resolveDataPath('agent-connectors.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
-  this.db=new Database(dbPath);
-  this.db.run('PRAGMA journal_mode = WAL');
+  this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'agent.connectors',[{version:1,name:'baseline',up:(db)=>{
    db.run('CREATE TABLE IF NOT EXISTS brand_sheet_connectors(brand_id TEXT PRIMARY KEY,sheet_id TEXT NOT NULL,gid TEXT,enabled INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL)');
   }}]);
