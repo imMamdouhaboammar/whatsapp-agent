@@ -5,13 +5,14 @@ import { ReflectionEngine } from '../src/ai/reflection-engine';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { ReflectionWorker } from '../src/agent/reflection-worker';
 import { MemoryStore } from '../src/domain/memory-store';
+import { testDataDir } from './helpers/test-data-dir';
 
-let testDir = './data/test-worker-' + Date.now();
+let testDir = testDataDir('worker');
 const CHAT = '201018880010@s.whatsapp.net';
 const stores: MemoryStore[] = [];
 
 beforeEach(() => {
-  testDir = './data/test-worker-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+  testDir = testDataDir('worker');
   mkdirSync(testDir, { recursive: true });
 });
 

@@ -11,8 +11,9 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
-const TEST_DIR = './data/test-learning-' + Date.now();
+const TEST_DIR = testDataDir('learning');
 
 describe('Continuous Learning & Self-Correction Engine', () => {
   beforeEach(() => {

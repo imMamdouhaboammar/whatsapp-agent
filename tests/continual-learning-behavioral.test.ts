@@ -13,6 +13,7 @@ import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
+import { testDataDir } from './helpers/test-data-dir';
 
 function createCapturingGeminiStub(
   responder: (prompt: string, systemInstruction?: string) => string
@@ -31,7 +32,7 @@ describe('Continual Learning & Feedback Behavioral / Adversarial Suite', () => {
   let tempDir: string;
 
   beforeEach(() => {
-    tempDir = `./data/test-cl-beh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    tempDir = testDataDir('cl-beh');
     mkdirSync(tempDir, { recursive: true });
   });
 

@@ -5,13 +5,14 @@ import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
 import { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 const CHAT_A = '201018880001@s.whatsapp.net';
 const CHAT_B = '201018880002@s.whatsapp.net';
-let testDir = './data/test-isolation-' + Date.now();
+let testDir = testDataDir('isolation');
 
 beforeEach(() => {
-  testDir = './data/test-isolation-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+  testDir = testDataDir('isolation');
   mkdirSync(testDir, { recursive: true });
 });
 

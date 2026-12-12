@@ -7,6 +7,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { testDataDir } from './helpers/test-data-dir';
 
 async function connectClient(server: ReturnType<typeof createWhatsAppMcpServer>): Promise<Client> {
   const client = new Client({ name: 'mcp-test', version: '1.0.0' });
@@ -96,7 +97,7 @@ describe('WhatsApp MCP Server', () => {
   });
 
   it('registers all 7 essential whatsapp agent tools', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-mcp-1' });
+    const memory = new MemoryStore({ dataDir: testDataDir('mcp-1') });
     const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({ state: 'connected', updatedAt: 1, connectedUser: { id: '201000000000@s.whatsapp.net', phone: '201000000000' } });
@@ -124,7 +125,7 @@ describe('WhatsApp MCP Server', () => {
   });
 
   it('handles whatsapp_get_status tool call', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-mcp-2' });
+    const memory = new MemoryStore({ dataDir: testDataDir('mcp-2') });
     const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);
     const mockClient = new WhatsAppSocketClient();
     mockClient.getState = () => ({

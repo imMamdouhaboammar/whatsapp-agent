@@ -5,6 +5,7 @@ import { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -101,7 +102,7 @@ async function throwingRouter(): Promise<never> {
 
 describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
   it('fails closed immediately on 401/403 auth errors during orchestrated ModeratorAgent turn (never falls back)', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-orch-auth' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-auth') });
     const attempted: string[] = [];
 
     const mockGemini = new GeminiClient({ apiKey: 'test-key' });
@@ -125,7 +126,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
   });
 
   it('recovers from 429 rate-limit on gemini-4-carbon by falling back to gemini-4-argon in ModeratorAgent', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-orch-429' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-429') });
     const attempted: string[] = [];
 
     const mockGemini = new GeminiClient({ apiKey: 'test-key' });
@@ -177,7 +178,7 @@ describe('Behavioral & Adversarial: Fallback & Fail-Closed Security', () => {
   });
 
   it('survives router throwing an unexpected exception in ModeratorAgent and still orchestrates locally', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-orch-throw' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-orch-throw') });
     let usedModel: string | undefined;
 
     const mockGemini = new GeminiClient({ apiKey: 'test-key' });

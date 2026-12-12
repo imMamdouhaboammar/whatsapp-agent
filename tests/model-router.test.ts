@@ -18,6 +18,7 @@ import { McpClientManager } from '../src/mcp/client-manager';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { ReflectionEngine } from '../src/ai/reflection-engine';
 import { GeminiClient } from '../src/ai/gemini-client';
+import { testDataDir } from './helpers/test-data-dir';
 function providerChoice(choice: 'trivial' | 'standard' | 'complex', confidence: number) {
   return {
     model: 'jev-latest',
@@ -297,7 +298,7 @@ async function complexRouter(): Promise<RoutingDecision> {
 
 describe('ModeratorAgent + Jev Routing Integration', () => {
   it('populates modelRouting and embeds routing trace in reasoning', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-jev' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-jev') });
     let modelCalledWith: string | null = null;
 
     const mockGemini = new GeminiClient({ apiKey: 'test-key' });

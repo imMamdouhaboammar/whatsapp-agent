@@ -8,6 +8,7 @@ import { FableFunnelEngine, FunnelRegistry } from '../../src/funnel';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { testDataDir } from '../helpers/test-data-dir';
 
 const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ synced: true }), {
   status: 200,
@@ -16,7 +17,7 @@ const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ sync
 
 describe('Funnel MCP Tool Integration', () => {
   it('registers and invokes whatsapp_funnel_scatter_gather tool', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-mcp-funnel' });
+    const memory = new MemoryStore({ dataDir: testDataDir('mcp-funnel') });
     const mockGemini = new GeminiClient({ apiKey: 'test-key' });
     mockGemini.generateContent = async () => ({ text: '{}' });
     const agent = new ModeratorAgent(mockGemini, memory);

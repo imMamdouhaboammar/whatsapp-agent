@@ -1,0 +1,3 @@
+[test]
+# Isolate DATA_DIR in a temp folder so the suite never writes into ./data (#255).
+preload = ["./tests/setup/isolate-data-dir.ts"]

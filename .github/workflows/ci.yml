@@ -34,6 +34,14 @@ jobs:
       - name: Run Backend Test Suite
         run: bun test
 
+      - name: Check the tests left ./data untouched
+        run: |
+          if [ -e data ]; then
+            echo "bun test wrote into ./data (see #255):"
+            ls -la data
+            exit 1
+          fi
+
       - name: Run UI SSR Tests & Vite Production Build
         run: |
           cd ui

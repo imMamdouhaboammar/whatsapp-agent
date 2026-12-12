@@ -9,6 +9,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import type { PairingState } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 const noopListener = (_s: PairingState) => {};
 
@@ -33,7 +34,7 @@ function fakeClient(opts: { connectOnStart?: boolean; failStart?: boolean } = {}
 }
 
 function makeDeps(name: string) {
-  const memoryStore = new MemoryStore({ dataDir: `./data/test-mcp-runtime-${name}` });
+  const memoryStore = new MemoryStore({ dataDir: testDataDir(`mcp-runtime-${name}`) });
   const gemini = new GeminiClient({ apiKey: 'test-key' });
   gemini.generateContent = async () => ({ text: '{}' });
   return { memoryStore, moderatorAgent: new ModeratorAgent(gemini, memoryStore) };

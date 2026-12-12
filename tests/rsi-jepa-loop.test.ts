@@ -10,12 +10,13 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { createApiServer } from '../src/server/api';
 import { SSEBroadcaster } from '../src/server/sse';
+import { testDataDir } from './helpers/test-data-dir';
 
 describe('RSI-Anything & JEPA-OPF Recursive Self-Improvement', () => {
   let tempDir: string;
 
   beforeEach(() => {
-    tempDir = `./data/test-rsi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    tempDir = testDataDir('rsi');
     mkdirSync(tempDir, { recursive: true });
   });
 

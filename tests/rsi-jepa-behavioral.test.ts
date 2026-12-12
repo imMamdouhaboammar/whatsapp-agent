@@ -10,6 +10,7 @@ import { MemoryStore } from '../src/domain/memory-store';
 import { RsiLedger } from '../src/domain/rsi-ledger';
 import { GeminiClient } from '../src/ai/gemini-client';
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 function createBoundaryGeminiStub(responder: (prompt: string) => string): GeminiClient {
   const gemini = new GeminiClient({ apiKey: 'test-key' });
@@ -24,7 +25,7 @@ describe('RSI-JEPA Behavioral Contracts', () => {
   let tempDir: string;
 
   beforeEach(() => {
-    tempDir = `./data/test-rsi-beh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    tempDir = testDataDir('rsi-beh');
     mkdirSync(tempDir, { recursive: true });
   });
 

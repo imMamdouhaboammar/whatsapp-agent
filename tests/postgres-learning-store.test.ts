@@ -2,8 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { PostgresLearningStore } from '../src/persistence/postgres/learning-store';
 import { DualMemoryManager } from '../src/domain/learning-memory';
 import { rmSync, existsSync, mkdirSync } from 'node:fs';
+import { testDataDir } from './helpers/test-data-dir';
 
-const TEST_DIR = './data/test-pg-learning-' + Date.now();
+const TEST_DIR = testDataDir('pg-learning');
 
 interface LearningRow {
   content: string;
