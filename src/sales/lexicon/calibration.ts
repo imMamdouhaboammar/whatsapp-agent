@@ -134,7 +134,9 @@ export interface CalibrationResult {
  * lower thresholds.
  */
 export function calibrate(datasets: Readonly<Record<string, readonly LabeledUtterance[]>>): CalibrationResult {
-  const scored = Object.values(datasets).map(scoreRows);
+  const sets = Object.values(datasets);
+  if (sets.length === 0 || sets.some((rows) => rows.length === 0)) throw new Error('no fixtures to calibrate on');
+  const scored = sets.map(scoreRows);
   let best: CalibrationResult | undefined;
   for (const buy of GRID) {
     for (const churn of GRID) {

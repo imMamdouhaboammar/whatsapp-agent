@@ -89,6 +89,7 @@ const CLASSIFICATION_LABEL: Readonly<Record<PredictiveClassification, IntentLabe
  * (0.65 and 0.4) on top of the evidence, so this differs from the message label.
  */
 function scorerAgreement(rows: readonly LabeledUtterance[]): number {
+  if (rows.length === 0) return 0;
   const now = 1_700_000_000_000;
   let agreed = 0;
   for (const row of rows) {

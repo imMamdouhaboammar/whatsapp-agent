@@ -298,3 +298,48 @@ describe('intent lexicon: third review round', () => {
     expect(cues('not today, maybe I want to order later')).not.toContain('urgency');
   });
 });
+
+describe('intent lexicon: fourth review round', () => {
+  it('treats the "ال" in الغاء as part of the word', () => {
+    expect(cues('ما الغي الطلب، كمل الطلب')).not.toContain('cancellation');
+    expect(cues('ابي الالغاء')).toContain('cancellation');
+  });
+
+  it('reads "ببلاش" as "for free", not as a withdrawal', () => {
+    expect(cues('التوصيل ببلاش؟')).not.toContain('soft_exit');
+  });
+
+  it.each([['معنديش مشكله'], ['ما عندي مشكله ابدا'], ["I don't have any problem"]])('reads "I have no problem" as no complaint: %s', (text) => {
+    expect(cues(text)).not.toContain('complaint');
+  });
+
+  it("knows the other English contractions: it isn't expensive", () => {
+    expect(cues("it isn't expensive")).not.toContain('price_objection');
+  });
+
+  it.each([['I want two weeks to decide'], ['I need a few days to think about it'], ['ابي واحد يكلمني']])(
+    'does not read a count of days or people as an order: %s',
+    (text) => {
+      expect(cues(text)).not.toContain('purchase_intent');
+    }
+  );
+
+  it('still reads a count of items as an order', () => {
+    expect(cues('I want three pieces')).toContain('purchase_intent');
+    expect(cues('ابي ثلاث حبات')).toContain('purchase_intent');
+  });
+
+  it('reads going with another company as a competitor, not an order', () => {
+    expect(cues("I'll go with another company")).toContain('competitor');
+    expect(cues("I'll go with another company")).not.toContain('purchase_intent');
+  });
+
+  it('does not read the filler "وبعدين" as a deferral', () => {
+    expect(cues('ادفع الاول وبعدين يوصل؟')).not.toContain('deferral');
+  });
+
+  it('refuses to calibrate on nothing', () => {
+    expect(() => calibrate({})).toThrow('no fixtures');
+    expect(() => calibrate({ eg: [] })).toThrow('no fixtures');
+  });
+});

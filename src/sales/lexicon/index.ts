@@ -57,8 +57,9 @@ const DROP_ON_NEGATION: ReadonlySet<IntentCue> = new Set([
 const CONCERN_CUES: ReadonlySet<IntentCue> = new Set(['complaint', 'trust_concern', 'cancellation']);
 
 const NEGATORS: ReadonlySet<string> = new Set([
-  'مش', 'مو', 'مب', 'ما', 'لا', 'لم', 'لن', 'ليس', 'مافي', 'مفيش', 'مافيش', 'مافيه',
-  'not', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'never', 'no'
+  'مش', 'مو', 'مب', 'ما', 'لا', 'لم', 'لن', 'ليس', 'مافي', 'مفيش', 'مافيش', 'مافيه', 'معنديش', 'ماعندي', 'ماعنديش',
+  'not', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'cannot', 'isnt', 'arent', 'wasnt', 'werent', 'havent', 'hasnt',
+  'wouldnt', 'shouldnt', 'couldnt', 'never', 'no'
 ]);
 /**
  * Negations that can also reach past one more word before an order ("مش
@@ -71,8 +72,8 @@ const WIDE_NEGATORS: ReadonlySet<string> = new Set(['مش', 'مو', 'مب', 'م�
  * عايز الغي", "don't want to cancel", "not a scam", "not too expensive").
  */
 const PASS_THROUGH: ReadonlySet<string> = new Set([
-  'عايز', 'عاوز', 'عايزه', 'عاوزه', 'حابب', 'ناوي', 'ابي', 'ابغى', 'ابغي', 'اريد', 'اود',
-  'want', 'wanna', 'to', 'need', 'a', 'an', 'the', 'too', 'so', 'very', 'really', 'that', 'be', 'going'
+  'عايز', 'عاوز', 'عايزه', 'عاوزه', 'حابب', 'ناوي', 'ابي', 'ابغى', 'ابغي', 'اريد', 'اود', 'عندي', 'اي',
+  'want', 'wanna', 'to', 'need', 'a', 'an', 'the', 'too', 'so', 'very', 'really', 'that', 'be', 'going', 'have', 'any'
 ]);
 /** Set phrases that only say "no problem"; they are cut out before matching. */
 const NO_PROBLEM_PHRASES: readonly string[] = [
@@ -110,6 +111,11 @@ function escapeRegExp(text: string): string {
 
 const ARABIC_LETTER = /\p{Script=Arabic}/u;
 
+/** Whether a word opens with the article; in الغي and الغاء the "ال" is part of the root. */
+function hasArticle(word: string): boolean {
+  return word.startsWith('ال') && !word.startsWith('الغ');
+}
+
 /**
  * Arabic words carry attached particles, so each Arabic token may take the
  * article (سعر also matches السعر), and the
@@ -123,7 +129,7 @@ function tokenPattern(token: string, position: number, negationFirst: boolean): 
   const stem = normalizeIntentText(open ? bare.slice(0, -1) : bare);
   const body = open ? `${escapeRegExp(stem)}[^\\s?,]*` : escapeRegExp(stem);
   if (exact || !ARABIC_LETTER.test(stem)) return body;
-  const article = stem.startsWith('ال') ? '' : '(?:ال)?';
+  const article = hasArticle(stem) ? '' : '(?:ال)?';
   if (position > 0) return `${article}${body}`;
   if (negationFirst) return `[وف]?${body}`;
   // A short stem with a bare "with/for" glued on is usually another word (ارد -> بارد).
@@ -222,7 +228,7 @@ function isNegator(tokens: readonly Token[], position: number, next: string, que
   if (forOrder && token === 'لا') return /^[اينت]/u.test(next) && !LA_INTERJECTION_BEFORE.has(next);
   if (token !== 'ما') return true;
   if (position === 0 && question) return false;
-  if (next.startsWith('ال')) return false;
+  if (hasArticle(next)) return false;
   return !MA_CONJUNCTIONS.has(tokens[position - 1]?.text ?? '');
 }
 

@@ -4,6 +4,8 @@ const WANT = ['i want to', 'id like to', 'i would like to', 'want to', 'ready to
 const ACT = ['order*', 'buy', 'book', 'purchase', 'subscribe', 'place a', 'try the'];
 const NEED = ['i need', 'i want', 'need', 'want'];
 const COUNT = ['one', 'two', 'three', 'four', 'five', 'a few', 'a couple'];
+/** A count is an order only next to what is counted ("two weeks" is not). */
+const ITEM = ['pieces', 'of these', 'of those', 'of them', 'of this', 'units', 'items', 'more', 'like the one', 'like this'];
 
 /** English. */
 export const ENGLISH_PACK: DialectPack = {
@@ -11,11 +13,11 @@ export const ENGLISH_PACK: DialectPack = {
   phrases: {
     purchase_intent: [
       ...combine(WANT, ACT),
-      ...combine(NEED, COUNT),
+      ...combine(NEED, combine(COUNT, ITEM)),
       'i want three', 'i want the', 'ill take', 'need it', 'i need one', 'sign me up',
       'put me down', 'confirm my order', 'go ahead', 'same order', 'add one more', 'reserve', 'book it',
       'lets book', 'payment link', 'send me the invoice', 'account number', 'checkout', 'its a deal', 'works for me',
-      'pay online', 'pay cash', 'order now', 'set up an order', 'go with', 'hold it', 'hold one', 'deposit',
+      'pay online', 'pay cash', 'order now', 'set up an order', 'ill go with it', 'go with this', 'go with that one', 'hold it', 'hold one', 'deposit',
       'ill transfer', 'get a spot'
     ],
     price_inquiry: ['how much', 'price*', 'pricing', 'cost', 'quote', 'discount', 'installments', 'the total'],
@@ -45,6 +47,9 @@ export const ENGLISH_PACK: DialectPack = {
     ],
     trust_concern: ['scam', 'fraud', 'not legit'],
     cancellation: ['cancel*', 'refund', 'money back', 'never dealing', 'stop messaging', 'remove my number', 'unsubscribe'],
-    competitor: ['cheaper elsewhere', 'other shops', 'other offers', 'competitor', 'someone else']
+    competitor: [
+      'cheaper elsewhere', 'other shops', 'other offers', 'competitor', 'someone else', 'another company', 'another shop',
+      'another store', 'go with another'
+    ]
   }
 };

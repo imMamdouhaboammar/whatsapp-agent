@@ -5,7 +5,9 @@ const ACT = ['طلب', 'شراء', 'حجز', 'تجربه', 'الاشتراك', '
 /** "ارغب بشراء": the particle is part of the word, so it is written on each form. */
 const ACT_WITH_BI = ACT.map((act) => `ب${act}`);
 const NEED = ['اريد', 'احتاج', 'نحتاج'];
-const COUNT = ['واحده', 'قطعتين', 'ثلاث', 'اربع', 'خمس'];
+const COUNT = ['واحده', 'ثلاث', 'اربع', 'خمس'];
+/** A count is an order only next to what is counted. */
+const ITEM = ['قطع*', 'منه', 'منها', 'من هذا', 'مثل هذا', 'مثل التي'];
 
 /** Modern Standard Arabic. */
 export const MSA_PACK: DialectPack = {
@@ -14,7 +16,8 @@ export const MSA_PACK: DialectPack = {
     purchase_intent: [
       ...combine(WANT, ACT),
       ...combine(['ارغب'], ACT_WITH_BI),
-      ...combine(NEED, COUNT),
+      ...combine(NEED, combine(COUNT, ITEM)),
+      ...combine(NEED, ['قطعتين']),
       'اريد ثلاث', 'اريد الباقه', 'اريد الطلب', 'اطلب عرض', 'اؤكد الطلب', 'اكمل الطلب', 'احجز لي', 'سجلني',
       'ضعني', 'اضف* قطعه', 'ارسل لي رابط', 'ارسل لي الفاتوره', 'رابط الدفع', 'رقم الحساب', 'موافق',
       'ادفع*', 'التحويل', 'جهز طلب*', 'ساخذ*', 'احتفظ بها', 'احتفظ به', 'ساحول*', 'العربون', 'يمكنني الحجز'
