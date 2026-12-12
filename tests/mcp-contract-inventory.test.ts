@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { captureMcpContractInventory, serializeMcpContractInventory } from '../scripts/mcp-contract-inventory';
+
+describe('G08 MCP contract inventory', () => {
+  it('reconciles every advertised tool against its source definition and the recorded contract', async () => {
+    const inventory = await captureMcpContractInventory();
+    const names = inventory.contracts.map(contract => contract.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.length).toBe(115);
+    expect(inventory.gaps.sourceDefinitionsNotAdvertised).toEqual([]);
+    expect(inventory.gaps.advertisedWithoutSource).toEqual([]);
+    for (const mode of inventory.modes) {
+      expect(mode.count).toBe(mode.names.length);
+      expect(mode.toolListJsonBytes).toBeGreaterThan(0);
+    }
+    expect(inventory.contracts.filter(contract => contract.source === null)).toEqual([]);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-managed')?.count).toBe(114);
+    expect(inventory.modes.find(mode => mode.id === 'standalone-none')?.count).toBe(59);
+    expect(inventory.modes.find(mode => mode.id === 'full-baileys')?.count).toBe(115);
+    expect(inventory.modes.find(mode => mode.id === 'full-meta-cloud')?.count).toBe(115);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-baileys')?.count).toBe(114);
+    expect(inventory.modes.find(mode => mode.id === 'core-minimal-meta-cloud')?.count).toBe(114);
+    expect(inventory.modes.find(mode => mode.id === 'g04-scoped-reader')?.names).toEqual([
+      'whatsapp_get_messages', 'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_search_chat_memory',
+    ]);
+    expect(inventory.gaps.missingDeclaredOutputSchemas.length).toBeGreaterThan(0);
+    expect(inventory.gaps.unclassifiedEffectSemantics.length).toBeGreaterThan(0);
+    expect(inventory.gaps.advertisedWithoutReferencedOptionalService.length).toBeGreaterThan(0);
+    const expected = readFileSync(new URL('../docs/architecture/mcp-contract-inventory.json', import.meta.url), 'utf8');
+    expect(serializeMcpContractInventory(inventory)).toBe(expected);
+  });
+});
