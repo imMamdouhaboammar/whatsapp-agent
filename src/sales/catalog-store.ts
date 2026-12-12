@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
 import { isObjectionType, type BundleOfferCalculation, type CatalogItem, type ObjectionType } from './types';
 import { isRecord } from '../mcp/records';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 function normalizeSearchText(text: string): string {
   return text
@@ -81,25 +82,27 @@ export class SalesCatalogStore {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS sales_catalog (
-        brand_id TEXT NOT NULL,
-        sku TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL,
-        price_cents INTEGER NOT NULL,
-        currency TEXT NOT NULL,
-        stock_count INTEGER NOT NULL,
-        benefits_json TEXT NOT NULL,
-        anchor_price_cents INTEGER,
-        bundle_with_json TEXT,
-        objection_hooks_json TEXT,
-        active INTEGER NOT NULL DEFAULT 1,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, sku)
-      )
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_sales_catalog_brand ON sales_catalog(brand_id, active)');
+    migrateOwnedDatabase(this.db, 'sales.catalog', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS sales_catalog (
+          brand_id TEXT NOT NULL,
+          sku TEXT NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          price_cents INTEGER NOT NULL,
+          currency TEXT NOT NULL,
+          stock_count INTEGER NOT NULL,
+          benefits_json TEXT NOT NULL,
+          anchor_price_cents INTEGER,
+          bundle_with_json TEXT,
+          objection_hooks_json TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, sku)
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_sales_catalog_brand ON sales_catalog(brand_id, active)');
+    } }]);
   }
 
   upsertItem(brandId: string, item: CatalogItem): CatalogItem {

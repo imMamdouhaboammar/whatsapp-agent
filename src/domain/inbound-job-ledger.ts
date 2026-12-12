@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ChatMessage, QuotedMessageInfo } from './types';
 import { isRecord, isStringArray, readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 export type MetaReplyContext = 'standalone' | 'quoted' | 'unknown';
 
@@ -217,7 +218,7 @@ export interface FailAttemptOptions {
  */
 export class InboundJobLedger {
   constructor(private db: Database) {
-    this.init();
+    runMigrations(this.db, 'memory.inbound_jobs', [{ version: 1, name: 'baseline', up: () => this.init() }]);
   }
 
   private init() {

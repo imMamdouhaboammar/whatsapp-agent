@@ -6,6 +6,7 @@ import { resolveDataPath } from '../../../domain/data-dir';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { TaskClaimRecord } from '../../task-switch-engine';
 import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
+import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 
 export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
 
@@ -134,31 +135,33 @@ export class TeamConsensusEngine {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS team_consensus_proposals (
-        id TEXT PRIMARY KEY,
-        topic TEXT NOT NULL,
-        options_json TEXT NOT NULL,
-        voters_json TEXT NOT NULL,
-        weights_json TEXT NOT NULL,
-        quorum_ratio REAL NOT NULL,
-        status TEXT NOT NULL,
-        winning_option TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS team_consensus_votes (
-        proposal_id TEXT NOT NULL,
-        voter_chat_id TEXT NOT NULL,
-        option_key TEXT NOT NULL,
-        weight REAL NOT NULL,
-        reason TEXT,
-        voted_at INTEGER NOT NULL,
-        PRIMARY KEY (proposal_id, voter_chat_id)
-      )
-    `);
+    migrateOwnedDatabase(this.db, 'executive.consensus', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS team_consensus_proposals (
+          id TEXT PRIMARY KEY,
+          topic TEXT NOT NULL,
+          options_json TEXT NOT NULL,
+          voters_json TEXT NOT NULL,
+          weights_json TEXT NOT NULL,
+          quorum_ratio REAL NOT NULL,
+          status TEXT NOT NULL,
+          winning_option TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
+      db.run(`
+        CREATE TABLE IF NOT EXISTS team_consensus_votes (
+          proposal_id TEXT NOT NULL,
+          voter_chat_id TEXT NOT NULL,
+          option_key TEXT NOT NULL,
+          weight REAL NOT NULL,
+          reason TEXT,
+          voted_at INTEGER NOT NULL,
+          PRIMARY KEY (proposal_id, voter_chat_id)
+        )
+      `);
+    } }]);
   }
 
   close(): void {

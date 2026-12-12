@@ -1,0 +1,110 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readSchemaVersions } from '../src/persistence/sqlite/migrations';
+import { ContactIdentityDirectory } from '../src/identity/contact-directory';
+import { SalesCatalogStore } from '../src/sales/catalog-store';
+import { ConnectorSettings } from '../src/agent/connector-settings';
+import { ConversationInitiator } from '../src/agent/conversation-initiator';
+import { QualityLoop } from '../src/agent/quality-loop';
+import { TaskSwitchEngine } from '../src/agent/task-switch-engine';
+import { ActionJournal } from '../src/agent/tools';
+import { BrandKnowledgeStore } from '../src/agent/brand-knowledge';
+import { InboundPlanner } from '../src/agent/inbound-planner';
+import { CustomerContextStore } from '../src/agent/customer-context';
+import { TeamConsensusEngine } from '../src/agent/team-coordinator/executive/team-consensus-engine';
+import { RsiLedger } from '../src/domain/rsi-ledger';
+import { PredictiveScoreStore } from '../src/sales/predictive-scorer';
+import { CrmStore } from '../src/crm/crm-store';
+import { InboundJobLedger } from '../src/domain/inbound-job-ledger';
+import { FoldRepository } from '../src/domain/fold-repository';
+import { BroadcastStore } from '../src/domain/broadcast-store';
+import { EntityGraphStore } from '../src/domain/entity-graph';
+import { ExperienceEvolutionLedger } from '../src/domain/experience-ledger';
+import { AspectMemoryStore } from '../src/domain/aspect-memory';
+
+// #248 part 2: every runtime SQLite store records its schema version, so an upgrade knows where it
+// starts and a newer data directory is refused.
+type Closable = { close(): void };
+
+const OWNED: Array<[string, (dbPath: string) => Closable]> = [
+  ['identity.contacts', (dbPath) => new ContactIdentityDirectory({ dbPath })],
+  ['sales.catalog', (dbPath) => new SalesCatalogStore({ dbPath })],
+  ['agent.connectors', (dbPath) => new ConnectorSettings({ dbPath })],
+  ['agent.initiations', (dbPath) => new ConversationInitiator({ dbPath, sendDirectMessage: async () => 'sent' })],
+  ['agent.quality', (dbPath) => new QualityLoop({ dbPath })],
+  ['agent.task_claims', (dbPath) => new TaskSwitchEngine({ dbPath })],
+  ['agent.actions', (dbPath) => new ActionJournal({ dbPath })],
+  ['agent.brand_knowledge', (dbPath) => new BrandKnowledgeStore({ dbPath })],
+  ['agent.inbound_planner', (dbPath) => new InboundPlanner({
+    planner: { run: async () => { throw new Error('not used'); } },
+    registry: { list: () => [] },
+    policy: { brandId: 'default', allowedScopes: [], allowWrites: false, maxSteps: 1 },
+    dbPath,
+  })],
+  ['agent.customer_context', (dbPath) => new CustomerContextStore({ dbPath })],
+  ['executive.consensus', (dbPath) => new TeamConsensusEngine({ dbPath })],
+  ['rsi', (dbPath) => new RsiLedger({ dbPath })],
+];
+
+const SHARED: Array<[string, (db: Database) => unknown]> = [
+  ['sales.predictive', (db) => new PredictiveScoreStore(db)],
+  ['crm', (db) => new CrmStore(db)],
+  ['memory.inbound_jobs', (db) => new InboundJobLedger(db)],
+  ['memory.folds', (db) => new FoldRepository(db)],
+  ['memory.broadcasts', (db) => new BroadcastStore(db)],
+  ['memory.entity_graph', (db) => new EntityGraphStore(db)],
+  ['memory.experience', (db) => new ExperienceEvolutionLedger(db)],
+  ['memory.aspects', (db) => new AspectMemoryStore(db)],
+];
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempFile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'store-versions-'));
+  dirs.push(dir);
+  return join(dir, 'store.sqlite');
+}
+
+function versionsIn(path: string) {
+  const db = new Database(path, { readonly: true });
+  try {
+    return readSchemaVersions(db);
+  } finally {
+    db.close();
+  }
+}
+
+describe('every runtime store records its schema version (#248)', () => {
+  it.each(OWNED)('%s records its baseline in its own file, once', (store, open) => {
+    const path = tempFile();
+    open(path).close();
+    open(path).close();
+    expect(versionsIn(path)).toEqual([{ store, version: 1 }]);
+  });
+
+  it.each(OWNED)('%s refuses a file written by a newer release', (store, open) => {
+    const path = tempFile();
+    open(path).close();
+    const db = new Database(path);
+    db.run('INSERT INTO schema_migrations (store, version, name, applied_at) VALUES (?, 2, ?, 0)', [store, 'future']);
+    db.close();
+    expect(() => open(path)).toThrow(/Update the app/);
+  });
+
+  it.each(SHARED)('%s records its baseline in the database it shares', (store, open) => {
+    const db = new Database(':memory:');
+    try {
+      open(db);
+      open(db);
+      expect(readSchemaVersions(db)).toEqual([{ store, version: 1 }]);
+    } finally {
+      db.close();
+    }
+  });
+});

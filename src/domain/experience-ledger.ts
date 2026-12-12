@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { scrubCredentials } from './credential-scrubber';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 export type TrajectoryOutcome = 'success' | 'partial' | 'failed' | 'escalated' | 'corrected';
 
@@ -224,7 +225,7 @@ const OUTCOME_COLUMN: Record<TrajectoryOutcome, string> = {
  */
 export class ExperienceEvolutionLedger {
   constructor(private readonly db: Database) {
-    this.init();
+    runMigrations(this.db, 'memory.experience', [{ version: 1, name: 'baseline', up: () => this.init() }]);
   }
 
   private init(): void {

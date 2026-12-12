@@ -5,6 +5,7 @@ import { scrubCredentials } from './learning-memory';
 import { resolveDataPath } from './data-dir';
 import { isRecord, readChoice, readSqliteRow, readSqliteNumber, readNullableSqliteNumber, readSqliteText, readNullableSqliteText } from './sqlite-values';
 import type { FactorWeightDelta, OpfDiagnostics, OpfFactorVector, WorldTransitionRecord } from '../ai/jepa-world-model';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 interface TransitionRow {
   id: string;
@@ -146,53 +147,55 @@ export class RsiLedger {
     }
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS rsi_transitions (
-        id TEXT PRIMARY KEY,
-        brand_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        intent TEXT NOT NULL,
-        action TEXT NOT NULL,
-        state_before_json TEXT NOT NULL,
-        predicted_state_json TEXT NOT NULL,
-        observed_state_json TEXT NOT NULL,
-        prediction_error REAL NOT NULL,
-        surprise REAL NOT NULL,
-        feedback_type TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      )
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_rsi_transitions_brand ON rsi_transitions(brand_id, created_at DESC)');
+    migrateOwnedDatabase(this.db, 'rsi', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS rsi_transitions (
+          id TEXT PRIMARY KEY,
+          brand_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          intent TEXT NOT NULL,
+          action TEXT NOT NULL,
+          state_before_json TEXT NOT NULL,
+          predicted_state_json TEXT NOT NULL,
+          observed_state_json TEXT NOT NULL,
+          prediction_error REAL NOT NULL,
+          surprise REAL NOT NULL,
+          feedback_type TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_rsi_transitions_brand ON rsi_transitions(brand_id, created_at DESC)');
 
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS rsi_generations (
-        generation_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        parent_generation_id INTEGER,
-        brand_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        mutation_summary TEXT NOT NULL,
-        predicted_gain REAL NOT NULL,
-        observed_pass_rate REAL NOT NULL,
-        baseline_pass_rate REAL NOT NULL,
-        prediction_error_before REAL NOT NULL,
-        prediction_error_after REAL NOT NULL,
-        opf_diagnostics_json TEXT,
-        created_at INTEGER NOT NULL
-      )
-    `);
-    this.db.run('CREATE INDEX IF NOT EXISTS idx_rsi_generations_brand ON rsi_generations(brand_id, generation_id DESC)');
+      db.run(`
+        CREATE TABLE IF NOT EXISTS rsi_generations (
+          generation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          parent_generation_id INTEGER,
+          brand_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          mutation_summary TEXT NOT NULL,
+          predicted_gain REAL NOT NULL,
+          observed_pass_rate REAL NOT NULL,
+          baseline_pass_rate REAL NOT NULL,
+          prediction_error_before REAL NOT NULL,
+          prediction_error_after REAL NOT NULL,
+          opf_diagnostics_json TEXT,
+          created_at INTEGER NOT NULL
+        )
+      `);
+      db.run('CREATE INDEX IF NOT EXISTS idx_rsi_generations_brand ON rsi_generations(brand_id, generation_id DESC)');
 
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS rsi_world_weights (
-        brand_id TEXT NOT NULL,
-        transition_key TEXT NOT NULL,
-        delta_json TEXT NOT NULL,
-        override_prob REAL NOT NULL,
-        sample_count INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (brand_id, transition_key)
-      )
-    `);
+      db.run(`
+        CREATE TABLE IF NOT EXISTS rsi_world_weights (
+          brand_id TEXT NOT NULL,
+          transition_key TEXT NOT NULL,
+          delta_json TEXT NOT NULL,
+          override_prob REAL NOT NULL,
+          sample_count INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (brand_id, transition_key)
+        )
+      `);
+    } }]);
   }
 
   recordTransition(brandId: string, record: WorldTransitionRecord): void {

@@ -8,6 +8,7 @@ import type {
   MetadataChangeLogEvent
 } from '../agent/mcl-pipeline';
 import { containsSensitiveCredentials, scrubCredentials } from './user-memory';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 export type AspectEntityType = 'contact' | 'chat' | 'brand' | 'agent';
 export type CoreAspectName =
@@ -197,7 +198,7 @@ export class AspectMemoryStore {
     this.db = db;
     this.mclBus = options.mclBus;
     this.maxHistoryVersions = Math.max(1, options.maxHistoryVersions ?? 20);
-    this.ensureSchema();
+    runMigrations(this.db, 'memory.aspects', [{ version: 1, name: 'baseline', up: () => this.ensureSchema() }]);
   }
 
   private ensureSchema(): void {
