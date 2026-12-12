@@ -31,9 +31,10 @@ describe('structured runtime logging (#264)', () => {
     });
     const mediator = new ConflictMediator({
       store,
-      memoryStore: { getMessages: () => [] },
+      memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraft: () => undefined },
       geminiClient: { generateContent: async () => ({ text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'Blocked on design' }) }) },
-      sendDirectMessage: async () => { throw leakyError(); }
+      sendDirectMessage: async () => { throw leakyError(); },
+      publishSse: () => {}
     });
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
     try {

@@ -1,13 +1,14 @@
 import type { GeminiClient } from '../../../ai/gemini-client';
 import type { ModeratorAgent } from '../../../ai/moderator-agent';
 import type { MemoryStore } from '../../../domain/memory-store';
-import type { AgentDraft, ChatMessage } from '../../../domain/types';
+import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
 import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply } from './reply-classifier';
 import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
+import { saveExecutiveDraft } from './executive-drafts';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
@@ -267,7 +268,7 @@ export class CeoCommandHandler {
     }
 
     if (settings.executionMode === 'approval') {
-      const draft: AgentDraft = {
+      saveExecutiveDraft(this.deps, {
         id: `ceo_draft_${crypto.randomUUID()}`,
         chatId: targetChatId,
         incomingMessageId: message.id,
@@ -276,12 +277,8 @@ export class CeoCommandHandler {
         reasoning: `طلب متابعة من الـ CEO إلى ${employeeLabel} (وضع الموافقة)`,
         confidence: 1,
         createdAt: Date.now(),
-        status: 'pending',
         sendAsVoiceNote: Boolean(parsed.sendAsVoiceNote),
-      };
-      this.deps.memoryStore.saveDraft(draft);
-      this.deps.publishSse('new_draft', draft);
-      this.deps.publishSse('chat_updated', { chatId: targetChatId });
+      });
 
       return buildReplyDecision(
         `📝 جهّزت مسودة ${parsed.sendAsVoiceNote ? 'الفويس نوت' : 'الرسالة'} لـ ${employeeLabel} في وضع الموافقة (Approval Mode):\n\n"${messageToSend}"\n\nتقدر تعتمدها من الداشبورد (أو تحول الوضع لـ Direct عشان أبعت علطول).`

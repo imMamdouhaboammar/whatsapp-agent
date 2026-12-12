@@ -1,5 +1,5 @@
 import type { MemoryStore } from '../../../domain/memory-store';
-import type { AgentDraft } from '../../../domain/types';
+import { saveExecutiveDraft } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettingsStore } from './ceo-settings';
@@ -113,7 +113,7 @@ export class FollowUpAutopilot {
             const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
 
             if (settings.executionMode === 'approval') {
-              const draft: AgentDraft = {
+              saveExecutiveDraft(this.deps, {
                 id: `autopilot_nudge_${crypto.randomUUID()}`,
                 chatId: thread.chatId,
                 incomingMessageId: `autopilot_${nowMs}`,
@@ -122,10 +122,7 @@ export class FollowUpAutopilot {
                 reasoning: `متابعة تلقائية مجدولة (#${nextNudgeNumber}) لـ ${thread.employeeName ?? thread.chatId}`,
                 confidence: 0.95,
                 createdAt: nowMs,
-                status: 'pending',
-              };
-              this.deps.memoryStore.saveDraft(draft);
-              this.deps.publishSse('new_draft', draft);
+              });
             } else {
               try {
                 await this.deps.sendDirectMessage(thread.chatId, nudgeText, `nudge:${thread.chatId}:${thread.taskKey}:${nextNudgeNumber}`);
