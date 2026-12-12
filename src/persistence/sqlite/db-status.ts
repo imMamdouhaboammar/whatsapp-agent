@@ -56,6 +56,12 @@ const OWN_VERSION_TABLES = [
   { table: 'tc_policy_schema', store: 'team_coordinator.policy' },
 ] as const;
 
+/** Binary order, the same as `ORDER BY store` in SQLite and on every machine. */
+function byStoreName(left: SchemaVersion, right: SchemaVersion): number {
+  if (left.store === right.store) return 0;
+  return left.store < right.store ? -1 : 1;
+}
+
 function teamCoordinatorVersions(db: Database): SchemaVersion[] {
   return OWN_VERSION_TABLES.flatMap(({ table, store }) => {
     const tracked = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
@@ -90,7 +96,7 @@ export function collectSchemaStatus(dataDir: string): DataFileStatus[] {
       const db = openForStatus(path);
       try {
         const stores = [...readSchemaVersions(db), ...teamCoordinatorVersions(db)];
-        return { file, stores: stores.toSorted((left, right) => left.store.localeCompare(right.store)) };
+        return { file, stores: stores.toSorted(byStoreName) };
       } finally {
         db.close();
       }

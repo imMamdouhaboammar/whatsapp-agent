@@ -80,9 +80,13 @@ function migrateStore(db: Database, store: string, migrations: readonly SqliteMi
   return latest;
 }
 
-/** For a store that opened its own file: closes the file when its migrations fail, then rethrows. */
+/**
+ * For a store that opened its own file: the file keeps a busy timeout, since no other owner shares the
+ * connection, and it is closed when its migrations fail before the error is rethrown.
+ */
 export function migrateOwnedDatabase(db: Database, store: string, migrations: readonly SqliteMigration[]): number {
   try {
+    if (db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout === 0) db.run('PRAGMA busy_timeout = 5000');
     return runMigrations(db, store, migrations);
   } catch (error) {
     db.close();

@@ -12,18 +12,23 @@ import { join } from 'node:path';
 
 type MasterRow = { type: string; name: string; tbl_name: string; sql: string | null };
 const FTS_SHADOW_SUFFIXES = ['_data', '_idx', '_content', '_docsize', '_config'];
-const ORDER = ['table', 'index', 'trigger', 'view'];
+/** Rows go in before indexes, triggers and views, so restoring a fixture fires no trigger. */
+const AFTER_ROWS = ['index', 'trigger', 'view'];
+
+const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 function literal(value: unknown): string {
   if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'bigint') return String(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : value > 0 ? '9e999' : '-9e999';
   if (value instanceof Uint8Array) return `X'${Buffer.from(value).toString('hex')}'`;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   return `'${text.replaceAll("'", "''")}'`;
 }
 
 export function dumpDatabase(path: string, header: string): string {
-  const db = new Database(path, { readonly: true });
+  // safeIntegers keeps a 64-bit INTEGER exact instead of rounding it to a double.
+  const db = new Database(path, { readonly: true, safeIntegers: true });
   try {
     const objects = db.query<MasterRow, []>(
       "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid"
@@ -31,14 +36,16 @@ export function dumpDatabase(path: string, header: string): string {
     const virtual = objects.filter((row) => row.sql?.startsWith('CREATE VIRTUAL TABLE')).map((row) => row.name);
     const kept = objects.filter((row) => !virtual.some((name) => FTS_SHADOW_SUFFIXES.some((suffix) => row.name === `${name}${suffix}`)));
     const lines = [`-- ${header}`, 'PRAGMA foreign_keys = OFF;', 'BEGIN;'];
-    for (const type of ORDER) {
-      for (const row of kept.filter((candidate) => candidate.type === type)) lines.push(`${row.sql};`);
-    }
-    for (const row of kept.filter((candidate) => candidate.type === 'table' && !virtual.includes(candidate.name))) {
-      for (const record of db.query<Record<string, unknown>, []>(`SELECT * FROM "${row.name}"`).all()) {
-        const columns = Object.keys(record).map((column) => `"${column}"`).join(', ');
-        lines.push(`INSERT INTO "${row.name}" (${columns}) VALUES (${Object.values(record).map(literal).join(', ')});`);
+    const tables = kept.filter((candidate) => candidate.type === 'table');
+    for (const row of tables) lines.push(`${row.sql};`);
+    for (const row of tables.filter((candidate) => !virtual.includes(candidate.name))) {
+      for (const record of db.query<Record<string, unknown>, []>(`SELECT * FROM ${quoteName(row.name)}`).all()) {
+        const columns = Object.keys(record).map(quoteName).join(', ');
+        lines.push(`INSERT INTO ${quoteName(row.name)} (${columns}) VALUES (${Object.values(record).map(literal).join(', ')});`);
       }
+    }
+    for (const type of AFTER_ROWS) {
+      for (const row of kept.filter((candidate) => candidate.type === type)) lines.push(`${row.sql};`);
     }
     lines.push('COMMIT;', '');
     return lines.join('\n');

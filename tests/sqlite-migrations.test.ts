@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   addColumnIfMissing,
+  migrateOwnedDatabase,
   readSchemaVersions,
   runMigrations,
   type SqliteMigration
@@ -181,6 +182,17 @@ describe('stores that change their schema record a version', () => {
 });
 
 describe('runMigrations waits for a lock (#248)', () => {
+  it('leaves the timeout on a file the store opened itself, which nobody else shares', () => {
+    const db = new Database(':memory:');
+    try {
+      db.run('PRAGMA busy_timeout = 0');
+      migrateOwnedDatabase(db, 'demo', [{ version: 1, name: 'baseline', up: () => {} }]);
+      expect(db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout).toBe(5000);
+    } finally {
+      db.close();
+    }
+  });
+
   it('gives a connection with no busy timeout one while it migrates, then gives the connection back as it was', () => {
     const db = new Database(':memory:');
     const timeout = () => db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout;

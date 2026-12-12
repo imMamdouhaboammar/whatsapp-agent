@@ -454,6 +454,10 @@ CREATE TABLE crm_webhook_deliveries (
         duration_ms INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+INSERT INTO "chats" ("id", "name", "phone_number", "unread_count", "last_message", "last_timestamp", "is_group", "agent_mode", "avatar_url") VALUES ('201000000170@s.whatsapp.net', '+201000000170', '+201000000170', 1, 'fixture message from 1.7.0', 1800000000000, 0, 'autopilot', NULL);
+INSERT INTO "messages" ("id", "chat_id", "sender", "sender_name", "text", "timestamp", "is_from_me", "type", "reply_to_id", "quoted_json", "reactions_json", "transcription", "status") VALUES ('fixture-message-1', '201000000170@s.whatsapp.net', '201000000170@s.whatsapp.net', NULL, 'fixture message from 1.7.0', 1800000000000, 0, 'text', NULL, NULL, NULL, NULL, 'delivered');
+INSERT INTO "kg_entities" ("id", "brand_id", "kind", "external_key", "label", "summary", "metadata_json", "updated_at") VALUES ('customer:201000000170@s.whatsapp.net', 'default', 'customer', '201000000170@s.whatsapp.net', '201000000170', NULL, '{}', 1800000000000);
+INSERT INTO "chat_pre_resolved_context" ("brand_id", "chat_id", "customer_entity_id", "company_entity_id", "summary_text", "hot_facts_json", "latest_order_json", "latest_ticket_json", "resolved_at") VALUES ('default', '201000000170@s.whatsapp.net', 'customer:201000000170@s.whatsapp.net', NULL, 'Customer: 201000000170', '[]', NULL, NULL, 1800000000000);
 CREATE INDEX idx_chats_last_timestamp ON chats(last_timestamp DESC);
 CREATE INDEX idx_chats_last_timestamp_coalesce ON chats(COALESCE(last_timestamp, 0) DESC);
 CREATE INDEX idx_messages_chat_time ON messages(chat_id, timestamp);
@@ -503,8 +507,4 @@ CREATE INDEX idx_crm_automations_brand ON crm_automations(brand_id, priority ASC
 CREATE INDEX idx_crm_api_keys_brand ON crm_api_keys(brand_id, created_at DESC);
 CREATE INDEX idx_crm_api_keys_brand_prefix ON crm_api_keys(brand_id, key_prefix);
 CREATE INDEX idx_crm_webhook_deliveries_ep ON crm_webhook_deliveries(brand_id, endpoint_id, created_at DESC);
-INSERT INTO "chats" ("id", "name", "phone_number", "unread_count", "last_message", "last_timestamp", "is_group", "agent_mode", "avatar_url") VALUES ('201000000170@s.whatsapp.net', '+201000000170', '+201000000170', 1, 'fixture message from 1.7.0', 1800000000000, 0, 'autopilot', NULL);
-INSERT INTO "messages" ("id", "chat_id", "sender", "sender_name", "text", "timestamp", "is_from_me", "type", "reply_to_id", "quoted_json", "reactions_json", "transcription", "status") VALUES ('fixture-message-1', '201000000170@s.whatsapp.net', '201000000170@s.whatsapp.net', NULL, 'fixture message from 1.7.0', 1800000000000, 0, 'text', NULL, NULL, NULL, NULL, 'delivered');
-INSERT INTO "kg_entities" ("id", "brand_id", "kind", "external_key", "label", "summary", "metadata_json", "updated_at") VALUES ('customer:201000000170@s.whatsapp.net', 'default', 'customer', '201000000170@s.whatsapp.net', '201000000170', NULL, '{}', 1800000000000);
-INSERT INTO "chat_pre_resolved_context" ("brand_id", "chat_id", "customer_entity_id", "company_entity_id", "summary_text", "hot_facts_json", "latest_order_json", "latest_ticket_json", "resolved_at") VALUES ('default', '201000000170@s.whatsapp.net', 'customer:201000000170@s.whatsapp.net', NULL, 'Customer: 201000000170', '[]', NULL, NULL, 1800000000000);
 COMMIT;

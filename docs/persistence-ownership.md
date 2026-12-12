@@ -47,7 +47,8 @@ policy) keep the version tables they had before the shared runner (`tc_schema_mi
 
 `tests/upgrade-from-v1.7.0.test.ts` rebuilds a data directory written by release 1.7.0
 (`tests/fixtures/data-v1.7.0`), starts this release on it and checks that every file records its
-versions and keeps its rows.
+versions and keeps its rows. That directory has no Team Coordinator file, since 1.7.0 writes one only
+once the Team Coordinator is set up.
 
 `bun run cli db status` reads every data file in the data directory without changing it and
 prints each store's schema version, or says that a file records none.
