@@ -115,6 +115,17 @@ describe('detectClosingTurn (#333)', () => {
     expect(detectClosingTurn('تمام', 'لو سمحت تحول المبلغ النهارده')).toBeNull();
   });
 
+  it('treats an agreement after an Arabic offer of what the business can do as an answer', () => {
+    expect(detectClosingTurn('تمام', 'نقدر نوصلهولك النهارده بالليل')).toBeNull();
+    expect(detectClosingTurn('اكيد', 'ينفع نحجزلك الساعة خمسة')).toBeNull();
+    expect(detectClosingTurn('تمام', 'لو محتاج اي حاجة احنا موجودين')).toBeNull();
+  });
+
+  it('leaves a reply to a template or a message it cannot read to the model', () => {
+    expect(detectClosingTurn('تمام', '[Meta template: appointment_reminder]')).toBeNull();
+    expect(detectClosingTurn('👍', '[image]')).toBeNull();
+  });
+
   it('leaves an "ok" after bad news from the agent to the model', () => {
     expect(detectClosingTurn('تمام', 'للأسف المنتج خلص ومش هيرجع قبل شهر')).toBeNull();
     expect(detectClosingTurn('تمام', 'الطلب اتأخر يومين')).toBeNull();

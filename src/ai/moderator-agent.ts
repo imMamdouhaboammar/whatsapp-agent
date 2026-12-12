@@ -24,7 +24,7 @@ import { DEFAULT_DIALECT, dialectPreset, dialectStyleFragment } from './persona-
 import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
-import { detectClosingTurn, isAcknowledgementTurn, planAcknowledgement } from './closing-turn';
+import { detectClosingTurn, ownAcknowledgement, planAcknowledgement } from './closing-turn';
 import { claimsToBeHuman, compileDisclosureRules, disclosureText, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
@@ -106,6 +106,13 @@ function proposedToolReply(text: string): string {
     ? formatWhatsAppMessage(trimmed)
     : '';
 }
+
+/**
+ * #333: the texts of the last run of messages from the agent or the owner at the end of `entries`.
+ * Media reads as a placeholder such as "[image]", which the closing detector leaves to the model.
+ */
+const agentTurnAtEnd = (entries: ChatMessage[]): string[] => entries.slice(entries.findLastIndex((entry) => !entry.isFromMe) + 1)
+  .map((entry) => entry.text || entry.transcription || `[${entry.type}]`);
 
 /** A policy can turn a requested "act" into "reply", so the reply guardrails cover both. */
 const sendsText = (action: AutonomyAction): boolean => action === 'reply' || action === 'act';
@@ -894,8 +901,17 @@ ${message.text || message.transcription || `[${message.type}]`}
     // Only what was said before the customer's message; an automation or a phone reply saved during
     // the burst window is not what the customer answered.
     const earlier = history.filter((entry) => entry.id !== message.id && entry.timestamp <= message.timestamp);
-    const agentTurn = earlier.slice(earlier.findLastIndex((entry) => !entry.isFromMe) + 1)
-      .map((entry) => entry.text || entry.transcription || '');
+    let agentTurn = agentTurnAtEnd(earlier);
+    // The agent (or the owner) reacted to the customer's previous closing and wrote nothing, so this
+    // closing follows that one and the agent turn before it decides.
+    const previous = earlier.at(-1);
+    const reactedToClosing = agentTurn.length === 0 && previous !== undefined && !previous.isFromMe &&
+      (previous.reactions?.length ?? 0) > 0;
+    if (reactedToClosing) {
+      agentTurn = agentTurnAtEnd(earlier.slice(0, -1));
+      const previousText = previous.text || previous.transcription || '';
+      if (!detectClosingTurn(previousText, agentTurn.join('\n') || undefined)) return undefined;
+    }
     const kind = detectClosingTurn(inboundText, agentTurn.length > 0 ? agentTurn.join('\n') : undefined);
     if (!kind) return undefined;
 
@@ -913,7 +929,7 @@ ${message.text || message.transcription || `[${message.type}]`}
         decision: {
           action: finalAction,
           intent: ACKNOWLEDGEMENT_INTENT,
-          acknowledgement: { kind, mode: 'none' as const },
+          acknowledgement: { kind, mode },
           reasoning,
           confidence: 1,
           simulatedDelayMs: 0
@@ -921,11 +937,19 @@ ${message.text || message.transcription || `[${message.type}]`}
         shouldSendImmediately: false
       };
     };
-    if (action === 'ignore' || action === 'human') {
-      return silent('held', `Closing turn (${kind}); the owner's acknowledgement rule sends nothing (${action})`, action);
+    if (action === 'human') {
+      // The owner's rule hands these turns to a person, like the other handoffs.
+      if (!dryRun) this.memoryStore.setChatMode(message.chatId, 'human');
+      return silent('held', `Closing turn (${kind}); the owner's acknowledgement rule hands it to a person`, 'human');
     }
-    // The agent already closed the thread with a short text; a person would not answer again.
-    if (isAcknowledgementTurn(agentTurn, signature)) {
+    if (action === 'ignore') {
+      return silent('held', `Closing turn (${kind}); the owner's acknowledgement rule sends nothing`, 'ignore');
+    }
+    // After "براحتك خالص" the customer comes back with the answer to what was pending: the model reads it.
+    const own = ownAcknowledgement(agentTurn, signature);
+    if (own === 'hold') return undefined;
+    // The agent already closed the thread; a person would not answer again.
+    if (own === 'closed' || reactedToClosing) {
       return silent('none', `Closing turn (${kind}) after the agent's own acknowledgement; nothing more to send`, 'ignore');
     }
 
@@ -934,7 +958,8 @@ ${message.text || message.transcription || `[${message.type}]`}
       inboundText,
       preference,
       reactionsEnabled: this.persona.reactions !== 'off',
-      language: this.persona.language
+      language: this.persona.language,
+      agentTurn: agentTurn.join('\n')
     });
     // The agent or the owner has written before, so a first-message disclosure is not due here;
     // a signature the owner asked for on every text still goes on the short text.
