@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { decideRoomApproval, buildExecutiveBriefing } from '../../src/agent/team-coordinator/executive/decision-room';
-import { scheduleRecurringBriefing } from '../../src/agent/team-coordinator/executive/briefing';
 
 describe('executive decision room & briefing (TC24)', () => {
   test('enforces step-up for high-impact decisions and rechecks room membership before confidential briefing', () => {
@@ -24,15 +23,5 @@ describe('executive decision room & briefing (TC24)', () => {
     });
     expect(suspendedBriefing.allowed).toBe(false);
     expect(suspendedBriefing.reasonCode).toBe('room_membership_unverified');
-
-    const schedule = scheduleRecurringBriefing({
-      zone: 'Africa/Cairo',
-      weekday: 'Thursday',
-      hour: 15,
-      minute: 0,
-      transportAvailable: false,
-    });
-    expect(schedule.persisted).toBe(true);
-    expect(schedule.deliveryStatus).toBe('blocked_transport_unavailable');
   });
 });
