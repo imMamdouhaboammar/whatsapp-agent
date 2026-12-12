@@ -1,0 +1,207 @@
+# Model Context Protocol (MCP) System Architecture
+
+This document specifies the technical architecture and the complete inventory of the 115 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+
+## Architectural Principles
+
+1. **Boundary Isolation**: Every capability is declared as an isolated tool with its own JSON Schema specification, input validation, and execution boundaries.
+2. **Transport Decoupling**: Inbound requests route through MCP servers that abstract whether the underlying transport is Baileys WebSocket, Meta Cloud API, or a managed standalone environment.
+3. **Fail-Closed Execution**: State-mutating operations require explicit parameters and return machine-readable status codes. Unauthorized or unconfigured actions fail closed without fallback.
+4. **Observable Inventory**: The tool catalog is deterministically tracked and verified against `docs/architecture/mcp-contract-inventory.json` by automated pre-commit and CI gates.
+
+---
+
+## Tool Catalog by Functional Domain
+
+### Core Messaging, Connection & System (31 tools)
+
+Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_approve_draft` | Approve and send a pending AI moderator draft reply to the contact. | **draftId***, editedText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_audit_key_transparency` | Audit WhatsApp E2EE Key Transparency log via Cloudflare Plexi (whatsapp.key-transparency.v1). | allowFallback | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_check_reply_window` | Check Meta 24-hour Customer Service Window eligibility for a WhatsApp chat. | **chatId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_check_temporal_freshness` | Classify a message or query into STATIC, VERSIONED, VOLATILE, or LIVE freshness class and build a TemporalEnvelope. | **prompt***, timezone, mode | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_compress_context_now` | Trigger immediate active context pruning and hierarchical folding for a chat to reclaim context window headroom. | **chatId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_consolidate_memory` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. | **scopeId***, **text***, scope, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_quick_reply` | Create a reusable quick-reply snippet supporting {{name}}, {{phone}}, and {{stage}} template variables. | **title***, **contentText***, shortcut, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_decompress_fold` | Inspect raw messages behind a fold; optionally inspect only a referenced message and two neighbors on each side. | **chatId***, **foldId***, aroundMessageId, offset, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_funnel_scatter_gather` | Execute concurrent scatter-gather or hedged race dispatch across multiple external APIs/ERPs/CRMs with automatic circuit breaking and telemetry receipt. | **method***, payload, queryParams, timeoutMs | `full-baileys, full-meta-cloud` |
+| `whatsapp_get_chat_folds` | List historical session, milestone, and archival fold summaries for one chat. | **chatId***, tier | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_context_status` | Retrieve real-time Dynamic Context Window and Active Context Pruning (ACP) budget status, token usage, compression ratio, active folds count per tier, and pruning recommendations. | **chatId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_crm_overview` | Get CRM KPIs: contact counts by stage, tags, quick replies, active automations, API keys, and webhook delivery stats. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_current_time` | Get the authoritative current system date, time, day of week, and timezone for real-time temporal grounding. | timezone | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_memory_graph` | Traverse temporal entity-relationship graph neighborhood for a contact or chat. | **scopeId***, **query***, depth, asOf, knownAt | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_messages` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. | **chatId***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_status` | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. | *(none)* | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_usage_summary` | Inspect AI token usage and micro-USD cost ledger summary. | accountId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_automations` | List deterministic keyword/event CRM automation rules and their run counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_chats` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. | limit, unreadOnly | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_quick_replies` | List saved quick-reply snippets with shortcuts and usage counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_tags` | List all CRM contact tags. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_manage_contact_tags` | Add or replace CRM tags on a WhatsApp contact. | **chatId***, **tags***, mode | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_manage_memory` | Manage explicit contact facts, preferences, and long-term memory (save, list, delete by index, or clear). Intercepts and rejects credentials. | **chatId***, **action***, content, index | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_query_sql_readonly` | Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. | **sql***, maxRows | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_search_chat_memory` | Search a single WhatsApp chat in raw messages and summarized historical folds. | **chatId***, **query***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_search_enterprise_memory` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. | **scopeId***, **query***, scope, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_message` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. | **chatId***, **text***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_reaction` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). | **chatId***, **messageId***, **emoji***, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_chat_mode` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). | **chatId***, **mode*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_set_chat_style` | Configure conversational persona and tone for a specific contact: professional, casual, playful, assertive, or empathetic. | **chatId***, **style*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_toggle_automation` | Enable or disable a CRM automation rule by id. | **id***, **enabled*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Chat Threads, Media & History (9 tools)
+
+Chat history queries, message search, media sending, sticker creation, and message lifecycle.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_clear_chat_messages` | Clear all messages inside a specific WhatsApp chat. | **chatId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_chat` | Delete a chat and its stored records. | **chatId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_contact_dossier` | Retrieve the structured contact dossier (name, stage, facts, commitments). | **chatId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_predictive_scores` | List predictive lead-buy and churn-risk scores across contacts. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_drafts` | List all pending AI reply drafts waiting for approval or rejection. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_recompute_predictive_scores` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. | queueDrafts | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reject_draft` | Reject a pending AI draft and record moderation feedback for continuous learning. | **draftId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_retry_send_intent` | Retry a failed or uncertain outbound WhatsApp send intent. | **intentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_contact_dossier` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). | **chatId***, name, stage, addFact, addCommitment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Sales, Offers & Deal Pipeline (7 tools)
+
+Lead qualification, offer calculation, discount validation, and deal stage transitions.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_delete_sales_product` | Delete a product from the brand sales catalog by SKU. | brandId, **sku*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_sales_config` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, valueProposition, guaranteeStatement). | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_sales_pipeline` | Get active sales deals and pipeline metrics for a brand. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_sales_catalog` | List or search products in the brand sales catalog. | brandId, query | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_simulate_sales` | Simulate a dry-run Sales Agent turn for a prospect message. | brandId, **text***, contactId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### CRM Contacts, Tags, Notes & Webhooks (16 tools)
+
+Contact management, custom fields, interaction notes, CRM tags, API keys, and outbound webhooks.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_create_api_key` | Create a scoped CRM API key. | **name***, **scopes*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_automation` | Create a CRM keyword/event automation rule. | **name***, **triggerType***, triggerConfig, **actions***, enabled, cooldownSeconds | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_tag` | Create a CRM tag (or return existing tag with same name). | **name***, color | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_webhook` | Register a new CRM outbound webhook endpoint (returns signing secret once on creation). | **url***, **events*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_api_key` | Revoke and delete a scoped CRM API key by ID. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_automation` | Delete a CRM automation rule by ID. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_quick_reply` | Delete a CRM quick-reply template by ID. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_tag` | Delete a CRM tag by ID. | **tagId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_webhook` | Delete a CRM outbound webhook endpoint by ID. | **id*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_webhook_deliveries` | Inspect recent delivery logs for a CRM webhook endpoint. | **id***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_api_keys` | List scoped CRM API keys (metadata and prefixes only; never exposes raw secret hashes). | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_crm_contacts` | List CRM contacts with stage, tags, dossier facts/commitments, and predictive scores. | stage, tag, search | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_webhooks` | List configured CRM outbound webhook endpoints. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_render_quick_reply` | Render a CRM quick-reply template with contact/custom variables without sending it. | **id***, chatId, variables | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_contact_stage` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). | **chatId***, **stage*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_quick_reply` | Update an existing CRM quick-reply template. | **id***, shortcut, title, body, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Broadcast Campaigns & Schedules (6 tools)
+
+Broadcast campaign creation, recipient targeting, rate-limited dispatch, and execution controls.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_control_broadcast` | Approve, pause, or cancel a broadcast campaign. | **id***, **action*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_broadcast` | Create and prepare a WhatsApp broadcast campaign with personalized or rich content. | **name***, **goal***, **richContent***, audienceFilter, audiencePrompt, permissionConfirmed | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_broadcast` | Get details, delivery stats, and recipients for a specific broadcast campaign. | **id*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_broadcasts` | List WhatsApp broadcast campaigns with status and delivery counts. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_preview_broadcast_audience` | Preview matching recipients for a broadcast audience filter or natural-language audience prompt. | filter, audiencePrompt | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_tick_broadcast_followups` | Run a follow-up check tick for active broadcast campaigns. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Hierarchical Context & Memory Folds (7 tools)
+
+Virtual context inspection (L0/L1/L2), context compression, fold decompression, and temporal freshness.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_context_find` | Search tiered WhatsApp context (memories, folds, experiences) with category-aware time-decay and hotness scoring. | **query***, chatId, brandId, domains, level, limit, eventsTimeDecayProtection | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_context_inspect` | Load L0 abstract, L1 overview, or L2 full detail for a ctx:// virtual context URI. | **uri***, level | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_experience_recall` | Recall proven past Agent Evolution cases/experiences weighted by empirical outcome success rate. | **query***, intent, brandId, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_experience_stats` | Get linked trajectories and 5-outcome distribution (success/partial/failed/escalated/corrected) for an experience URI. | **experienceUri***, brandId, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_memory_history` | Read immutable provenance audit history (ADD/UPDATE/DELETE) for enterprise memories in a scope. | **scopeId***, scope, memoryId, brandId, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_memory_search_federated` | Federated multi-scope hybrid retrieval with salience decay across contact, chat, agent, and brand scopes. | **query***, **targets***, brandId, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_plan_retrieval` | Run the zero-LLM Turn Intent & Retrieval Planner on a WhatsApp message to inspect whether retrieval triggers and which typed queries are planned. | **messageText***, hasQuotedReply | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### BrandBrain Knowledge Ingestion (9 tools)
+
+Brand identity, source ingestion (text, FAQ, CSV), guidelines search, and Google Sheets inventory.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_add_brand_source` | Ingest a knowledge source (text, faq, csv) into BrandBrain. | brandId, **title***, **content***, type, authority, locale | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_connect_google_sheets` | Connect a Google Sheet inventory source to BrandBrain for a brand. | brandId, **sheetId***, gid | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_delete_brand_source` | Retire/delete a BrandBrain knowledge source by ID. | brandId, **sourceId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_brand_quality` | Get BrandBrain quality evaluation summary and metrics. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_agent_tools` | List registered BrandBrain / Harness tools available to the internal autonomous agent. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_brand_conflicts` | List detected knowledge conflicts in BrandBrain. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_brand_sources` | List BrandBrain knowledge sources configured for a brand. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_retrieve_brand_knowledge` | Query BrandBrain knowledge base for grounded evidence answering a question. | brandId, **question***, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_run_agent_plan` | Run the bounded autonomous agent planner for a customer contact goal. | brandId, **contactId***, **goal***, context | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Continuous Learning & Rule Management (7 tools)
+
+Continuous learning workbook, rule approval, compaction proposals, and distillation audits.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_add_learning_rule` | Add a permanent enforced rule to the AI learning workbook. | **rule*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_compact_learning` | Propose a merged set of the continuous learning workbook rules. Nothing changes until the owner approves it through POST /api/learning/compaction/:id/approve. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_learning_state` | Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_rsi_status` | Get Recursive Self-Improvement (RSI) generations, recent transitions, and JEPA OPF diagnostics. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_rollback_rsi_generation` | Roll back an RSI generation by generationId. | brandId, **generationId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_search_learning_harness` | Search or list entries in the dual-memory learning harness store. | query, chatId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_trigger_reflection` | Trigger offline learning reflection on a specific chatId or sweep all cold threads. | chatId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Team Dispatch & Task Delegation (5 tools)
+
+Internal task creation, agent delegation, team member routing, and escalation handoffs.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_chat_initiate` | Proactively open a WhatsApp conversation with a contact or team member with anti-spam cooldown and goal tracking. | **chatId***, recipientName, **purpose***, **goal***, **initialMessage***, linkedTaskId, brandId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_memory_consolidate` | Consolidate ExperienceLedger: deduplicate near-identical cases, flag stale entries, and detect semantic contradictions. | brandId, dedupThreshold, maxAgeDays | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_memory_smart_search` | Bilingual query expansion + Reciprocal Rank Fusion (RRF) + MMR diversity search across tiered memories, folds, and experiences. | **query***, chatId, brandId, domains, level, limit, diversityMMR | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_task_switch` | Claim tasks, pause with context checkpoint and switch to another task, resume, or view ready queue. | **action***, brandId, taskId, fromTaskId, toTaskId, title, description, chatId, assigneeId, assigneeName, priority, summary, nextStep, contextUris | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_team_consensus` | Manage team consensus proposals, cast weighted votes, recommend assignees, or detect circular deadlocks. | **action***, topic, options, eligibleVoters, quorumRatio, proposalId, voterChatId, optionKey, reason, requiredCapabilities | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Workspace Hygiene & Memory Consolidation (10 tools)
+
+Workspace cleaning, cache pruning, SQLite vacuuming, memory consolidation, and reflection triggers.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_call_external_mcp_tool` | Invoke a tool on a connected external MCP server by namespacedName. | **namespacedName***, args | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_clean_workspace` | Clean temporary workspace caches and vacuum the SQLite database. | *(none)* | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_ai_traffic` | Inspect AI traffic radar telemetry and recent detections. | limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_ceo_settings` | Get CEO Executive Autopilot settings, active follow-up threads, team roster, and conflicts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_workspace_stats` | Get workspace database storage statistics, connection state, and transport mode. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_external_mcp` | List connected external MCP servers and their available tools. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_list_funnel_methods` | List registered Fable Funnel scatter-gather methods and stats. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reset_funnel_circuit_breaker` | Reset a tripped circuit breaker for a Fable Funnel target. | **targetId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_reset_workspace` | Reset a specific workspace data scope (cache, drafts, learning, memories, chats, session, or all). Requires confirm: true. | **target***, **confirm*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_ceo_settings` | Update CEO Executive Autopilot settings (ceoPhone, executionMode, autoFollowUpEnabled, quietStartHour, quietEndHour, nudgeIntervalsMinutes, digestTimes). | **settings*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
+### Agent Settings, Models & Voice Profiles (8 tools)
+
+Agent autonomy modes, multi-model fallback thresholds, voice synthesizer profiles, and status reporting.
+
+| Tool Name | Description | Key Parameters | Observed Modes |
+| :--- | :--- | :--- | :--- |
+| `whatsapp_connect_whatsapp` | Initiate WhatsApp pairing or reconnection (QR code or phone pairing code). | pairingPhoneNumber, refresh | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_create_designed_voice` | Create a custom designed voice profile via the configured voice synthesizer. | **name***, **description***, baseVoice | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_design_voice_ai` | Generate an AI voice design plan (voice prompt, style, and parameters) from a natural-language description. | **description*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_disconnect_whatsapp` | Disconnect the active WhatsApp session and optionally clear saved auth credentials. | clearSession | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_persona_settings` | Get full AI persona, model, system prompt, rules, voice profiles, typing delays, and autonomy policy settings. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_runtime_capabilities` | Inspect runtime profile, transport mode, enabled capability matrix, and persisted delivery diagnostics. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_simulate_reply` | Simulate how the AI moderator would respond to a test message in dry-run mode without sending or saving to live chats. | **text***, senderName | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_persona_settings` | Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off\|first_message\|always_signature, text, identityQuestion: answer_honestly\|handoff_to_human}, policy.defaultAction, policy.minConfidence, policy.rules). | persona, policy | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+
