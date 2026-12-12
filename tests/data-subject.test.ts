@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -287,9 +287,14 @@ describe('contact export and delete from the CLI (#249)', () => {
     const out = join(scratch('data-subject-out-'), 'contact.json');
     const run = cli(dir, 'contact', 'export', A, '--out', out);
     expect(run.code).toBe(0);
-    expect(statSync(out).mode & 0o777).toBe(0o600);
-    const parsed: unknown = JSON.parse(readFileSync(out, 'utf8'));
-    expect(typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'format') : undefined).toBe('fable-whatsapp-contact-export');
+    const fd = openSync(out, 'r');
+    try {
+      expect(fstatSync(fd).mode & 0o777).toBe(0o600);
+      const parsed: unknown = JSON.parse(readFileSync(fd, 'utf8'));
+      expect(typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'format') : undefined).toBe('fable-whatsapp-contact-export');
+    } finally {
+      closeSync(fd);
+    }
     expect(cli(dir, 'contact', 'export', A, '--out', out).code).toBe(1);
   });
 });
