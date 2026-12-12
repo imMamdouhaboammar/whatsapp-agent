@@ -43,32 +43,46 @@ function dataFiles(dataDir: string): string[] {
     .toSorted();
 }
 
-/** The Team Coordinator keeps its own version table from before the shared runner. */
-function teamCoordinatorVersion(db: Database): SchemaVersion[] {
-  const tracked = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tc_schema_migrations'").get();
-  if (!tracked) return [];
-  const row = db.query<{ version: number | null }, []>('SELECT MAX(version) AS version FROM tc_schema_migrations').get();
-  return row?.version ? [{ store: 'team_coordinator', version: row.version }] : [];
+/** The Team Coordinator and its host keep their own version tables from before the shared runner. */
+const OWN_VERSION_TABLES = [
+  { table: 'tc_schema_migrations', store: 'team_coordinator' },
+  { table: 'tc_host_migrations', store: 'team_coordinator.host' },
+] as const;
+
+function teamCoordinatorVersions(db: Database): SchemaVersion[] {
+  return OWN_VERSION_TABLES.flatMap(({ table, store }) => {
+    const tracked = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    if (!tracked) return [];
+    const row = db.query<{ version: number | null }, []>(`SELECT MAX(version) AS version FROM ${table}`).get();
+    return row?.version ? [{ store, version: row.version }] : [];
+  });
 }
 
 /**
- * A file with no write-ahead log is complete on disk, so it is opened immutable, which creates no
- * -wal or -shm side files. With a log present (the app is running, or stopped without a checkpoint)
- * the side files already exist and a plain read-only open sees the log's newest rows.
+ * A file with no write-ahead log and no rollback journal is complete on disk, so it is opened
+ * immutable, which creates no -wal or -shm side files. With a log or a journal present (the app is
+ * running, or stopped mid-write) a plain read-only open sees the newest rows or rolls the journal
+ * back; SQLite may then add a missing -shm file.
  */
 function openForStatus(path: string): Database {
-  if (existsSync(`${path}-wal`)) return new Database(path, { readonly: true });
+  if (existsSync(`${path}-wal`) || existsSync(`${path}-journal`)) return new Database(path, { readonly: true });
   return new Database(`file:${path.split('/').map(encodeURIComponent).join('/')}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
 }
 
 /** Reads every data file read-only; nothing is created or migrated. */
 export function collectSchemaStatus(dataDir: string): DataFileStatus[] {
-  return dataFiles(dataDir).map((path) => {
+  let files: string[];
+  try {
+    files = dataFiles(dataDir);
+  } catch (error) {
+    return [{ file: '.', stores: [], error: error instanceof Error ? error.message : String(error) }];
+  }
+  return files.map((path) => {
     const file = relative(dataDir, path);
     try {
       const db = openForStatus(path);
       try {
-        return { file, stores: [...readSchemaVersions(db), ...teamCoordinatorVersion(db)] };
+        return { file, stores: [...readSchemaVersions(db), ...teamCoordinatorVersions(db)] };
       } finally {
         db.close();
       }

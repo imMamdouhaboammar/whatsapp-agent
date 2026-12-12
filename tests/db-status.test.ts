@@ -68,6 +68,26 @@ describe('db status (#248)', () => {
     ]);
   });
 
+  it('reports the Team Coordinator host version kept in the main database', () => {
+    const dir = dataDir();
+    const db = new Database(join(dir, 'fable_whatsapp.db'));
+    db.run('CREATE TABLE tc_host_migrations (version INTEGER PRIMARY KEY NOT NULL) STRICT');
+    db.run('INSERT INTO tc_host_migrations (version) VALUES (2)');
+    db.close();
+    expect(collectSchemaStatus(dir)).toEqual([
+      { file: 'fable_whatsapp.db', stores: [{ store: 'team_coordinator.host', version: 2 }] },
+    ]);
+  });
+
+  it('reports a data directory it cannot walk instead of crashing', () => {
+    const dir = dataDir();
+    const notADir = join(dir, 'file.txt');
+    writeFileSync(notADir, 'x');
+    const status = collectSchemaStatus(notADir);
+    expect(status).toHaveLength(1);
+    expect(status[0]?.error).toBeString();
+  });
+
   it('says so when the data directory has no data files yet, or does not exist', () => {
     const dir = dataDir();
     expect(collectSchemaStatus(dir)).toEqual([]);

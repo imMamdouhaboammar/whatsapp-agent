@@ -228,7 +228,12 @@ export class ContactIdentityDirectory {
     } }]);
     // A repair, so it runs on every open: earlier forest-based snapshots, or a release rolled back to,
     // may carry a one-parent constraint.
-    this.db.run('DROP INDEX IF EXISTS idx_identity_merges_active_child');
+    try {
+      this.db.run('DROP INDEX IF EXISTS idx_identity_merges_active_child');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   private atomic<T>(run: () => T): T {

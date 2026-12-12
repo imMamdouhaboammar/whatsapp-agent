@@ -30,7 +30,9 @@ One authoritative store per domain. Configuration can never silently switch owne
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it
 writes to, under its own store name: for example `memory.core`, `memory.send_ledger` and `crm` in
 the main database, `executive` in `executive-ceo.sqlite` and `agent.connectors` in
-`agent-connectors.sqlite`. The Team Coordinator keeps its own `tc_schema_migrations` table.
+`agent-connectors.sqlite`. The Team Coordinator keeps its own version tables
+(`tc_schema_migrations`, and `tc_host_migrations` for its host), and several of its schema modules
+are not versioned yet.
 `runMigrations` in `src/persistence/sqlite/migrations.ts` applies them at startup:
 
 - Migration 1 is each store's baseline. It recreates the schema that releases up to 1.9 built and

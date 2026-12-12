@@ -100,7 +100,12 @@ export class BrandKnowledgeStore {
     } }]);
     // A repair, so it runs on every open: chunks written without a search row (by a release before the
     // index, or one rolled back to) are indexed without touching their version or retirement history.
-    this.db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
+    try {
+      this.db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   async ingest(input: KnowledgeInput): Promise<{sourceId:string; versionId:string; changed:boolean}> {
