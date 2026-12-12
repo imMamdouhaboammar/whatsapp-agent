@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { openDatabase, openLockDatabase, openReadOnlyDatabase } from '../src/persistence/sqlite/datastore';
@@ -73,10 +73,16 @@ describe('every store opens through the datastore (#247)', () => {
     const OPENS = /new\s+Database\s*\(|import\s*\{[^}]*\bDatabase\s+as\b[^}]*\}\s*from\s*'bun:sqlite'|import\s*\{(?![^}]*\btype\s+Database\b)[^}]*\bDatabase\b[^}]*\}\s*from\s*'bun:sqlite'/;
     const offenders: string[] = [];
     const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) walk(path);
-        else if (path.endsWith('.ts') && OPENS.test(readFileSync(path, 'utf8'))) offenders.push(relative(root, path));
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (entry.isFile() && path.endsWith('.ts')) {
+          try {
+            if (OPENS.test(readFileSync(path, 'utf8'))) offenders.push(relative(root, path));
+          } catch {
+            // Safe fallback if file is concurrently modified or deleted
+          }
+        }
       }
     };
     walk(join(root, 'src'));

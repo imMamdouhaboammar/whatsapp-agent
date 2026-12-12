@@ -6,7 +6,7 @@
  *
  * FTS shadow tables are left out: creating the virtual table makes them again.
  */
-import { Database } from 'bun:sqlite';
+import { openReadOnlyDatabase } from '../src/persistence/sqlite/datastore';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -28,7 +28,7 @@ function literal(value: unknown): string {
 
 export function dumpDatabase(path: string, header: string): string {
   // safeIntegers keeps a 64-bit INTEGER exact instead of rounding it to a double.
-  const db = new Database(path, { readonly: true, safeIntegers: true });
+  const db = openReadOnlyDatabase(path, { safeIntegers: true });
   try {
     const objects = db.query<MasterRow, []>(
       "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid"

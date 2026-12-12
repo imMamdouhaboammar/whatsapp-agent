@@ -19,9 +19,16 @@ export function openDatabase(path: string, options: OpenDatabaseOptions = {}): D
     `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`, 'PRAGMA journal_mode = WAL', ...(options.foreignKeys ? ['PRAGMA foreign_keys = ON'] : []));
 }
 
+export interface OpenReadOnlyDatabaseOptions {
+  safeIntegers?: boolean;
+}
+
 /** A file to read and never write, such as an import source. */
-export function openReadOnlyDatabase(path: string): Database {
-  return withSettings(new Database(path, { readonly: true }), `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+export function openReadOnlyDatabase(path: string, options: OpenReadOnlyDatabaseOptions = {}): Database {
+  return withSettings(
+    new Database(path, { readonly: true, safeIntegers: options.safeIntegers ?? false }),
+    `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`
+  );
 }
 
 /**
