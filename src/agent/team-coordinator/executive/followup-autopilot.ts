@@ -3,7 +3,7 @@ import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-draft
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread, ExecutiveExecutionMode } from './ceo-settings';
-import { zonedSlot } from '../../../domain/zoned-time';
+import { isInsideWorkingHours, zonedSlot } from '../../../domain/zoned-time';
 import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
@@ -33,11 +33,6 @@ function isInsideQuietHours(hour: number, quietStart: number, quietEnd: number):
   return hour >= quietStart || hour < quietEnd;
 }
 
-function isInsideWorkingHours(hour: number, workStart: number, workEnd: number): boolean {
-  if (workStart === workEnd) return true;
-  if (workStart < workEnd) return hour >= workStart && hour < workEnd;
-  return hour >= workStart || hour < workEnd;
-}
 
 /**
  * True once the employee could have answered for `needed` minutes since `fromMs`: time outside

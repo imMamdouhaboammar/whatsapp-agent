@@ -1,9 +1,11 @@
 import type { GeminiClient } from '../../../ai/gemini-client';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { isRecord } from '../../../domain/sqlite-values';
-import type { CeoExecutiveSettingsStore, CeoFollowUpThread, TeamConflict } from './ceo-settings';
+import type { CeoExecutiveSettingsStore, CeoFollowUpThread, TeamConflict, TeamRosterMember } from './ceo-settings';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from './executive-drafts';
+import { zonedSlot } from '../../../domain/zoned-time';
+import { decideWhen, type WhenDecision } from './mediation-timing';
 
 export interface ConflictMediatorDeps extends ExecutiveDraftDeps {
   store: CeoExecutiveSettingsStore;
@@ -11,6 +13,7 @@ export interface ConflictMediatorDeps extends ExecutiveDraftDeps {
   geminiClient: Pick<GeminiClient, 'generateContent'>;
   /** #254: logicalId names the message, so a retry of the same mediation is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
+  now?: () => number;
 }
 
 interface MediationAnalysis {
@@ -44,6 +47,25 @@ function parseAnalysis(raw: string): MediationAnalysis | null {
 export class ConflictMediator {
   constructor(private readonly deps: ConflictMediatorDeps) {}
 
+  private decideWhen(
+    thread: CeoFollowUpThread,
+    peer: TeamRosterMember | undefined,
+    peerThread: CeoFollowUpThread | undefined,
+    now: number,
+  ): WhenDecision {
+    const settings = this.deps.store.getSettings();
+    const employee = this.deps.store.getRosterMemberByChatId(thread.chatId);
+    const clock = zonedSlot(now, settings.timeZone);
+    return decideWhen({
+      now,
+      waitingSince: this.deps.store.waitingSince(thread.chatId, peer?.chatId ?? null, thread.createdAt) ?? now,
+      minWaitMinutes: settings.mediationMinWaitMinutes,
+      circular: !!employee && peerThread?.status === 'active' && peerThread.waitingOnMemberId === employee.id,
+      peerThread,
+      peerClock: peer ? { hour: clock.hour, minute: clock.minute, workStartHour: peer.workStartHour, workEndHour: peer.workEndHour } : undefined,
+    });
+  }
+
   async mediate(input: {
     thread: CeoFollowUpThread;
     employeeMessageText: string;
@@ -55,6 +77,23 @@ export class ConflictMediator {
     const peer = this.deps.store.resolveRosterMember(input.peerNameOrRole);
     const peerMsgs = peer ? this.deps.memoryStore.getMessages(peer.chatId, 12) : [];
     const peerThread = peer ? this.deps.store.getFollowUpThread(peer.chatId) : undefined;
+
+    // #295: rules decide first whether to step in at all, and the decision is recorded either way.
+    const now = this.deps.now?.() ?? Date.now();
+    const when = this.decideWhen(input.thread, peer, peerThread, now);
+    const record = (conflictId: string | null) => this.deps.store.recordMediationDecision({
+      threadChatId: input.thread.chatId,
+      peerChatId: peer?.chatId ?? null,
+      sourceMessageId: input.sourceMessageId,
+      decision: when.kind,
+      reason: when.reason,
+      waitUntil: when.kind === 'wait' ? when.until : null,
+      conflictId,
+    }, now);
+    if (when.kind !== 'intervene_now') {
+      record(null);
+      return null;
+    }
 
     const peerHistory = peerMsgs.length === 0
       ? 'No recorded messages from peer.'
@@ -113,13 +152,15 @@ export class ConflictMediator {
           createdAt: Date.now(),
         });
       }
-      return this.deps.store.createConflict({
+      const resolved = this.deps.store.createConflict({
         threadChatId: input.thread.chatId,
         peerChatId: peer?.chatId ?? null,
         summary: analysis.summary,
         status: 'auto_resolved',
         resolution: needsApproval ? `(draft for the CEO) ${messageToEmployee}` : messageToEmployee,
       });
+      record(resolved.id);
+      return resolved;
     }
 
     const optionA = analysis.optionA?.trim() || `التصعيد والمتابعة العاجلة مع ${peer?.name ?? input.peerNameOrRole}`;
@@ -135,6 +176,7 @@ export class ConflictMediator {
       ],
     });
 
+    record(conflict.id);
     const ceoNotice = [
       `⚖️ تعارض/توقف بين الفريق (${conflict.id}):`,
       analysis.summary,

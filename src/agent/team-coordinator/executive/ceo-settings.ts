@@ -44,6 +44,8 @@ export interface CeoExecutiveSettings {
   messageTemplates: ExecutiveTemplateOverrides;
   /** #306: which employee replies reach the CEO right away. */
   notifyPolicy: NotifyPolicy;
+  /** #295: minutes an employee waits on a colleague before the mediator steps in; 0 steps in at once. */
+  mediationMinWaitMinutes: number;
   updatedAt: number;
 }
 
@@ -59,6 +61,32 @@ export interface ReplyRoutingRecord {
   summary: string | null;
   createdAt: number;
 }
+
+/** #295: the longest minimum wait an owner can set before the mediator steps in (a working day). */
+export const MAX_MEDIATION_MIN_WAIT_MINUTES = 24 * 60;
+const isMinWait = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_MEDIATION_MIN_WAIT_MINUTES;
+
+/**
+ * #295: each "when" decision the mediator takes on a reported wait, and the owner's minimum wait.
+ * A decision to step in names the conflict it opened.
+ */
+const MEDIATION_TIMING_SCHEMA = `
+  ALTER TABLE ceo_executive_settings ADD COLUMN mediation_min_wait_minutes INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE IF NOT EXISTS team_mediation_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_chat_id TEXT NOT NULL,
+    peer_chat_id TEXT,
+    source_message_id TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('intervene_now', 'wait', 'not_a_conflict')),
+    reason TEXT NOT NULL,
+    wait_until INTEGER,
+    conflict_id TEXT REFERENCES team_conflicts(id),
+    created_at INTEGER NOT NULL,
+    UNIQUE (thread_chat_id, source_message_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_team_mediation_decisions_wait ON team_mediation_decisions(thread_chat_id, peer_chat_id, id);
+`;
 
 /** #306: the employee-reply routing log and the owner's notify policy. */
 const REPLY_ROUTING_SCHEMA = `
@@ -121,6 +149,28 @@ export interface TeamRosterMember {
   workEndHour: number;
   active: boolean;
   updatedAt: number;
+}
+
+export interface MediationDecision {
+  threadChatId: string;
+  peerChatId: string | null;
+  sourceMessageId: string;
+  decision: 'intervene_now' | 'wait' | 'not_a_conflict';
+  reason: string;
+  waitUntil: number | null;
+  conflictId: string | null;
+  createdAt: number;
+}
+
+interface MediationDecisionRow {
+  thread_chat_id: string;
+  peer_chat_id: string | null;
+  source_message_id: string;
+  decision: MediationDecision['decision'];
+  reason: string;
+  wait_until: number | null;
+  conflict_id: string | null;
+  created_at: number;
 }
 
 export interface TeamConflict {
@@ -230,6 +280,7 @@ export class CeoExecutiveSettingsStore {
     migrateOwnedDatabase(this.db, 'executive', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       { version: 2, name: 'reply_routing', up: (db) => db.exec(REPLY_ROUTING_SCHEMA) },
+      { version: 3, name: 'mediation_timing', up: (db) => db.exec(MEDIATION_TIMING_SCHEMA) },
     ]);
   }
 
@@ -329,7 +380,7 @@ export class CeoExecutiveSettingsStore {
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
                 nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
-                message_locale, message_templates_json, notify_policy, updated_at
+                message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -347,6 +398,7 @@ export class CeoExecutiveSettingsStore {
         messageLocale: DEFAULT_EXECUTIVE_LOCALE,
         messageTemplates: {},
         notifyPolicy: DEFAULT_NOTIFY_POLICY,
+        mediationMinWaitMinutes: 0,
         updatedAt: 0,
       };
     }
@@ -363,6 +415,7 @@ export class CeoExecutiveSettingsStore {
       messageLocale: isExecutiveLocale(row.message_locale) ? row.message_locale : DEFAULT_EXECUTIVE_LOCALE,
       messageTemplates: parseStoredTemplates(row.message_templates_json),
       notifyPolicy: isNotifyPolicy(row.notify_policy) ? row.notify_policy : DEFAULT_NOTIFY_POLICY,
+      mediationMinWaitMinutes: isMinWait(row.mediation_min_wait_minutes) ? row.mediation_min_wait_minutes : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -380,6 +433,7 @@ export class CeoExecutiveSettingsStore {
     messageLocale?: string;
     messageTemplates?: unknown;
     notifyPolicy?: string;
+    mediationMinWaitMinutes?: number;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -425,6 +479,13 @@ export class CeoExecutiveSettingsStore {
       }
       nextNotifyPolicy = input.notifyPolicy;
     }
+    let nextMinWait = current.mediationMinWaitMinutes;
+    if (input.mediationMinWaitMinutes !== undefined) {
+      if (!isMinWait(input.mediationMinWaitMinutes)) {
+        throw new Error(`Invalid mediation minimum wait (expected whole minutes from 0 to ${MAX_MEDIATION_MIN_WAIT_MINUTES})`);
+      }
+      nextMinWait = input.mediationMinWaitMinutes;
+    }
     let nextTemplates = current.messageTemplates;
     if (input.messageTemplates !== undefined) {
       const checked = validateTemplateOverrides(input.messageTemplates);
@@ -437,9 +498,9 @@ export class CeoExecutiveSettingsStore {
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
           nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
-          message_locale, message_templates_json, notify_policy, updated_at
+          message_locale, message_templates_json, notify_policy, mediation_min_wait_minutes, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -453,6 +514,7 @@ export class CeoExecutiveSettingsStore {
           message_locale = excluded.message_locale,
           message_templates_json = excluded.message_templates_json,
           notify_policy = excluded.notify_policy,
+          mediation_min_wait_minutes = excluded.mediation_min_wait_minutes,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -468,6 +530,7 @@ export class CeoExecutiveSettingsStore {
         nextLocale,
         JSON.stringify(nextTemplates),
         nextNotifyPolicy,
+        nextMinWait,
         now
       );
     return this.getSettings();
@@ -886,6 +949,53 @@ export class CeoExecutiveSettingsStore {
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
+  }
+
+  /** #295: records a "when" decision once per employee message; a repeat of the same message keeps the first. */
+  recordMediationDecision(input: {
+    threadChatId: string;
+    peerChatId: string | null;
+    sourceMessageId: string;
+    decision: MediationDecision['decision'];
+    reason: string;
+    waitUntil: number | null;
+    conflictId: string | null;
+  }, now = Date.now()): void {
+    this.db.query(`
+      INSERT OR IGNORE INTO team_mediation_decisions
+        (thread_chat_id, peer_chat_id, source_message_id, decision, reason, wait_until, conflict_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.threadChatId, input.peerChatId, input.sourceMessageId, input.decision, input.reason,
+      input.waitUntil, input.conflictId, now);
+  }
+
+  /** #295: the decisions on one employee's reported waits, oldest first. */
+  listMediationDecisions(threadChatId: string, limit = 50): MediationDecision[] {
+    return this.db.query<MediationDecisionRow, [string, number]>(
+      'SELECT * FROM team_mediation_decisions WHERE thread_chat_id = ? ORDER BY id ASC LIMIT ?'
+    ).all(threadChatId, limit).map((row) => ({
+      threadChatId: row.thread_chat_id,
+      peerChatId: row.peer_chat_id,
+      sourceMessageId: row.source_message_id,
+      decision: row.decision,
+      reason: row.reason,
+      waitUntil: row.wait_until,
+      conflictId: row.conflict_id,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /**
+   * #295: when this employee began waiting on this colleague: the first decision on that wait since
+   * their last report of anything else, or undefined when this is the first report.
+   */
+  waitingSince(threadChatId: string, peerChatId: string | null, since: number): number | undefined {
+    const row = this.db.query<{ created_at: number }, [string, string | null, number]>(`
+      SELECT created_at FROM team_mediation_decisions
+      WHERE thread_chat_id = ? AND peer_chat_id IS ? AND created_at >= ?
+      ORDER BY id ASC LIMIT 1
+    `).get(threadChatId, peerChatId, since);
+    return row?.created_at;
   }
 
   getConflict(id: string): TeamConflict | undefined {
