@@ -84,16 +84,6 @@
       "rules": {
         "no-console": "off"
       }
-    },
-    {
-      "files": [
-        "src/index.ts",
-        "src/ai/moderator-agent.ts",
-        "src/agent/team-coordinator/executive/followup-autopilot.ts"
-      ],
-      "rules": {
-        "no-console": "off"
-      }
     }
   ],
   "ignorePatterns": [

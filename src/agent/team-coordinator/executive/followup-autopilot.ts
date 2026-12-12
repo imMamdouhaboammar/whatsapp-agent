@@ -101,7 +101,7 @@ export class FollowUpAutopilot {
                 thread.ceoChatId,
                 messages.escalation({ label, count: thread.nudgeCount, task: thread.taskSummary }),
                 `escalation:${thread.chatId}:${thread.taskKey}`
-              ).catch((err) => console.warn('[FollowUpAutopilot] Escalation notify failed:', err));
+              ).catch((err: unknown) => logEvent('warn', 'executive_escalation_notify_failed', { error: describeError(err) }));
               escalated++;
               continue;
             }
