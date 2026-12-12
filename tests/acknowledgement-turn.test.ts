@@ -179,6 +179,13 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.shouldSendImmediately).toBe(false);
   });
 
+  it('stops after its own acknowledgement when the owner signs every message', async () => {
+    const disclosure = { mode: 'always_signature' as const, text: 'معاك مساعد المتجر الآلي', identityQuestion: 'answer_honestly' as const };
+    const result = await turn('🙏', { persona: { ...textFirst, disclosure }, lastAgentMessage: ['العفو يا فندم', 'معاك مساعد المتجر الآلي'] });
+    expect(result.decision.action).toBe('ignore');
+    expect(result.decision.acknowledgement).toEqual({ kind: 'emoji_only', mode: 'none' });
+  });
+
   it('writes Arabic for any Arabic persona language and English only for English', async () => {
     const cases: ReadonlyArray<[string, string]> = [
       ['ar_EG', 'العفو يا فندم'], ['Egyptian Arabic', 'العفو يا فندم'], ['Arabic', 'عفوًا'], ['العربية', 'عفوًا'],
@@ -213,16 +220,70 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(human.shouldSendImmediately).toBe(false);
   });
 
-  it('lets an owner rule that holds acknowledgements keep them out of autopilot', async () => {
+  it('drafts the short text for the owner when an acknowledgement rule needs approval', async () => {
     const policy: PolicyConfig = {
       version: 1,
-      defaultAction: 'draft',
+      defaultAction: 'reply',
       minConfidence: 0.75,
-      rules: [{ id: 'ack', intent: 'acknowledgement', effect: 'require_approval', action: 'draft' }],
+      rules: [
+        { id: 'ack', intent: 'acknowledgement', effect: 'require_approval', action: 'draft' },
+        { id: 'casual', intent: 'casual_chat', effect: 'allow', action: 'reply' },
+      ],
     };
     const result = await turn('شكرا', { persona: reactionFirst, policy });
+    expect(result.modelCalls).toBe(0);
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.draftCreated?.proposedReply).toBe('العفو يا فندم');
+  });
+
+  it('sends nothing when an acknowledgement rule denies them', async () => {
+    const policy: PolicyConfig = {
+      version: 1,
+      defaultAction: 'reply',
+      minConfidence: 0.75,
+      rules: [
+        { id: 'ack', intent: 'acknowledgement', effect: 'deny', action: 'ignore' },
+        { id: 'casual', intent: 'casual_chat', effect: 'allow', action: 'reply' },
+      ],
+    };
+    const result = await turn('شكرا', { persona: reactionFirst, policy });
+    expect(result.modelCalls).toBe(0);
+    expect(result.decision.action).toBe('ignore');
+    expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('still answers thanks after a model reply whose first bubble was "تمام"', async () => {
+    const result = await turn('شكرا', { persona: reactionFirst, lastAgentMessage: ['تمام', 'الطلب هيتشحن النهارده'] });
+    expect(result.decision.action).toBe('reply');
+    expect(result.decision.suggestedReaction).toBe('🙏');
+  });
+
+  it('answers an English closing in English for an Arabic persona', async () => {
+    const result = await turn('thank you so much', { persona: textFirst });
+    expect(result.decision.replyText).toBe("You're welcome");
+  });
+
+  it('reads the agent turn that came before the customer message, not one saved after it', async () => {
+    const memory = new MemoryStore({ dbPath: ':memory:' });
+    stores.push(memory);
+    let modelCalls = 0;
+    const gemini: Pick<GeminiClient, 'generateContent'> = {
+      generateContent: async () => {
+        modelCalls += 1;
+        return { text: JSON.stringify(MODEL_REPLY) };
+      },
+    };
+    const agent = new ModeratorAgent(gemini, memory, { brandId: 'default', persona: { language: 'ar-EG', ...reactionFirst } });
+    const chatId = '201000000335@s.whatsapp.net';
+    const now = Date.now();
+    const message: ChatMessage = { id: 'm-335', chatId, sender: chatId, text: '👍', timestamp: now, isFromMe: false, type: 'text' };
+    memory.addMessage(message);
+    memory.addMessage({ id: 'welcome-335', chatId, sender: 'me', text: 'أهلا بيك في المتجر', timestamp: now + 500, isFromMe: true, type: 'text' });
+    memory.setChatMode(chatId, 'autopilot');
+    const result = await agent.processInboundMessage(message);
+    expect(modelCalls).toBe(1);
     expect(result.decision.acknowledgement).toBeUndefined();
-    expect(result.modelCalls).toBe(1);
   });
 
   it('accepts the acknowledgements setting in saved settings', () => {
@@ -232,6 +293,36 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(isPersonaPatch({ acknowledgements: 'always' })).toBe(false);
   });
 });
+
+async function deliverWithFailingReaction(failure: Error): Promise<string[]> {
+  const agent = await createFableWhatsAppAgent({ dataDir: ':memory:', autoConnect: false });
+  const chatId = '201018880334@s.whatsapp.net';
+  const texts: string[] = [];
+  try {
+    const { whatsappClient } = agent;
+    if (!whatsappClient) throw new Error('Expected the Baileys transport');
+    whatsappClient.sendReaction = async () => {
+      throw failure;
+    };
+    whatsappClient.sendMessage = async (_chat, text) => {
+      texts.push(text);
+      return { messageId: `native-text-${texts.length}` };
+    };
+    agent.moderatorAgent.updateSettings({ persona: { language: 'ar-EG', simulateTypingDelay: false, acknowledgements: 'reaction_preferred' } });
+    agent.memoryStore.addMessage({
+      id: 'agent-334', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: Date.now() - 60_000, isFromMe: true, type: 'text',
+    });
+    agent.memoryStore.setChatMode(chatId, 'autopilot');
+    const inbound: ChatMessage = { id: 'inbound-334', chatId, sender: chatId, text: 'شكرا', timestamp: Date.now(), isFromMe: false, type: 'text' };
+    const handler: unknown = Reflect.get(whatsappClient, 'onMessageCallback');
+    if (typeof handler !== 'function') throw new Error('Expected onMessageCallback');
+    await handler(inbound, { historical: false });
+    await agent.burstAccumulator.flush(chatId);
+    return texts;
+  } finally {
+    await closeTestRuntime(agent);
+  }
+}
 
 describe('delivering an acknowledgement-only turn (#333)', () => {
   it('sends the reaction alone, through the ledger, with no text message', async () => {
@@ -267,33 +358,12 @@ describe('delivering an acknowledgement-only turn (#333)', () => {
     }
   });
 
-  it('writes the short text when the reaction could not be sent', async () => {
-    const agent = await createFableWhatsAppAgent({ dataDir: ':memory:', autoConnect: false });
-    const chatId = '201018880334@s.whatsapp.net';
-    const texts: string[] = [];
-    try {
-      const { whatsappClient } = agent;
-      if (!whatsappClient) throw new Error('Expected the Baileys transport');
-      whatsappClient.sendReaction = async () => {
-        throw new Error('reaction rejected');
-      };
-      whatsappClient.sendMessage = async (_chat, text) => {
-        texts.push(text);
-        return { messageId: `native-text-${texts.length}` };
-      };
-      agent.moderatorAgent.updateSettings({ persona: { language: 'ar-EG', simulateTypingDelay: false, acknowledgements: 'reaction_preferred' } });
-      agent.memoryStore.addMessage({
-        id: 'agent-334', chatId, sender: 'me', text: AGENT_STATEMENT, timestamp: Date.now() - 60_000, isFromMe: true, type: 'text',
-      });
-      agent.memoryStore.setChatMode(chatId, 'autopilot');
-      const inbound: ChatMessage = { id: 'inbound-334', chatId, sender: chatId, text: 'شكرا', timestamp: Date.now(), isFromMe: false, type: 'text' };
-      const handler: unknown = Reflect.get(whatsappClient, 'onMessageCallback');
-      if (typeof handler !== 'function') throw new Error('Expected onMessageCallback');
-      await handler(inbound, { historical: false });
-      await agent.burstAccumulator.flush(chatId);
-      expect(texts).toEqual(['العفو يا فندم']);
-    } finally {
-      await closeTestRuntime(agent);
-    }
+  it('writes the short text when the reaction was certainly not sent', async () => {
+    const notSent = Object.assign(new Error('socket closed before the send'), { code: 'WHATSAPP_NOT_SENT' });
+    expect(await deliverWithFailingReaction(notSent)).toEqual(['العفو يا فندم']);
+  });
+
+  it('sends no text when the reaction may have arrived', async () => {
+    expect(await deliverWithFailingReaction(new Error('timed out after the socket write'))).toEqual([]);
   });
 });

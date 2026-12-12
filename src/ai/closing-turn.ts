@@ -62,9 +62,18 @@ function normalizeWords(text: string): string {
     .replace(/[\p{P}\p{S}]/gu, ' ');
 }
 
-/** Verbs that ask the customer to do something; an "ok" or "done" after them is an answer. */
-const ARABIC_REQUEST_STEMS = ['ابعت', 'حول', 'قول', 'اكتب', 'ارسل', 'اختار', 'اكد', 'ادفع', 'بلغ', 'ابلغ', 'عرفني', 'كلمني', 'جرب', 'اعمل'];
-const ENGLISH_REQUESTS = new Set(['send', 'share', 'confirm', 'reply', 'choose', 'pick', 'transfer', 'pay', 'tell', 'let', 'please', 'try']);
+/**
+ * Verb stems that ask the customer to do something; an "ok" or "done" after them is an answer.
+ * They are matched anywhere in a word, so prefixed forms (تبعتلي، هأكدلك، تحول) count too; a
+ * stray match only sends the turn to the model.
+ */
+const ARABIC_REQUEST_STEMS = ['بعت', 'حول', 'قول', 'كتب', 'رسل', 'ختار', 'اكد', 'دفع', 'بلغ', 'عرفني', 'كلمني', 'جرب'];
+/** Words that open an offer or a question even without a question mark ("تحب نحجزلك ميعاد"). */
+const ARABIC_OFFER_OPENERS = new Set(['تحب', 'تحبي', 'تحبوا', 'حابب', 'حابه', 'عايز', 'عايزه', 'عاوز', 'عاوزه', 'ممكن', 'هل', 'تفضل', 'تبغي', 'تبي', 'ودك', 'نفسك']);
+const ENGLISH_REQUESTS = new Set([
+  'send', 'share', 'confirm', 'reply', 'choose', 'pick', 'transfer', 'pay', 'tell', 'let', 'please', 'try',
+  'would', 'shall', 'should', 'do', 'does', 'want', 'can', 'could', 'may', 'need',
+]);
 /** Bad news from the agent; a short "ok" after it is often disappointment, which the model should answer. */
 const BAD_NEWS_WORDS = new Set(['للاسف', 'ناسف', 'نعتذر', 'اسفين', 'اسف', 'خلص', 'خلصت', 'نفد', 'نفدت', 'نفذ', 'متوفرش', 'sorry', 'unfortunately', 'unavailable']);
 const BAD_NEWS_PHRASES = ['مش متوفر', 'غير متوفر', 'out of stock', 'sold out'];
@@ -74,9 +83,9 @@ function asksOrBringsBadNews(agentTurn: string): boolean {
   const normalized = normalizeWords(agentTurn);
   if (BAD_NEWS_PHRASES.some((phrase) => normalized.includes(phrase))) return true;
   return normalized.split(/\s+/).some((word) => {
-    const stem = word.replace(/^[وف]/, '');
-    return BAD_NEWS_WORDS.has(word) || ENGLISH_REQUESTS.has(word) ||
-      ARABIC_REQUEST_STEMS.some((request) => word.startsWith(request) || stem.startsWith(request));
+    const bare = word.replace(/^[وف](?=\p{L}{3})/u, '');
+    return BAD_NEWS_WORDS.has(word) || ENGLISH_REQUESTS.has(word) || ARABIC_OFFER_OPENERS.has(bare) ||
+      ARABIC_REQUEST_STEMS.some((request) => word.includes(request));
   });
 }
 
@@ -130,9 +139,14 @@ function dialectOf(language: string): Dialect {
 
 const ACKNOWLEDGEMENT_TEXTS = new Set(Object.values(SHORT_TEXT).flatMap((texts) => Object.values(texts)));
 
-/** True when the agent's last turn was one of its own short acknowledgements. */
-export function isAcknowledgementTurn(agentTurn: readonly string[]): boolean {
-  return agentTurn.some((message) => ACKNOWLEDGEMENT_TEXTS.has(message.split('\n')[0]?.trim() ?? ''));
+/**
+ * True when the agent's last message, signature aside, was one of its own short acknowledgements.
+ * Only the last message counts: "تمام" is also a common first bubble of a full reply.
+ */
+export function isAcknowledgementTurn(agentTurn: readonly string[], signature?: string): boolean {
+  // A signature the owner adds to every text is sent as its own bubble after the reply.
+  const last = agentTurn.findLast((message) => !signature || message.trim() !== signature.trim());
+  return last !== undefined && ACKNOWLEDGEMENT_TEXTS.has(last.split('\n')[0]?.trim() ?? '');
 }
 
 const REACTION: Record<Exclude<ClosingKind, 'emoji_only'>, string> = { thanks: '🙏', ok: '👍', hold: '👍' };
@@ -163,7 +177,9 @@ export function planAcknowledgement(input: {
   reactionsEnabled: boolean;
   language: string;
 }): AcknowledgementPlan {
-  const text = SHORT_TEXT[dialectOf(input.language)][input.kind];
+  // A customer who wrote in Latin letters only is answered in English, as the model would.
+  const writesEnglish = /\p{Script=Latin}/u.test(input.inboundText) && !/\p{Script=Arabic}/u.test(input.inboundText);
+  const text = SHORT_TEXT[writesEnglish ? 'english' : dialectOf(input.language)][input.kind];
   if (input.preference === 'reaction_preferred') {
     const verdict = selectReaction({
       proposal: { emoji: reactionFor(input.kind, input.inboundText), fit: 'clear', reason: 'closing turn' },
