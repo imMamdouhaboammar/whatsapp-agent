@@ -24,6 +24,9 @@ export class FollowUpContactIdError extends Error {
 export class FollowUpOptedOutError extends Error {
  constructor(){super('Contact opted out of proactive engagement');}
 }
+/** Gap between follow-ups that one "call me later" moves to the same time. */
+const RESCHEDULE_SPACING_MS=3_600_000;
+
 /**
  * The first minute after quiet hours end, in the brand's zone: the next time
  * the local clock reads `to`:00. Checked against the zone so a daylight-saving
@@ -182,9 +185,21 @@ export class FollowUpStore {
   const now=Date.now();
   if(disposition.kind==='reschedule'){
    if(!Number.isSafeInteger(disposition.dueAt))throw new Error('Invalid reschedule');
-   const rows=this.db.query<{trigger_id:string},[number,string,number,string,string]>("UPDATE engagement_triggers SET due_at=?,decision_reason=?,updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled' RETURNING trigger_id")
-    .all(disposition.dueAt,`reschedule:${disposition.reason}`,now,brandId,contactId);
-   return rows.map(row=>row.trigger_id);
+   const {dueAt}=disposition;
+   const reason=`reschedule:${disposition.reason}`;
+   const ids:string[]=[];
+   this.db.transaction(()=>{
+    const planned=this.db.query<{trigger_id:string;due_at:number},[string,string]>("SELECT trigger_id,due_at FROM engagement_triggers WHERE brand_id=? AND contact_id=? AND status='scheduled' ORDER BY due_at ASC,trigger_id ASC")
+     .all(brandId,contactId);
+    // A reply never pulls a follow-up forward; the ones it moves go an hour apart, soonest first.
+    let moved=0;
+    for(const row of planned){
+     const next=row.due_at<dueAt?dueAt+moved++*RESCHEDULE_SPACING_MS:row.due_at;
+     this.db.query('UPDATE engagement_triggers SET due_at=?,decision_reason=?,updated_at=? WHERE trigger_id=?').run(next,reason,now,row.trigger_id);
+     ids.push(row.trigger_id);
+    }
+   }).immediate();
+   return ids;
   }
   const reason=disposition.kind==='withdraw'?`withdraw:${disposition.reason}`:disposition.reason;
   const rows=this.db.query<{trigger_id:string},[string,number,string,string]>("UPDATE engagement_triggers SET status='cancelled',decision_reason=?,updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled' RETURNING trigger_id")

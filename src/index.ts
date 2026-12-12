@@ -517,7 +517,9 @@ export async function createFableWhatsAppAgent(options: {
 
     if (!msg.isFromMe && recipientDirectory && brandId) {
       const identity = recipientDirectory.observeAlias({ brandId, jid: msg.chatId });
-      proactiveScheduler?.onCustomerMessage({ brandId, contactId: identity.contactId, text: msg.text });
+      proactiveScheduler?.onCustomerMessage({
+        brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true
+      });
     }
 
     // WA-005: decide eligibility BEFORE the atomic persist so the message and

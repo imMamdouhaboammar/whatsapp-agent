@@ -22,9 +22,13 @@ export type ReplyDisposition =
 
 /** A whole message that is only one of these (plus politeness) is an opt-out: "stop", "STOP please". */
 const OPT_OUT_WORDS = [
-  'stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'cancel updates',
-  'berhenti', 'batal', 'keluar', 'توقف', 'ايقاف', 'الغاء', 'الغاء الاشتراك', 'وقف', 'وقفوا'
+  'stop', 'stopall', 'unsubscribe', 'optout', 'opt out', 'cancel updates', 'berhenti', 'توقف', 'ايقاف', 'الغاء الاشتراك'
 ];
+/**
+ * The standard keywords that also mean other things in a shop chat ("Cancel
+ * please" about an order): an opt-out only when they are the whole message.
+ */
+const STANDALONE_OPT_OUT_WORDS = ['cancel', 'end', 'quit', 'batal', 'keluar', 'الغاء', 'وقف', 'وقفوا'];
 /** Words that may sit around a one-word opt-out without changing it. */
 const POLITENESS = new Set([
   'please', 'pls', 'plz', 'now', 'thanks', 'thank', 'you', 'thx', 'ok', 'okay',
@@ -33,11 +37,12 @@ const POLITENESS = new Set([
 /** Phrases that opt out wherever they stand in the message. */
 const OPT_OUT_PHRASES = [
   'stop messaging', 'stop sending', 'stop texting', 'stop contacting', 'stop the messages', 'unsubscribe me',
-  'opt me out', 'remove me', 'remove my number', 'dont message me', 'dont text me', 'dont contact me',
-  'do not message me', 'do not contact me', 'do not text me', 'no more messages', 'take me off',
+  'opt me out', 'remove me from your list', 'remove me from the list', 'remove me from your contacts', 'remove my number',
+  'dont message me', 'dont text me', 'dont contact me', 'do not message me', 'do not contact me', 'do not text me',
+  'no more messages', 'take me off your list', 'take me off the list',
   'الغاء الاشتراك', 'وقف الرسايل', 'وقف الرسائل', 'اوقف الرسايل', 'اوقف الرسائل', 'وقفوا الرسايل', 'وقفوا الرسائل',
   'بطلوا تبعت*', 'بطلوا ترسل*', 'بطل تبعت*', 'متبعتليش', 'متبعتوليش', 'ما تبعتليش', 'ما تبعتوليش', 'متبعتوش',
-  'لا ترسل*', 'لا تراسلني', 'لا تراسلوني', 'ما ترسلون*', 'ما ابي رسايل', 'ما ابغى رسايل', 'ما ابي رسائل',
+  'لا ترسل لي', 'لا ترسلوا لي', 'لا ترسلون لي', 'لا ترسل رسائل', 'لا ترسل رسايل', 'لا ترسلوا رسائل', 'لا تراسلني', 'لا تراسلوني', 'ما ترسلون*', 'ما ابي رسايل', 'ما ابغى رسايل', 'ما ابي رسائل',
   'مش عايز رسايل', 'مش عاوز رسايل', 'لا اريد رسائل', 'لا اريد رسايل', 'شيلوا رقمي', 'شيل رقمي',
   'امسحوا رقمي', 'امسح رقمي', 'احذفوا رقمي', 'احذف رقمي'
 ];
@@ -56,8 +61,8 @@ const RESOLVED = [
 /** Asking to be contacted. A time alone ("هبعتلك بكرة", the customer's own promise) is no ask. */
 const CONTACT_ASK = [
   'كلمني', 'كلموني', 'تكلموني', 'تكلمني', 'ابعتلي', 'ابعتولي', 'راسلني', 'راسلوني', 'تواصل معي', 'تواصلوا معي',
-  'تواصلوا', 'ذكرني', 'فكرني', 'ارجعلي', 'ارجعولي', 'call me', 'text me', 'message me', 'contact me', 'remind me',
-  'get back to me', 'reach out', 'ping me', 'follow up'
+  'ذكرني', 'فكرني', 'ارجعلي', 'ارجعولي', 'call me', 'text me', 'message me', 'contact me', 'remind me',
+  'get back to me', 'reach out to me', 'ping me', 'follow up with me'
 ];
 /** Fixed delays, in days. */
 const LATER_TIMES: ReadonlyArray<{ phrases: readonly string[]; days: number }> = [
@@ -69,7 +74,11 @@ const LATER_TIMES: ReadonlyArray<{ phrases: readonly string[]; days: number }> =
   { phrases: ['الشهر الجاي', 'الشهر القادم', 'الشهر الياي', 'الشهر اللي جاي', 'بعد شهر', 'next month', 'in a month'], days: 30 }
 ];
 const VAGUE_LATER = ['بعدين', 'لاحقا', 'وقت تاني', 'وقت ثاني', 'later', 'another time'];
-const NEGATORS = new Set(['مش', 'مو', 'ما', 'لا', 'لم', 'لسه', 'not', 'dont', 'didnt', 'havent', 'hasnt', 'never', 'yet']);
+const NEGATORS = new Set(['مش', 'مو', 'ما', 'لا', 'لم', 'لسه', 'not', 'dont', 'didnt', 'havent', 'hasnt', 'never', 'no']);
+/** "لا" and "no" before a phrase are usually the word "no" ("لا، وقفوا الرسايل"), not its negation. */
+const INTERJECTIONS = new Set(['لا', 'no']);
+/** Clause punctuation stays as this token, so nothing reaches across it. */
+const BOUNDARY = ',';
 const ARABIC_NUMBERS: Readonly<Record<string, number>> = {
   واحد: 1, اتنين: 2, اثنين: 2, تلات: 3, تلاته: 3, ثلاث: 3, ثلاثه: 3, اربع: 4, اربعه: 4, خمس: 5, خمسه: 5,
   سته: 6, ست: 6, سبع: 7, سبعه: 7, عشر: 10, عشره: 10, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, ten: 10
@@ -80,7 +89,9 @@ function normalize(text: string): string {
     .normalizeForSearch(text)
     .replace(/['’]/g, '')
     .replace(/(\p{L})\1{2,}/gu, '$1')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[.,!?;:\n]+/g, ` ${BOUNDARY} `)
+    .replace(/[^\p{L}\p{N},]+/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -103,6 +114,7 @@ function compile(phrases: readonly string[]): RegExp {
 }
 
 const OPT_OUT_WORDS_SET = new Set(OPT_OUT_WORDS.map(normalize));
+const STANDALONE_SET = new Set(STANDALONE_OPT_OUT_WORDS.map(normalize));
 const OPT_OUT_RE = compile(OPT_OUT_PHRASES);
 const PURCHASE_RE = compile(PURCHASE_COMPLETED);
 const NOT_INTERESTED_RE = compile(NOT_INTERESTED);
@@ -110,28 +122,33 @@ const RESOLVED_RE = compile(RESOLVED);
 const CONTACT_RE = compile(CONTACT_ASK);
 const LATER_RES = LATER_TIMES.map(({ phrases, days }) => ({ pattern: compile(phrases), days }));
 const VAGUE_RE = compile(VAGUE_LATER);
-const IN_DAYS_RE = /(?<=^| )(?:بعد|in) (\S+) (?:يوم|ايام|days?)(?= |$)/u;
+const IN_DAYS_RE = /(?<=^| )(?:بعد|in) ([^\s,]+) (?:يوم|ايام|days?)(?= |$)/u;
 
 function startsWithNegator(phrase: string): boolean {
   return NEGATORS.has((phrase.split(' ')[0] ?? '').replace(/^[وف]/u, ''));
 }
 
-/** The first match not governed by a negation in the word or two before it ("don't stop messaging"). */
+/** The first match not negated by the word right before it ("don't stop messaging"), within its clause. */
 function firstMatch(normalized: string, pattern: RegExp): string | undefined {
   for (const match of normalized.matchAll(pattern)) {
     if (startsWithNegator(match[0])) return match[0];
-    const before = normalized.slice(0, match.index).trim().split(' ').slice(-2);
-    if (before.some((word) => NEGATORS.has(word))) continue;
+    const previous = normalized.slice(0, match.index).trim().split(' ').at(-1) ?? '';
+    if (NEGATORS.has(previous) && !INTERJECTIONS.has(previous)) continue;
     return match[0];
   }
   return undefined;
 }
 
-/** "stop", "Stop please", "STOP!": an opt-out word with nothing but politeness around it. */
+/**
+ * "stop", "Stop please", "STOP STOP": an opt-out word with nothing but
+ * politeness and repeats around it; "CANCEL" or "end" only on its own.
+ */
 function bareOptOut(normalized: string): string | undefined {
-  const words = normalized.split(' ').filter((word) => word && !POLITENESS.has(word));
-  const joined = words.join(' ');
-  return OPT_OUT_WORDS_SET.has(joined) ? joined : undefined;
+  const words = normalized.split(' ').filter((word) => word && word !== BOUNDARY);
+  const whole = [...new Set(words)].join(' ');
+  if (STANDALONE_SET.has(whole)) return whole;
+  const polite = [...new Set(words.filter((word) => !POLITENESS.has(word)))].join(' ');
+  return OPT_OUT_WORDS_SET.has(polite) ? polite : undefined;
 }
 
 /** The opt-out phrase in a message, or null. Shared with the compliance guard. */

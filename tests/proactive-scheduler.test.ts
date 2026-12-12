@@ -549,3 +549,37 @@ describe('A08 replanning on a customer reply (#291)', () => {
     } finally { store.close(); }
   });
 });
+
+describe('A08 replanning: several planned follow-ups (#291)', () => {
+  test('a reschedule never pulls a later follow-up forward and spaces the ones it moves', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const hour = 3_600_000;
+      const day = 24 * hour;
+      const soon = store.schedule(trigger('cart', due + hour));
+      const sooner = store.schedule(trigger('review', due + 2 * hour));
+      const later = store.schedule(trigger('renewal', due + 20 * day));
+      const scheduler = new ProactiveEngagementScheduler({
+        store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now),
+        sender: { submit: async () => ({ state: 'accepted', intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined }
+      });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due });
+      expect(store.get(soon)?.dueAt).toBe(due + day);
+      expect(store.get(sooner)?.dueAt).toBe(due + day + hour);
+      expect(store.get(later)?.dueAt).toBe(due + 20 * day);
+    } finally { store.close(); }
+  });
+
+  test('a message replayed from history never reschedules', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('history'));
+      const scheduler = new ProactiveEngagementScheduler({
+        store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now),
+        sender: { submit: async () => ({ state: 'accepted', intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined }
+      });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due, historical: true });
+      expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'customer_replied' }));
+    } finally { store.close(); }
+  });
+});

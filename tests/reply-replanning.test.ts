@@ -80,3 +80,28 @@ describe('reply replanning: dispositions', () => {
     expect(classifyReplyForPendingActions('stop messaging me, call me next week', NOW).kind).toBe('opt_out');
   });
 });
+
+describe('reply replanning: review findings', () => {
+  it.each([['Not interested, stop messaging me'], ['مش مهتم، وقفوا الرسايل'], ['لا، وقفوا الرسايل'], ['STOP STOP'], ['stop. stop!']])(
+    'still opts out on %s',
+    (text) => {
+      expect(classifyReplyForPendingActions(text, NOW).kind).toBe('opt_out');
+    }
+  );
+
+  it.each([['Cancel please'], ['الغاء لو سمحت'], ['لا ترسل الطلب قبل ما ادفع'], ['remove me from the waitlist']])(
+    'does not opt out on an ordinary order reply: %s',
+    (text) => {
+      expect(detectOptOut(text)).toBeNull();
+    }
+  );
+
+  it('keeps the standard one-word keywords as a whole message', () => {
+    expect(detectOptOut('CANCEL')).not.toBeNull();
+    expect(detectOptOut('end')).not.toBeNull();
+  });
+
+  it.each([["I'll follow up next week"], ["I'll reach out tomorrow"]])('does not read the customer\'s own promise as an ask: %s', (text) => {
+    expect(classifyReplyForPendingActions(text, NOW).kind).toBe('keep_cancelled');
+  });
+});
