@@ -61,6 +61,9 @@ data/
 *.sqlite3-wal
 *.sqlite3-shm
 *.sqlite3-journal
+*.dump
+*.sql
+!supabase/migrations/*.sql
 supabase/.temp/
 
 # WhatsApp Auth Sessions & Temporary Media
@@ -70,6 +73,10 @@ creds.json
 baileys_store*.json
 session/
 sessions/
+whatsapp_session/
+whatsapp-session/
+*.session
+*.auth
 *.qr.png
 /uploads/
 /temp/
@@ -192,3 +199,21 @@ docker-compose.local.yml
 *.tar.gz
 *.tgz
 *.zip
+
+# Local Scratch, Network Traces & Dumps
+scratch/
+.scratch/
+*.scratch.*
+local/
+*.local
+*.local.*
+dumps/
+backups/
+*.backup
+credentials/
+secrets/
+private/
+*.private.*
+*.har
+*.pcap
+*.trace
