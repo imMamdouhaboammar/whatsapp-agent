@@ -80,7 +80,7 @@ export class ConflictMediator {
       waitingSince,
       taskStartedAt: thread.createdAt,
       minWaitMinutes: settings.mediationMinWaitMinutes,
-      circular: !!employee && peerThread?.status === 'active' && peerThread.waitingOnMemberId === employee.id,
+      circular: !!employee && !!peerThread && peerThread.status === 'active' && peerThread.waitingOnMemberId === employee.id,
       peerThread,
       peerClock: peer ? { hour: clock.hour, minute: clock.minute, workStartHour: peer.workStartHour, workEndHour: peer.workEndHour } : undefined,
     });
@@ -191,7 +191,7 @@ export class ConflictMediator {
 
     // The employee may have reported something else while the model answered; then this wait is over.
     const current = this.deps.store.getFollowUpThread(input.thread.chatId);
-    if (current?.status !== 'active' || (before && current.lastEmployeeReplyAt !== before.lastEmployeeReplyAt)) return null;
+    if (!current || current.status !== 'active' || (before && current.lastEmployeeReplyAt !== before.lastEmployeeReplyAt)) return null;
 
     if (!analysis) {
       analysis = {
@@ -272,7 +272,7 @@ export class ConflictMediator {
     for (const wait of this.deps.store.listDueMediationWaits(now)) {
       const thread = this.deps.store.getFollowUpThread(wait.threadChatId);
       // A wait from an earlier task, or one the employee is no longer blocked on, is over.
-      if (thread?.status !== 'active' || thread.state !== 'blocked' || wait.createdAt < thread.createdAt) {
+      if (!thread || thread.status !== 'active' || thread.state !== 'blocked' || wait.createdAt < thread.createdAt) {
         this.deps.store.closeMediationWait(wait.id, now);
         continue;
       }

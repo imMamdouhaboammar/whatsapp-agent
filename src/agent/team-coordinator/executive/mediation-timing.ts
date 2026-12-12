@@ -30,11 +30,11 @@ export function decideWhen(context: WhenContext): WhenDecision {
   // Two people waiting on each other never clears up by itself.
   if (context.circular) return { kind: 'intervene_now', reason: 'circular_wait' };
   // The colleague's own task is done: their messages may show the delivery, which the model checks.
-  if (peerThread?.status === 'completed' && peerThread.updatedAt >= context.taskStartedAt) {
+  if (peerThread && peerThread.status === 'completed' && peerThread.updatedAt >= context.taskStartedAt) {
     return { kind: 'intervene_now', reason: 'peer_done' };
   }
   // Only a real absence counts; a snooze the owner put on the colleague's reminders does not.
-  if (peerThread?.state === 'sick_snoozed' && peerThread.snoozedUntil && peerThread.snoozedUntil > now) {
+  if (peerThread && peerThread.state === 'sick_snoozed' && peerThread.snoozedUntil !== null && peerThread.snoozedUntil > now) {
     return { kind: 'wait', until: peerThread.snoozedUntil, reason: 'peer_away' };
   }
   const clock = context.peerClock;
@@ -42,7 +42,7 @@ export function decideWhen(context: WhenContext): WhenDecision {
     const minutesToStart = ((clock.workStartHour - clock.hour + 24) % 24) * 60 - clock.minute;
     return { kind: 'wait', until: now + minutesToStart * 60_000, reason: 'peer_off_hours' };
   }
-  if (peerThread?.state === 'eta_committed' && peerThread.etaAt !== null) {
+  if (peerThread && peerThread.state === 'eta_committed' && peerThread.etaAt !== null) {
     if (peerThread.etaAt > now) return { kind: 'wait', until: peerThread.etaAt, reason: 'peer_eta' };
     return { kind: 'intervene_now', reason: 'peer_eta_passed' };
   }
