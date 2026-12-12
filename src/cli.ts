@@ -241,6 +241,14 @@ function restore(options: string[]) {
   if (!manifest.includesSession) console.log('The backup had no WhatsApp session; pair the number again with: bun run cli pair');
 }
 
+function total(counts: Record<string, number>): number {
+  return Object.values(counts).reduce((sum, n) => sum + n, 0);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes';
 
 /** #249: one contact's data, exported to a private JSON file or erased with an audit row. */
@@ -275,10 +283,10 @@ function contact(options: string[]) {
     return;
   }
   const result = eraseContact({ dataDir, phone });
-  const removed = Object.values(result.removed).reduce((sum, n) => sum + n, 0);
-  const wiped = Object.values(result.wiped).reduce((sum, n) => sum + n, 0);
-  const kept = Object.values(result.kept).reduce((sum, n) => sum + n, 0);
-  console.log(`Deleted ${removed} rows. Took the text and number out of ${wiped} sent messages, kept ${kept} opt-outs.`);
+  console.log(`Deleted ${plural(total(result.removed), 'row')}. Took the text and number out of ${plural(total(result.wiped), 'sent message')}.`);
+  console.log(
+    `Removed ${plural(result.sessionFiles, 'session key file')}, edited ${plural(result.notebooks, 'notebook')}, cleared ${plural(total(result.cleared), 'shared record')}, kept ${plural(total(result.kept), 'opt-out')}.`
+  );
   console.log(`Audit: erasure of contact ${result.contactHash.slice(0, 16)}... recorded.`);
   if (result.unclassified.length > 0) console.log(`Not checked (unknown tables): ${result.unclassified.join(', ')}`);
 }

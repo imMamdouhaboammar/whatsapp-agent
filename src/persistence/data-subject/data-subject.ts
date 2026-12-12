@@ -1,10 +1,10 @@
 import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import { SessionOwnership } from '../../transport/session-ownership';
 import { openDatabase, openReadOnlyDatabase } from '../sqlite/datastore';
-import { DATA_DIRECTORIES, DATA_FILE_IDS, type DataFileId, existingDataFilePath } from '../sqlite/data-files';
+import { DATA_DIRECTORIES, DATA_FILE_IDS, type DataFileId, dataFileSpec, existingDataFilePath } from '../sqlite/data-files';
 import { runMigrations } from '../sqlite/migrations';
 import { type ContactColumn, type ExclusiveNeighbors, inventoryEntry, type ParentLink, type TableEntry } from './inventory';
 import { scrubNotebook } from './notebook';
@@ -25,6 +25,7 @@ const ERASED_TEXT = '{"erased":true}';
 const AUDIT_STORE = 'privacy.erasures';
 const MAIN_FILE: DataFileId = 'main';
 const DIRECTORY_FILE: DataFileId = 'contactIdentity';
+const DIRECTORY_NAME = dataFileSpec(DIRECTORY_FILE).file;
 /** SQLite's limit on bound values is far above this; chunks keep each statement small. */
 const ROWS_PER_STATEMENT = 500;
 const SESSION_GUARD = '.wa-session-owner';
@@ -57,12 +58,18 @@ export interface ContactExport {
 export interface ErasureResult {
   /** SHA-256 of the number's digits, as written to the audit row. */
   readonly contactHash: string;
-  /** Rows deleted, by `file/table`; session key files under `session`. */
+  /** Rows deleted, by `file/table`. */
   readonly removed: Record<string, number>;
-  /** Send ledger rows kept with their text and number taken out, and notebooks edited. */
+  /** Send ledger rows kept with their text and number taken out, by `file/table`. */
   readonly wiped: Record<string, number>;
-  /** Opt-out rows kept on purpose. */
+  /** Opt-out rows kept on purpose, by `file/table`. */
   readonly kept: Record<string, number>;
+  /** Rows other contacts also link to, kept with the contact's words cleared, by `file/table`. */
+  readonly cleared: Record<string, number>;
+  /** Learning notebooks edited: files on disk and their copies in the database. */
+  readonly notebooks: number;
+  /** WhatsApp session key files removed. */
+  readonly sessionFiles: number;
   readonly unclassified: string[];
 }
 
@@ -91,7 +98,30 @@ function columnNames(db: Database, table: string): Set<string> {
   return new Set(db.query<{ name: string }, []>(`PRAGMA table_info("${table}")`).all().map((row) => row.name));
 }
 
-/** Directory aliases and contact ids linked to any of the number's own JIDs. */
+/** The merges the directory itself trusts: verified by the owner or the provider, and still active. */
+const VERIFIED_MERGE = [
+  'active = 1',
+  "verification_source IN ('owner_verified', 'provider_verified')",
+  "typeof(verified_at) = 'integer'",
+].join(' AND ');
+
+/** Every contact id joined to these by verified merges, the same way the directory finds a contact's root. */
+function mergedContacts(db: Database, start: readonly string[]): string[] {
+  const found = new Set(start);
+  let frontier = [...start];
+  while (frontier.length > 0) {
+    const rows = db
+      .query<{ a: string; b: string }, string[]>(
+        `SELECT primary_contact_id AS a, related_contact_id AS b FROM identity_merges WHERE ${VERIFIED_MERGE} AND (primary_contact_id IN (${placeholders(frontier)}) OR related_contact_id IN (${placeholders(frontier)}))`
+      )
+      .all(...frontier, ...frontier);
+    frontier = rows.flatMap((row) => [row.a, row.b]).filter((id) => !found.has(id));
+    for (const id of frontier) found.add(id);
+  }
+  return [...found];
+}
+
+/** Directory aliases and contact ids linked to any of the number's own JIDs, across verified merges. */
 function directoryKeys(dataDir: string, jids: readonly string[]): string[] {
   const path = existingDataFilePath(DIRECTORY_FILE, dataDir);
   if (!existsSync(path)) return [];
@@ -103,11 +133,12 @@ function directoryKeys(dataDir: string, jids: readonly string[]): string[] {
       .all(...jids)
       .map((row) => row.contact_id);
     if (contactIds.length === 0) return [];
+    const component = tableNames(db).includes('identity_merges') ? mergedContacts(db, contactIds) : contactIds;
     const aliases = db
-      .query<{ jid: string }, string[]>(`SELECT DISTINCT jid FROM identity_aliases WHERE contact_id IN (${placeholders(contactIds)})`)
-      .all(...contactIds)
+      .query<{ jid: string }, string[]>(`SELECT DISTINCT jid FROM identity_aliases WHERE contact_id IN (${placeholders(component)})`)
+      .all(...component)
       .map((row) => row.jid);
-    return [...contactIds, ...aliases];
+    return [...component, ...aliases];
   } finally {
     db.close();
   }
@@ -133,7 +164,8 @@ function joinMatches(parts: readonly Match[]): Match | undefined {
 
 /** The phone column with formatting stripped, so "+20 (100) 000-0001" compares as digits. */
 function digitsOf(column: string): string {
-  return ['+', ' ', '-', '(', ')', '.'].reduce((expression, symbol) => `replace(${expression}, '${symbol}', '')`, `"${column}"`);
+  const stripped = ['+', ' ', '-', '(', ')', '.'].reduce((expression, symbol) => `replace(${expression}, '${symbol}', '')`, `"${column}"`);
+  return `(CASE WHEN ${stripped} LIKE '00%' THEN substr(${stripped}, 3) ELSE ${stripped} END)`;
 }
 
 function columnMatch(columns: readonly ContactColumn[], present: Set<string>, contact: ContactKeys): Match[] {
@@ -156,25 +188,36 @@ function ownMatch(db: Database, table: string, tables: Set<string>, contact: Con
 function parentMatch(db: Database, link: ParentLink, present: Set<string>, tables: Set<string>, contact: ContactKeys): Match[] {
   const parent = ownMatch(db, link.parent, tables, contact);
   if (!parent) return [];
+  const brand = link.brandColumn !== undefined && present.has(link.brandColumn) ? link.brandColumn : undefined;
   return link.columns
     .filter((column) => present.has(column))
-    .map((column) => ({ sql: `"${column}" IN (SELECT "${link.parentKey}" FROM "${link.parent}" WHERE ${parent.sql})`, values: parent.values }));
+    .map((column) => ({
+      sql: brand
+        ? `("${brand}", "${column}") IN (SELECT "${brand}", "${link.parentKey}" FROM "${link.parent}" WHERE ${parent.sql})`
+        : `"${column}" IN (SELECT "${link.parentKey}" FROM "${link.parent}" WHERE ${parent.sql})`,
+      values: parent.values,
+    }));
 }
 
-/** Rows whose every edge leads to one of the contact's own rows in the same table. */
-function neighborMatch(db: Database, table: string, neighbors: ExclusiveNeighbors, tables: Set<string>, contact: ContactKeys): Match[] {
+/**
+ * Rows linked to the contact's own rows through the edge table, in the same brand. `exclusive`
+ * links to nothing else and goes with the contact; `shared` is also linked to someone else, so it
+ * stays with the contact's words cleared.
+ */
+function neighborMatches(db: Database, table: string, neighbors: ExclusiveNeighbors, tables: Set<string>, contact: ContactKeys) {
   const own = ownMatch(db, table, tables, contact);
-  if (!own || !tables.has(neighbors.edges)) return [];
+  if (!own || !tables.has(neighbors.edges)) return undefined;
   const [from, to] = neighbors.ends;
-  const core = `SELECT "${neighbors.key}" FROM "${table}" WHERE ${own.sql}`;
-  const linked = `SELECT "${to}" FROM "${neighbors.edges}" WHERE "${from}" IN (${core}) UNION SELECT "${from}" FROM "${neighbors.edges}" WHERE "${to}" IN (${core})`;
-  const elsewhere = `SELECT "${to}" FROM "${neighbors.edges}" WHERE "${from}" NOT IN (${core}) UNION SELECT "${from}" FROM "${neighbors.edges}" WHERE "${to}" NOT IN (${core})`;
-  return [
-    {
-      sql: `"${neighbors.key}" IN (${linked}) AND "${neighbors.key}" NOT IN (${elsewhere})`,
-      values: [...own.values, ...own.values, ...own.values, ...own.values],
-    },
-  ];
+  const { edges, key, brandColumn: brand } = neighbors;
+  const row = `("${brand}", "${key}")`;
+  const core = `SELECT "${brand}", "${key}" FROM "${table}" WHERE ${own.sql}`;
+  const linked = `SELECT "${brand}", "${to}" FROM "${edges}" WHERE ("${brand}", "${from}") IN (${core}) UNION SELECT "${brand}", "${from}" FROM "${edges}" WHERE ("${brand}", "${to}") IN (${core})`;
+  const elsewhere = `SELECT "${brand}", "${to}" FROM "${edges}" WHERE ("${brand}", "${from}") NOT IN (${core}) UNION SELECT "${brand}", "${from}" FROM "${edges}" WHERE ("${brand}", "${to}") NOT IN (${core})`;
+  const values = [...own.values, ...own.values, ...own.values, ...own.values];
+  return {
+    exclusive: { sql: `${row} IN (${linked}) AND ${row} NOT IN (${elsewhere})`, values },
+    shared: { sql: `${row} IN (${linked}) AND ${row} IN (${elsewhere}) AND NOT (${own.sql})`, values: [...values, ...own.values] },
+  };
 }
 
 function tableMatch(db: Database, table: string, entry: TableEntry, tables: Set<string>, contact: ContactKeys): Match | undefined {
@@ -183,7 +226,8 @@ function tableMatch(db: Database, table: string, entry: TableEntry, tables: Set<
   const parts = [...columnMatch(entry.columns ?? [], present, contact)];
   if (entry.kind === 'contact') {
     parts.push(...(entry.via ?? []).flatMap((link) => parentMatch(db, link, present, tables, contact)));
-    if (entry.neighbors) parts.push(...neighborMatch(db, table, entry.neighbors, tables, contact));
+    const neighbors = entry.neighbors ? neighborMatches(db, table, entry.neighbors, tables, contact) : undefined;
+    if (neighbors) parts.push(neighbors.exclusive);
   }
   return joinMatches(parts);
 }
@@ -255,34 +299,50 @@ interface FilePlan {
   readonly unclassified: string[];
   readonly tables: { readonly table: string; readonly entry: TableEntry; readonly rowids: number[] }[];
   readonly notebooks: { readonly table: string; readonly entry: NotebookEntry; readonly rows: NotebookRow[] }[];
+  readonly cleared: { readonly table: string; readonly columns: readonly string[]; readonly rowids: number[] }[];
 }
 
-function planFile(file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>): FilePlan {
+function selectRowids(db: Database, table: string, match: Match): number[] {
+  return db
+    .query<{ rowid: number }, string[]>(`SELECT rowid FROM "${table}" WHERE ${match.sql}`)
+    .all(...match.values)
+    .map((row) => row.rowid);
+}
+
+/** Finds what one data file holds about the contact, on a connection the caller opened. */
+function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>): FilePlan {
+  const names = tableNames(db);
+  const present = new Set(names);
+  const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [] };
+  for (const table of names) {
+    const entry = inventoryEntry(table);
+    if (!entry) {
+      plan.unclassified.push(`${file.name}/${table}`);
+      continue;
+    }
+    if (entry.kind === 'notebook') {
+      const rows = notebookRows(db, table, entry).filter((row) => scrubNotebook(row.text, keySet).removed.length > 0);
+      if (rows.length > 0) plan.notebooks.push({ table, entry, rows });
+      continue;
+    }
+    const match = tableMatch(db, table, entry, present, contact);
+    if (!match) continue;
+    const rowids = selectRowids(db, table, match);
+    if (rowids.length > 0) plan.tables.push({ table, entry, rowids });
+    const shared = entry.kind === 'contact' && entry.neighbors ? neighborMatches(db, table, entry.neighbors, present, contact)?.shared : undefined;
+    if (shared && entry.kind === 'contact' && entry.neighbors) {
+      const sharedRows = selectRowids(db, table, shared);
+      if (sharedRows.length > 0) plan.cleared.push({ table, columns: entry.neighbors.clearWhenShared, rowids: sharedRows });
+    }
+  }
+  return plan;
+}
+
+/** Plans a file on its own read-only connection. */
+function planDataFile(file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>): FilePlan {
   const db = openReadOnlyDatabase(file.path);
   try {
-    const names = tableNames(db);
-    const present = new Set(names);
-    const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [] };
-    for (const table of names) {
-      const entry = inventoryEntry(table);
-      if (!entry) {
-        plan.unclassified.push(`${file.name}/${table}`);
-        continue;
-      }
-      if (entry.kind === 'notebook') {
-        const rows = notebookRows(db, table, entry).filter((row) => scrubNotebook(row.text, keySet).removed.length > 0);
-        if (rows.length > 0) plan.notebooks.push({ table, entry, rows });
-        continue;
-      }
-      const match = tableMatch(db, table, entry, present, contact);
-      if (!match) continue;
-      const rowids = db
-        .query<{ rowid: number }, string[]>(`SELECT rowid FROM "${table}" WHERE ${match.sql}`)
-        .all(...match.values)
-        .map((row) => row.rowid);
-      if (rowids.length > 0) plan.tables.push({ table, entry, rowids });
-    }
-    return plan;
+    return planFile(db, file, contact, keySet);
   } finally {
     db.close();
   }
@@ -305,18 +365,22 @@ export function exportContact(options: { dataDir: string; phone: string; now?: n
   const files: Record<string, readonly string[]> = {};
   const unclassified: string[] = [];
   for (const file of existingDataFiles(dataDir)) {
-    const plan = planFile(file, contact, keySet);
-    unclassified.push(...plan.unclassified);
     const db = openReadOnlyDatabase(file.path);
     try {
+      // One read transaction: the rows found and the rows read come from the same snapshot,
+      // even while the agent writes.
+      db.run('BEGIN');
+      const plan = planFile(db, file, contact, keySet);
+      unclassified.push(...plan.unclassified);
       const byTable: Record<string, ExportedRow[]> = {};
       for (const { table, rowids } of plan.tables) byTable[table] = rowsByRowid(db, table, rowids);
       if (Object.keys(byTable).length > 0) tables[file.name] = byTable;
+      for (const { table, rows } of plan.notebooks) {
+        for (const row of rows) files[`${file.name}/${table}#${row.rowid}`] = scrubNotebook(row.text, keySet).removed;
+      }
+      db.run('COMMIT');
     } finally {
       db.close();
-    }
-    for (const { table, rows } of plan.notebooks) {
-      for (const row of rows) files[`${file.name}/${table}#${row.rowid}`] = scrubNotebook(row.text, keySet).removed;
     }
   }
   for (const path of notebookPaths(dataDir)) {
@@ -350,16 +414,23 @@ function openAudit(dataDir: string): Database {
   return db;
 }
 
-function auditStarted(dataDir: string, id: string, contactHash: string, now: number): void {
+/** The erasure's audit row: a run that stopped before finishing is picked up, not started again. */
+function auditStarted(dataDir: string, contactHash: string, now: number): string {
   const db = openAudit(dataDir);
   try {
+    const open = db
+      .query<{ id: string }, [string]>("SELECT id FROM data_subject_erasures WHERE contact_hash = ? AND status = 'started' ORDER BY erased_at LIMIT 1")
+      .get(contactHash);
+    if (open) return open.id;
+    const id = randomUUID();
     db.query("INSERT INTO data_subject_erasures (id, contact_hash, erased_at, status, rows_json) VALUES (?, ?, ?, 'started', '{}')").run(id, contactHash, now);
+    return id;
   } finally {
     db.close();
   }
 }
 
-function auditDone(dataDir: string, id: string, rows: Record<string, number>): void {
+function auditDone(dataDir: string, id: string, rows: object): void {
   const db = openAudit(dataDir);
   try {
     db.query("UPDATE data_subject_erasures SET status = 'done', rows_json = ? WHERE id = ?").run(JSON.stringify(rows), id);
@@ -412,6 +483,9 @@ interface Tally {
   readonly removed: Record<string, number>;
   readonly wiped: Record<string, number>;
   readonly kept: Record<string, number>;
+  readonly cleared: Record<string, number>;
+  notebooks: number;
+  sessionFiles: number;
 }
 
 function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, now: number, tally: Tally): void {
@@ -424,11 +498,16 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
         else if (entry.kind === 'ledger') tally.wiped[label] = wipeLedger(db, table, entry, rowids, marker, now);
         else if (entry.kind === 'suppression') tally.kept[label] = rowids.length;
       }
+      for (const { table, columns, rowids } of plan.cleared) {
+        const sets = columns.map((column) => `"${column}" = NULL`).join(', ');
+        for (const rowid of rowids) db.query(`UPDATE "${table}" SET ${sets} WHERE rowid = ?`).run(rowid);
+        tally.cleared[`${plan.file.name}/${table}`] = rowids.length;
+      }
       for (const { table, entry, rows } of plan.notebooks) {
         for (const row of rows) {
           db.query(`UPDATE "${table}" SET "${entry.textColumn}" = ? WHERE rowid = ?`).run(scrubNotebook(row.text, keySet).text, row.rowid);
         }
-        tally.wiped[`${plan.file.name}/${table}`] = rows.length;
+        tally.notebooks += rows.length;
       }
     }).immediate();
   } finally {
@@ -449,31 +528,46 @@ export function eraseContact(options: { dataDir: string; phone: string; now?: nu
   const keySet = new Set(contact.keys);
   const contactHash = createHash('sha256').update(contact.digits).digest('hex');
   const marker = `erased:${contactHash.slice(0, 16)}`;
-  const tally: Tally = { removed: {}, wiped: {}, kept: {} };
+  const tally: Tally = { removed: {}, wiped: {}, kept: {}, cleared: {}, notebooks: 0, sessionFiles: 0 };
   const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
   try {
-    const plans = existingDataFiles(dataDir).map((file) => planFile(file, contact, keySet));
+    const plans = existingDataFiles(dataDir).map((file) => planDataFile(file, contact, keySet));
     const notebooks = notebookPaths(dataDir).flatMap((path) => {
       const scrub = scrubNotebook(readFileSync(path, 'utf8'), keySet);
       return scrub.removed.length > 0 ? [{ path, text: scrub.text }] : [];
     });
     const sessionFiles = sessionFilesOf(dataDir, contact);
-    const found = plans.some((plan) => plan.tables.length > 0 || plan.notebooks.length > 0) || notebooks.length > 0 || sessionFiles.length > 0;
-    if (!found) throw new Error(`No data found for +${contact.digits}; nothing was erased`);
+    // Opt-outs alone are not the contact's data to erase: they stay either way.
+    const erasable = plans.some((plan) => plan.tables.some(({ entry }) => entry.kind !== 'suppression') || plan.notebooks.length > 0 || plan.cleared.length > 0);
+    if (!erasable && notebooks.length === 0 && sessionFiles.length === 0) {
+      throw new Error(`No data found for +${contact.digits}; nothing was erased`);
+    }
 
-    const auditId = randomUUID();
-    auditStarted(dataDir, auditId, contactHash, now);
-    for (const plan of plans) {
+    const auditId = auditStarted(dataDir, contactHash, now);
+    // The directory goes last: until then a rerun still finds the contact's aliases.
+    const [directory, others] = [plans.filter((plan) => plan.file.name === DIRECTORY_NAME), plans.filter((plan) => plan.file.name !== DIRECTORY_NAME)];
+    for (const plan of others) {
       options.beforeFile?.(plan.file.name);
       applyPlan(plan, keySet, marker, now, tally);
     }
-    for (const { path, text } of notebooks) writeFileSync(path, text);
-    if (notebooks.length > 0) tally.wiped[DATA_DIRECTORIES.learning.dir] = notebooks.length;
+    for (const { path, text } of notebooks) writeAtomically(path, text);
+    tally.notebooks += notebooks.length;
     for (const name of sessionFiles) rmSync(join(dataDir, DATA_DIRECTORIES.session.dir, name), { force: true });
-    if (sessionFiles.length > 0) tally.removed[DATA_DIRECTORIES.session.dir] = sessionFiles.length;
-    auditDone(dataDir, auditId, { ...tally.removed, ...tally.wiped });
+    tally.sessionFiles = sessionFiles.length;
+    for (const plan of directory) {
+      options.beforeFile?.(plan.file.name);
+      applyPlan(plan, keySet, marker, now, tally);
+    }
+    auditDone(dataDir, auditId, tally);
     return { contactHash, ...tally, unclassified: plans.flatMap((plan) => plan.unclassified) };
   } finally {
     ownership.release();
   }
+}
+
+/** Written beside the target and renamed over it, so a crash never leaves a half-written notebook. */
+function writeAtomically(path: string, text: string): void {
+  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  writeFileSync(temporary, text);
+  renameSync(temporary, path);
 }

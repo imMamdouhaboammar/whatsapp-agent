@@ -233,11 +233,10 @@ describe('contact export and erasure (#249)', () => {
     expect(countWhere(dir, 'fable_whatsapp.db', 'chats', 'id', ['manual-entry'])).toBe(0);
   });
 
-  it('can run twice; the second run removes nothing and records a second audit row', () => {
+  it('refuses a second run once only opt-outs are left', () => {
     const dir = freshDataDir();
     eraseContact({ dataDir: dir, phone: A, now: 1 });
-    const second = eraseContact({ dataDir: dir, phone: A, now: 2 });
-    expect(Object.values(second.removed).reduce((sum, n) => sum + n, 0)).toBe(0);
+    expect(() => eraseContact({ dataDir: dir, phone: A, now: 2 })).toThrow(/no data/i);
   });
 
   it('refuses while a running agent owns the session', () => {
@@ -402,9 +401,11 @@ describe('contact erasure: first review (#249)', () => {
     eraseContact({ dataDir: dir, phone: A, now: 10 });
     expect(countWhere(dir, 'rsi-ledger.sqlite', 'rsi_transitions', 'id', ['rsi-a'])).toBe(0);
     const after = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
-    const statuses = after.query<{ status: string }, []>('SELECT status FROM data_subject_erasures ORDER BY erased_at').all();
+    const statuses = after.query<{ status: string; erased_at: number; rows_json: string }, []>('SELECT status, erased_at, rows_json FROM data_subject_erasures').all();
     after.close();
-    expect(statuses).toEqual([{ status: 'started' }, { status: 'done' }]);
+    expect(statuses.map((row) => row.status)).toEqual(['done']);
+    expect(statuses[0]?.erased_at).toBe(9);
+    expect(JSON.parse(statuses[0]?.rows_json ?? '{}')).toHaveProperty('kept');
   });
 
   it('refuses a number written without its country code, and an erasure that finds nothing', () => {
@@ -429,6 +430,100 @@ describe('contact erasure: first review (#249)', () => {
     expect(JSON.stringify(exported)).not.toContain('SIGNAL-KEY');
     eraseContact({ dataDir: dir, phone: A, now: 9 });
     expect(readdirSync(session).filter((name) => !name.startsWith('.')).toSorted()).toEqual(['creds.json', `session-${B}.0.json`]);
+  });
+});
+
+describe('contact erasure: second review (#249)', () => {
+  it('follows verified directory merges to the contact ids and aliases of the whole contact', () => {
+    const dir = freshDataDir();
+    const otherLid = '55443322@lid';
+    withDb(join(dir, 'contact-identity.sqlite'), (db) => {
+      insertRow(db, 'identity_contacts', { id: 'contact-a-lid', brand_id: 'brand' });
+      insertRow(db, 'identity_aliases', { id: 'alias-a-lid-2', brand_id: 'brand', jid: otherLid, contact_id: 'contact-a-lid' });
+      insertRow(db, 'identity_merges', {
+        id: 'merge-a', brand_id: 'brand', primary_contact_id: 'contact-a-lid', related_contact_id: A_CONTACT,
+        primary_jid: otherLid, related_jid: A_JID, verification_source: 'owner_verified', verified_at: 5, active: 1,
+      });
+      insertRow(db, 'identity_contacts', { id: 'contact-unverified', brand_id: 'brand' });
+      insertRow(db, 'identity_aliases', { id: 'alias-unverified', brand_id: 'brand', jid: '11112222@lid', contact_id: 'contact-unverified' });
+      insertRow(db, 'identity_merges', {
+        id: 'merge-guess', brand_id: 'brand', primary_contact_id: A_CONTACT, related_contact_id: 'contact-unverified',
+        primary_jid: A_JID, related_jid: '11112222@lid', verification_source: 'transport_observation', verified_at: 5, active: 1,
+      });
+    });
+    const keys = resolveContactKeys(dir, A).keys;
+    expect(keys).toEqual(expect.arrayContaining(['contact-a-lid', otherLid]));
+    expect(keys).not.toContain('contact-unverified');
+    expect(keys).not.toContain('11112222@lid');
+  });
+
+  it('refuses an erasure that finds only opt-outs', () => {
+    const dir = scratch('data-subject-optout-');
+    cpSync(fixture, dir, { recursive: true });
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => insertRow(db, 'broadcast_opt_outs', { chat_id: '201000000009@s.whatsapp.net' }));
+    expect(() => eraseContact({ dataDir: dir, phone: '201000000009', now: 1 })).toThrow(/no data/i);
+  });
+
+  it('cleans the notebook and session files before the directory, so a run stopped there loses nothing', () => {
+    const dir = freshDataDir();
+    mkdirSync(join(dir, 'learning'), { recursive: true });
+    writeFileSync(join(dir, 'learning', 'notebook.md'), [
+      '## [Customer Profiles & Ephemeral Facts]', `### ${A_LID}`, '* uses the second phone', '',
+    ].join('\n'));
+    mkdirSync(join(dir, 'session'), { recursive: true });
+    writeFileSync(join(dir, 'session', 'session-99887766_1.0.json'), '{}');
+    expect(() => eraseContact({
+      dataDir: dir, phone: A, now: 9,
+      beforeFile: (name) => { if (name === 'contact-identity.sqlite') throw new Error('stopped'); },
+    })).toThrow(/stopped/);
+    expect(readFileSync(join(dir, 'learning', 'notebook.md'), 'utf8')).not.toContain('second phone');
+    expect(readdirSync(join(dir, 'session'))).not.toContain('session-99887766_1.0.json');
+  });
+
+  it('clears the summary of an order another customer also links to, within the same brand only', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'kg_entities', { id: 'cust-a', brand_id: 'brand', kind: 'customer', external_key: A_JID });
+      insertRow(db, 'kg_entities', { id: 'cust-b', brand_id: 'brand', kind: 'customer', external_key: B_JID, summary: 'B profile' });
+      insertRow(db, 'kg_entities', { id: 'order-shared', brand_id: 'brand', kind: 'order', external_key: 'order:1', summary: 'A wrote: 5 X street' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-a', target_id: 'order-shared', relation: 'placed' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-b', target_id: 'order-shared', relation: 'placed' });
+      // The same ids in another brand, where A's order is A's alone.
+      insertRow(db, 'kg_entities', { id: 'cust-a', brand_id: 'other', kind: 'customer', external_key: A_JID });
+      insertRow(db, 'kg_entities', { id: 'order-own', brand_id: 'other', kind: 'order', external_key: 'order:2', summary: 'A only' });
+      insertRow(db, 'kg_entities', { id: 'order-own', brand_id: 'brand', kind: 'order', external_key: 'order:2', summary: 'B order' });
+      insertRow(db, 'kg_edges', { brand_id: 'other', source_id: 'cust-a', target_id: 'order-own', relation: 'placed' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-b', target_id: 'order-own', relation: 'placed' });
+    });
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const rows = db.query<{ brand_id: string; id: string; summary: string | null }, []>('SELECT brand_id, id, summary FROM kg_entities ORDER BY brand_id, id').all();
+    db.close();
+    expect(rows).toEqual([
+      { brand_id: 'brand', id: 'cust-b', summary: 'B profile' },
+      { brand_id: 'brand', id: 'order-own', summary: 'B order' },
+      { brand_id: 'brand', id: 'order-shared', summary: null },
+    ]);
+  });
+
+  it('matches a phone number stored with an international 00 prefix', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => insertRow(db, 'chats', { id: 'typed-by-hand', phone_number: '00201000000001' }));
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    expect(countWhere(dir, 'fable_whatsapp.db', 'chats', 'id', ['typed-by-hand'])).toBe(0);
+  });
+
+  it('counts rows, sends, notebooks and session files separately', () => {
+    const dir = freshDataDir();
+    mkdirSync(join(dir, 'session'), { recursive: true });
+    writeFileSync(join(dir, 'session', `session-${A}.0.json`), '{}');
+    const result = eraseContact({ dataDir: dir, phone: A, now: 9 });
+    expect(result.sessionFiles).toBe(1);
+    expect(result.notebooks).toBe(0);
+    expect(Object.keys(result.removed).every((label) => label.includes('/'))).toBe(true);
+    const run = cli(freshDataDir(), 'contact', 'delete', A, '--yes');
+    expect(run.out).toMatch(/Deleted \d+ rows/);
+    expect(run.out).toMatch(/1 sent message/);
   });
 });
 

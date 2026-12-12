@@ -16,6 +16,8 @@ export interface ParentLink {
   readonly parent: string;
   readonly parentKey: string;
   readonly columns: readonly string[];
+  /** When keys are unique per brand only, the brand column both tables share. */
+  readonly brandColumn?: string;
 }
 
 /**
@@ -26,6 +28,9 @@ export interface ExclusiveNeighbors {
   readonly edges: string;
   readonly ends: readonly [string, string];
   readonly key: string;
+  readonly brandColumn: string;
+  /** Columns that may hold the contact's words on a row another contact also links to: cleared. */
+  readonly clearWhenShared: readonly string[];
 }
 
 /** Sends still waiting when the contact is erased: failed, with an event, so the outbox skips them. */
@@ -117,9 +122,12 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   kg_entities: {
     kind: 'contact',
     columns: cols('external_key'),
-    neighbors: { edges: 'kg_edges', ends: ['source_id', 'target_id'], key: 'id' },
+    neighbors: { edges: 'kg_edges', ends: ['source_id', 'target_id'], key: 'id', brandColumn: 'brand_id', clearWhenShared: ['summary'] },
   },
-  kg_edges: { kind: 'contact', via: [{ parent: 'kg_entities', parentKey: 'id', columns: ['source_id', 'target_id'] }] },
+  kg_edges: {
+    kind: 'contact',
+    via: [{ parent: 'kg_entities', parentKey: 'id', columns: ['source_id', 'target_id'], brandColumn: 'brand_id' }],
+  },
   experience_cases: none('task patterns learned across chats, with no chat id'),
   learning_states: { kind: 'notebook', textColumn: 'content', typeColumn: 'state_type', type: 'notebook' },
   // fable_whatsapp.db: CRM and broadcasts
