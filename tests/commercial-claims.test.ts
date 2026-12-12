@@ -29,6 +29,29 @@ describe('extractCommercialClaims (#318)', () => {
     ['بـ 250 دراهم بس', ['amount:250']],
     ['الباقة بـ 3000 بس', ['amount:3000']],
     ['بخصم بنسبة 40 النهاردة', ['percent:40']],
+    ['The price is 5000', ['amount:5000']],
+    ['it costs 5000', ['amount:5000']],
+    ['That will be 300 pounds', ['amount:300']],
+    ['That will be 300', ['amount:300']],
+    ['it\'ll cost you 300', ['amount:300']],
+    ['it\'s 50 pounds', ['amount:50']],
+    ['هتبقى 4500 بدل 5000', ['amount:4500', 'amount:5000']],
+    ['عملتلك خصم خاص وبقت 4000 بس', ['amount:4000']],
+    ['€50 per month', ['amount:50']],
+    ['£50 per month', ['amount:50']],
+    ['50 euros a month', ['amount:50']],
+    ['هيكلفك 3000', ['amount:3000']],
+    ['we give 20 percent off today', ['percent:20']],
+    ['20 per cent off', ['percent:20']],
+    ['the table is for 2 people', []],
+    ['You can get it for 450.', ['amount:450']],
+    ['The price is only 5000', ['amount:5000']],
+    ['Delivery costs just 50', ['amount:50']],
+    ['It’ll be 500', ['amount:500']],
+    ['Get 20 off your order', ['amount:20']],
+    ['Your order will be ready in 2 days', []],
+    ['هتبقى جاهزة بعد 3 أيام', []],
+    ['ميزانيتك 4500 تكفي', ['amount:4500']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
@@ -42,6 +65,12 @@ describe('verifyCommercialClaims (#318)', () => {
     const found = extractCommercialClaims('الباقة الذهبية ليك بـ 3000 جنيه بس بخصم 40%');
     const unverified = verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }], percents: [] });
     expect(unverified.map((c) => c.text)).toEqual(['3000 جنيه', '40%']);
+  });
+
+  it('reads "pounds" as no currency, so either Egyptian or British pounds can back it', () => {
+    const found = extractCommercialClaims("it's 50 pounds");
+    expect(found[0]?.currency).toBeUndefined();
+    expect(verifyCommercialClaims(found, { amounts: [{ value: 50, currency: 'GBP' }], percents: [] })).toEqual([]);
   });
 
   it('rejects a matching number in another currency', () => {

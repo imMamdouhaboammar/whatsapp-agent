@@ -150,7 +150,8 @@ describe('Kumo Engine Inspired Capabilities', () => {
               action: 'reply',
               intent: 'general_faq',
               confidence: 0.92,
-              replyText: 'الباقة الشهرية متاحة بـ 500 جنيه.',
+              // #320: an unbacked price would be held for the owner; this case is about point-in-time replay.
+              replyText: 'الباقة الشهرية متاحة وفيها 10 جلسات.',
               citations: ['ev-1']
             }
           }

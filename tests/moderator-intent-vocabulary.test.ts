@@ -94,7 +94,8 @@ describe('unmatched intents become drafts on a new install (#317)', () => {
   });
 
   it('keeps the saved default of an existing install', async () => {
-    const { result } = await turn(output({ intent: 'other' }), (memory) => {
+    // #320 would hold PROMISE's unbacked discount whatever the policy, so this case uses plain text.
+    const { result } = await turn(output({ intent: 'other', replyText: 'تحت أمرك، نبدأ إمتى؟' }), (memory) => {
       memory.saveAssistantSettings('default', { policy: { ...DEFAULT_POLICY_CONFIG, defaultAction: 'reply' } });
     });
     expect(result.shouldSendImmediately).toBe(true);

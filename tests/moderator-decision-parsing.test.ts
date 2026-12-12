@@ -11,7 +11,8 @@ import { MemoryStore } from '../src/domain/memory-store';
 const decision = (overrides: Record<string, unknown> = {}) => JSON.stringify({
   action: 'reply',
   intent: 'general_faq',
-  replyText: 'الباقة الشهرية بـ 500 جنيه.',
+  // #320: a price with nothing backing it is held for the owner, so the shared reply names none.
+  replyText: 'الباقة الشهرية فيها 10 جلسات.',
   reasoning: 'internal: customer is price sensitive',
   confidence: 0.95,
   extractedFacts: ['ميزانيته 500 جنيه في الشهر'],
@@ -28,7 +29,7 @@ describe('parseModeratorDecision (#316)', () => {
     expect(plain.ok).toBe(true);
     expect(wrapped).toEqual(plain);
     if (plain.ok) {
-      expect(plain.value.replyText).toBe('الباقة الشهرية بـ 500 جنيه.');
+      expect(plain.value.replyText).toBe('الباقة الشهرية فيها 10 جلسات.');
       expect(plain.value.confidence).toBe(0.95);
       expect(plain.value.contactStage).toBe('qualified');
     }
@@ -124,7 +125,7 @@ async function runToolTurn(responses: string[], text = 'بكام الباقة ا
 describe('ModeratorAgent tool-loop branch fails closed (#316)', () => {
   it('sends fenced JSON as its replyText only, and saves the dossier facts', async () => {
     const { result, memory, chatId } = await runToolTurn([fenced(decision())]);
-    expect(result.decision.replyText).toContain('500 جنيه');
+    expect(result.decision.replyText).toContain('10 جلسات');
     expect(result.decision.replyText).not.toContain('```');
     expect(result.decision.replyText).not.toContain('internal:');
     expect(result.shouldSendImmediately).toBe(true);
@@ -138,7 +139,7 @@ describe('ModeratorAgent tool-loop branch fails closed (#316)', () => {
     expect(calls[1]?.responseMimeType).toBe('application/json');
     expect(calls[1]?.functionDeclarations).toBeUndefined();
     expect(contents[1]?.at(-1)?.parts[0]?.text).toContain('only the JSON object');
-    expect(result.decision.replyText).toContain('500 جنيه');
+    expect(result.decision.replyText).toContain('10 جلسات');
   });
 
   it('saves no dossier facts from a turn the policy hands off', async () => {
@@ -153,7 +154,7 @@ describe('ModeratorAgent tool-loop branch fails closed (#316)', () => {
         throw new Error('database is locked');
       };
     });
-    expect(result.decision.replyText).toContain('500 جنيه');
+    expect(result.decision.replyText).toContain('10 جلسات');
     expect(result.shouldSendImmediately).toBe(true);
   });
 
@@ -193,7 +194,7 @@ describe('ModeratorAgent tool approval drafts (#316)', () => {
     memory.setChatMode(message.chatId, 'autopilot');
     const result = await moderator.processInboundMessage(message);
     expect(result.decision.intent).toBe('external_tool_action');
-    expect(result.draftCreated?.proposedReply).toContain('500 جنيه');
+    expect(result.draftCreated?.proposedReply).toContain('10 جلسات');
     expect(result.draftCreated?.proposedReply).not.toContain('internal:');
     expect(result.draftCreated?.proposedReply).not.toContain('```');
   });
