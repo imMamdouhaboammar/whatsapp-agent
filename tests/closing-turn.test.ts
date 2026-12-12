@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'bun:test';
+import { detectClosingTurn, type ClosingKind } from '../src/ai/closing-turn';
+
+// #333: a message that only thanks, agrees, pauses the thread or sends a friendly emoji is a
+// closing turn. The detector is deliberately narrow: every word has to be a closing word, so a
+// message that also asks or tells something always goes to the model.
+const AGENT_STATEMENT = 'تمام، الطلب هيوصلك بكرة الصبح';
+
+const CLOSINGS: ReadonlyArray<[string, ClosingKind]> = [
+  // thanks (Egyptian, Gulf, MSA, English)
+  ['شكرا', 'thanks'],
+  ['شكراً', 'thanks'],
+  ['شكرا جزيلا', 'thanks'],
+  ['شكرا يا فندم', 'thanks'],
+  ['متشكر', 'thanks'],
+  ['متشكرين جدا', 'thanks'],
+  ['ميرسي', 'thanks'],
+  ['تسلم ايدك', 'thanks'],
+  ['ربنا يخليك', 'thanks'],
+  ['الله يكرمك', 'thanks'],
+  ['مشكور', 'thanks'],
+  ['الله يعطيك العافية', 'thanks'],
+  ['جزاك الله خير', 'thanks'],
+  ['تمام شكرا', 'thanks'],
+  ['thanks', 'thanks'],
+  ['Thank you!', 'thanks'],
+  ['thank you so much', 'thanks'],
+  // ok
+  ['تمام', 'ok'],
+  ['تماااام', 'ok'],
+  ['تمام.', 'ok'],
+  ['ماشي', 'ok'],
+  ['اوكي', 'ok'],
+  ['أوك', 'ok'],
+  ['حاضر', 'ok'],
+  ['اتفقنا', 'ok'],
+  ['تمام يا فندم', 'ok'],
+  ['ok', 'ok'],
+  ['Okay', 'ok'],
+  ['got it', 'ok'],
+  // hold
+  ['تمام ثواني وهرد عليك', 'hold'],
+  ['براحتك هشوف وارجعلك', 'hold'],
+  ['هشوف وأرجعلك', 'hold'],
+  ['ثواني', 'hold'],
+  ['لحظة', 'hold'],
+  ['هرد عليك بعدين', 'hold'],
+  ['will get back to you', 'hold'],
+  // emoji only
+  ['👍', 'emoji_only'],
+  ['👍👍', 'emoji_only'],
+  ['🙏', 'emoji_only'],
+  ['❤️', 'emoji_only'],
+];
+
+const NEAR_MISSES: readonly string[] = [
+  'شكرا بس السعر كام؟',
+  'تمام، العنوان 15 شارع 9',
+  'انت بوت؟',
+  'انت بوت',
+  'are you a real person',
+  'شكرا بس عايز ألغي',
+  'تمام بس المقاس مش مظبوط',
+  'لا شكرا',
+  'مش تمام',
+  'ثواني ايه؟',
+  'هشوف السعر',
+  'تمام ابعتلي اللينك',
+  'ok send the invoice',
+  'thanks but where is my order',
+  '😡',
+  '👍 بس الطلب اتأخر',
+  'الطلب رقم ٤٥',
+  'تمام 👍 ابعت العنوان',
+  'شكرا شكرا شكرا شكرا شكرا شكرا شكرا شكرا شكرا',
+  '   ',
+];
+
+describe('detectClosingTurn (#333)', () => {
+  it('covers at least 40 closing phrases and 20 near-misses', () => {
+    expect(CLOSINGS.length).toBeGreaterThanOrEqual(40);
+    expect(NEAR_MISSES.length).toBeGreaterThanOrEqual(20);
+  });
+
+  for (const [text, kind] of CLOSINGS) {
+    it(`reads "${text}" as ${kind}`, () => {
+      expect(detectClosingTurn(text, AGENT_STATEMENT)).toBe(kind);
+    });
+  }
+
+  for (const text of NEAR_MISSES) {
+    it(`leaves "${text}" to the model`, () => {
+      expect(detectClosingTurn(text, AGENT_STATEMENT)).toBeNull();
+    });
+  }
+
+  it('treats an agreement after a question from the agent as an answer, not a closing', () => {
+    expect(detectClosingTurn('تمام', 'تحب أحجزلك ميعاد بكرة؟')).toBeNull();
+    expect(detectClosingTurn('ok', 'Shall I book it for tomorrow?')).toBeNull();
+    expect(detectClosingTurn('👍', 'أأكد الطلب؟')).toBeNull();
+  });
+
+  it('needs an earlier agent message to close', () => {
+    expect(detectClosingTurn('شكرا', undefined)).toBeNull();
+    expect(detectClosingTurn('شكرا', '   ')).toBeNull();
+  });
+});
