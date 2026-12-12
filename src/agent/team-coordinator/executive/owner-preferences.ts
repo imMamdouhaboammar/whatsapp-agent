@@ -128,18 +128,20 @@ export class ExecutivePreferenceStore {
 
   /**
    * The lines a prompt that writes to the team reads: the owner's preferences of the given types,
-   * team-wide first, then per employee with the employee's name where the roster gives one.
+   * team-wide first, then for each employee still on the roster, by name. A preference for someone
+   * no longer on the roster stays listed for the owner but is left out of prompts, and a line that
+   * would pass the size cap is skipped so later ones still fit.
    */
-  promptLines(types: readonly PreferenceType[], employeeName: (chatId: string) => string | undefined): string[] {
+  promptLines(types: readonly PreferenceType[], rosterName: (chatId: string) => string | undefined): string[] {
     const lines: string[] = [];
     let size = 0;
-    for (const preference of this.listPreferences()) {
-      if (!types.includes(preference.type)) continue;
-      const scope = preference.employeeChatId
-        ? `For ${employeeName(preference.employeeChatId) ?? preference.employeeChatId}`
-        : 'For everyone';
-      const line = `- ${scope} (${preference.type}): ${preference.text}`;
-      if (size + line.length > MAX_PROMPT_PREFERENCES) break;
+    const preferences = this.listPreferences().filter((preference) => types.includes(preference.type));
+    const ordered = [...preferences.filter((p) => !p.employeeChatId), ...preferences.filter((p) => p.employeeChatId)];
+    for (const preference of ordered) {
+      const name = preference.employeeChatId ? rosterName(preference.employeeChatId) : undefined;
+      if (preference.employeeChatId && !name) continue;
+      const line = `- ${name ? `For ${name}` : 'For everyone'} (${preference.type}): ${preference.text}`;
+      if (size + line.length > MAX_PROMPT_PREFERENCES) continue;
       size += line.length;
       lines.push(line);
     }
@@ -168,8 +170,12 @@ function decodePreference(value: unknown): OwnerPreference | undefined {
   };
 }
 
-/** Spaces around or between the words are not an edit; a dashboard field can add or drop them. */
-const words = (text: string): string => text.trim().replace(/\s+/g, ' ');
+/**
+ * Spaces at the ends of a line or repeated inside it are not an edit, since a dashboard field can add
+ * or drop them; a new line break is, since it changes the layout the contact reads.
+ */
+const words = (text: string): string => text.replace(/\r\n?/g, '\n').split('\n')
+  .map((line) => line.trim().replace(/[ \t]+/g, ' ')).join('\n').trim();
 
 /**
  * #308: where the owner's decision on a draft is learned. An executive draft (a message to an

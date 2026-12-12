@@ -893,10 +893,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
       if (!approved.result) return c.json({ error: 'Draft already processed' }, 409);
       if (approved.created) {
         // #308: an executive draft teaches the executive assistant, a customer draft the reply learning.
-        recordDraftDecision({
-          draft, outcome: 'approved', revisedReply: replyText,
-          reflectionWorker: deps.reflectionWorker, preferences: deps.ceoSettings?.preferences,
-        });
+        // The message has gone out; a learning failure is logged and never fails the approval.
+        try {
+          recordDraftDecision({
+            draft, outcome: 'approved', revisedReply: replyText,
+            reflectionWorker: deps.reflectionWorker, preferences: deps.ceoSettings?.preferences,
+          });
+        } catch (err: unknown) {
+          logEvent('warn', 'draft_learning_failed', { error: describeErrorDetail(err) });
+        }
       }
       deps.sse.broadcast('draft_updated', {
         draftId,

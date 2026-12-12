@@ -10,7 +10,7 @@ import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
 import { MAX_MEDIATION_MIN_WAIT_MINUTES, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
-import { isPreferenceType, MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
+import { MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
 export interface TeamCoordinatorExecutiveRoutesConfig {
   workspaceId: string;
@@ -104,7 +104,8 @@ export function registerCeoExecutiveSettingsRoutes(
     const denied = await guard(c);
     if (denied || !store) return denied;
     const body: unknown = await c.req.json().catch(() => undefined);
-    if (!isRecord(body) || !isPreferenceType(body.type) || typeof body.text !== 'string' ||
+    // Nothing reads a timing preference yet, so only tone and content are offered.
+    if (!isRecord(body) || (body.type !== 'tone' && body.type !== 'content') || typeof body.text !== 'string' ||
       (body.employeeChatId !== undefined && body.employeeChatId !== null && typeof body.employeeChatId !== 'string')) {
       return c.json({ error: 'invalid_request' }, 400);
     }
