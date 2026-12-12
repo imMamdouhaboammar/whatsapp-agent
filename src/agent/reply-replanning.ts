@@ -16,7 +16,7 @@ export const VAGUE_LATER_DAYS = 3;
 
 export type ReplyDisposition =
   | { kind: 'opt_out'; phrase: string }
-  | { kind: 'withdraw'; reason: 'purchase_completed' | 'not_interested' | 'resolved'; phrase: string }
+  | { kind: 'withdraw'; reason: 'purchase_completed' | 'not_interested' | 'resolved' | 'cancel_keyword'; phrase: string }
   | { kind: 'reschedule'; reason: 'customer_requested_later'; dueAt: number; phrase: string }
   | { kind: 'keep_cancelled'; reason: 'customer_replied' };
 
@@ -66,7 +66,7 @@ const CONTACT_ASK = [
 ];
 /** Fixed delays, in days. */
 const LATER_TIMES: ReadonlyArray<{ phrases: readonly string[]; days: number }> = [
-  { phrases: ['بعد بكره', 'بعد بكرا', 'day after tomorrow'], days: 2 },
+  { phrases: ['بعد بكره', 'بعد بكرا', 'day after tomorrow', 'after tomorrow'], days: 2 },
   { phrases: ['بكره', 'بكرا', 'باكر', 'غدا', 'tomorrow'], days: 1 },
   { phrases: ['بعد يومين', 'in two days', 'in a couple of days', 'in a couple days'], days: 2 },
   { phrases: ['بعد اسبوعين', 'in two weeks', 'in a couple of weeks'], days: 14 },
@@ -75,6 +75,20 @@ const LATER_TIMES: ReadonlyArray<{ phrases: readonly string[]; days: number }> =
 ];
 const VAGUE_LATER = ['بعدين', 'لاحقا', 'وقت تاني', 'وقت ثاني', 'later', 'another time'];
 const NEGATORS = new Set(['مش', 'مو', 'ما', 'لا', 'لم', 'لسه', 'not', 'dont', 'didnt', 'havent', 'hasnt', 'never', 'no']);
+/** Words that mark a question about the messages, not a request ("why did you stop sending?"). */
+const QUESTION_WORDS = new Set(['why', 'when', 'how', 'did', 'ليه', 'ليش', 'لماذا', 'امتى', 'متى', 'هل']);
+/** A negation anywhere earlier in the clause ("I never said stop messaging"). */
+const CLAUSE_NEGATORS = new Set(['never', 'didnt', 'not', 'dont', 'مقلتش', 'ماقلت']);
+/**
+ * What may follow an opt-out phrase in its clause: the messages, the sender,
+ * politeness. Anything else is about something else ("stop sending me the
+ * wrong size", "remove my number from the invoice").
+ */
+const OPT_OUT_TAIL = new Set([
+  'me', 'us', 'messages', 'message', 'msgs', 'texts', 'any', 'more', 'anymore', 'these', 'this', 'them', 'again', 'ever',
+  'from', 'your', 'the', 'list', 'contacts', 'number', 'رسايل', 'رسائل', 'رساله', 'تاني', 'ثاني', 'لي', 'ليا', 'خالص', 'ابدا',
+  'نهائي', 'نهائيا', 'من', 'عندكم', 'عندك', 'قائمتكم', 'جماعه', 'شي', 'شيء', 'اي'
+]);
 /** "لا" and "no" before a phrase are usually the word "no" ("لا، وقفوا الرسايل"), not its negation. */
 const INTERJECTIONS = new Set(['لا', 'no']);
 /** Clause punctuation stays as this token, so nothing reaches across it. */
@@ -89,8 +103,9 @@ function normalize(text: string): string {
     .normalizeForSearch(text)
     .replace(/['’]/g, '')
     .replace(/(\p{L})\1{2,}/gu, '$1')
-    .replace(/[.,!?;:\n]+/g, ` ${BOUNDARY} `)
-    .replace(/[^\p{L}\p{N},]+/gu, ' ')
+    .replace(/\?+/g, ' ? ')
+    .replace(/[.,!;:\n]+/g, ` ${BOUNDARY} `)
+    .replace(/[^\p{L}\p{N},?]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -144,19 +159,55 @@ function firstMatch(normalized: string, pattern: RegExp): string | undefined {
  * politeness and repeats around it; "CANCEL" or "end" only on its own.
  */
 function bareOptOut(normalized: string): string | undefined {
-  const words = normalized.split(' ').filter((word) => word && word !== BOUNDARY);
+  const words = normalized.split(' ').filter((word) => word && word !== BOUNDARY && word !== '?');
   const whole = [...new Set(words)].join(' ');
   if (STANDALONE_SET.has(whole)) return whole;
   const polite = [...new Set(words.filter((word) => !POLITENESS.has(word)))].join(' ');
   return OPT_OUT_WORDS_SET.has(polite) ? polite : undefined;
 }
 
-/** The opt-out phrase in a message, or null. Shared with the compliance guard. */
-export function detectOptOut(text: string): { phrase: string } | null {
+function isEdge(word: string): boolean {
+  return word === BOUNDARY || word === '?';
+}
+
+/** The words of the clause around a match: before it and after it, up to the clause edges. */
+function clauseAround(normalized: string, start: number, end: number): { before: string[]; after: string[]; question: boolean } {
+  const before = normalized.slice(0, start).trim().split(' ').filter(Boolean);
+  const after = normalized.slice(end).trim().split(' ').filter(Boolean);
+  const head = before.slice(before.findLastIndex(isEdge) + 1);
+  const tailEnd = after.findIndex(isEdge);
+  const tail = tailEnd === -1 ? after : after.slice(0, tailEnd);
+  const question = after[tailEnd] === '?' || [...head, ...tail].some((word) => QUESTION_WORDS.has(word));
+  return { before: head, after: tail, question };
+}
+
+/** A phrase opt-out that is a request about the messages themselves, not a question or a story. */
+function phraseOptOut(normalized: string): string | undefined {
+  for (const match of normalized.matchAll(OPT_OUT_RE)) {
+    const phrase = match[0];
+    const { before, after, question } = clauseAround(normalized, match.index, match.index + phrase.length);
+    if (question) continue;
+    const previous = before.at(-1) ?? '';
+    if (!startsWithNegator(phrase) && NEGATORS.has(previous) && !INTERJECTIONS.has(previous)) continue;
+    if (before.some((word) => CLAUSE_NEGATORS.has(word))) continue;
+    if (!after.every((word) => OPT_OUT_TAIL.has(word) || POLITENESS.has(word))) continue;
+    return phrase;
+  }
+  return undefined;
+}
+
+/**
+ * The opt-out in a message, or null. Shared with the compliance guard.
+ * `standalone` marks a keyword such as "CANCEL" that is an opt-out only as
+ * the whole message and also means "cancel my order" in a shop chat.
+ */
+export function detectOptOut(text: string): { phrase: string; standalone: boolean } | null {
   const normalized = normalize(text);
   if (!normalized) return null;
-  const phrase = bareOptOut(normalized) ?? firstMatch(normalized, OPT_OUT_RE);
-  return phrase ? { phrase } : null;
+  const bare = bareOptOut(normalized);
+  if (bare) return { phrase: bare, standalone: STANDALONE_SET.has(bare) };
+  const phrase = phraseOptOut(normalized);
+  return phrase ? { phrase, standalone: false } : null;
 }
 
 function requestedDays(normalized: string): { days: number; phrase: string } | undefined {
@@ -177,13 +228,20 @@ function requestedDays(normalized: string): { days: number; phrase: string } | u
 
 /**
  * One disposition for every follow-up planned for the contact: opt out first,
- * then a finished purchase, lost interest or a resolved topic, then a request
- * to be contacted at a later time. Anything else keeps today's cancel.
+ * then a request to be contacted at a later time, then a finished purchase,
+ * lost interest or a resolved topic. Anything else keeps today's cancel.
  */
 export function classifyReplyForPendingActions(text: string, now: number): ReplyDisposition {
   const optOut = detectOptOut(text);
-  if (optOut) return { kind: 'opt_out', phrase: optOut.phrase };
+  // A bare "الغاء" here is most likely about an order: it ends the plan, not all future contact.
+  if (optOut) return optOut.standalone ? { kind: 'withdraw', reason: 'cancel_keyword', phrase: optOut.phrase } : { kind: 'opt_out', phrase: optOut.phrase };
   const normalized = normalize(text);
+  // An explicit ask to be contacted later wins over a decline in the same message ("no thanks, but call me tomorrow").
+  const later = requestedDays(normalized);
+  if (later) {
+    const days = Math.min(later.days, MAX_RESCHEDULE_DAYS);
+    return { kind: 'reschedule', reason: 'customer_requested_later', dueAt: now + days * DAY_MS, phrase: later.phrase };
+  }
   const withdrawals = [
     ['purchase_completed', PURCHASE_RE],
     ['not_interested', NOT_INTERESTED_RE],
@@ -192,11 +250,6 @@ export function classifyReplyForPendingActions(text: string, now: number): Reply
   for (const [reason, pattern] of withdrawals) {
     const phrase = firstMatch(normalized, pattern);
     if (phrase) return { kind: 'withdraw', reason, phrase };
-  }
-  const later = requestedDays(normalized);
-  if (later) {
-    const days = Math.min(later.days, MAX_RESCHEDULE_DAYS);
-    return { kind: 'reschedule', reason: 'customer_requested_later', dueAt: now + days * DAY_MS, phrase: later.phrase };
   }
   return { kind: 'keep_cancelled', reason: 'customer_replied' };
 }

@@ -583,3 +583,35 @@ describe('A08 replanning: several planned follow-ups (#291)', () => {
     } finally { store.close(); }
   });
 });
+
+describe('A08 replanning: what follows a reschedule (#291)', () => {
+  const sender = { submit: async () => ({ state: 'accepted' as const, intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined };
+
+  test('a later "thanks" keeps the follow-up the customer asked for', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('asked'));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'شكرا', now: due + 60_000 });
+      expect(store.get(id)).toEqual(expect.objectContaining({ status: 'scheduled', decisionReason: 'reschedule:customer_requested_later' }));
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت', now: due + 120_000 });
+      expect(store.get(id)?.status).toBe('cancelled');
+    } finally { store.close(); }
+  });
+
+  test('a reschedule leaves untouched the follow-ups it does not move', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const day = 86_400_000;
+      const moved = store.schedule(trigger('soon', due + 3_600_000));
+      const kept = store.schedule(trigger('far', due + 20 * day));
+      const events: string[] = [];
+      const watched = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender, onEvent: (event) => events.push(event.triggerId) });
+      watched.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me tomorrow', now: due });
+      expect(store.get(moved)?.decisionReason).toBe('reschedule:customer_requested_later');
+      expect(store.get(kept)?.decisionReason).toBeUndefined();
+      expect(events).toEqual([moved]);
+    } finally { store.close(); }
+  });
+});

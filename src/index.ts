@@ -518,7 +518,9 @@ export async function createFableWhatsAppAgent(options: {
     if (!msg.isFromMe && recipientDirectory && brandId) {
       const identity = recipientDirectory.observeAlias({ brandId, jid: msg.chatId });
       proactiveScheduler?.onCustomerMessage({
-        brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true
+        brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true,
+        // The message's own time, so a redelivered "call me tomorrow" lands on the same day.
+        now: Number.isFinite(msg.timestamp) && msg.timestamp > 0 ? msg.timestamp : undefined
       });
     }
 

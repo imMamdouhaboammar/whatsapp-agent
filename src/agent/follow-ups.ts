@@ -192,17 +192,19 @@ export class FollowUpStore {
     const planned=this.db.query<{trigger_id:string;due_at:number},[string,string]>("SELECT trigger_id,due_at FROM engagement_triggers WHERE brand_id=? AND contact_id=? AND status='scheduled' ORDER BY due_at ASC,trigger_id ASC")
      .all(brandId,contactId);
     // A reply never pulls a follow-up forward; the ones it moves go an hour apart, soonest first.
-    let moved=0;
     for(const row of planned){
-     const next=row.due_at<dueAt?dueAt+moved++*RESCHEDULE_SPACING_MS:row.due_at;
-     this.db.query('UPDATE engagement_triggers SET due_at=?,decision_reason=?,updated_at=? WHERE trigger_id=?').run(next,reason,now,row.trigger_id);
+     if(row.due_at>=dueAt)continue;
+     this.db.query('UPDATE engagement_triggers SET due_at=?,decision_reason=?,updated_at=? WHERE trigger_id=?')
+      .run(dueAt+ids.length*RESCHEDULE_SPACING_MS,reason,now,row.trigger_id);
      ids.push(row.trigger_id);
     }
    }).immediate();
    return ids;
   }
   const reason=disposition.kind==='withdraw'?`withdraw:${disposition.reason}`:disposition.reason;
-  const rows=this.db.query<{trigger_id:string},[string,number,string,string]>("UPDATE engagement_triggers SET status='cancelled',decision_reason=?,updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled' RETURNING trigger_id")
+  // A plain reply leaves alone what the customer asked to be contacted about later.
+  const keepAsked=disposition.kind==='keep_cancelled'?" AND (decision_reason IS NULL OR decision_reason NOT LIKE 'reschedule:%')":'';
+  const rows=this.db.query<{trigger_id:string},[string,number,string,string]>(`UPDATE engagement_triggers SET status='cancelled',decision_reason=?,updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled'${keepAsked} RETURNING trigger_id`)
    .all(reason,now,brandId,contactId);
   return rows.map(row=>row.trigger_id);
  }

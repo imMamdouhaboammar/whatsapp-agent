@@ -105,3 +105,33 @@ describe('reply replanning: review findings', () => {
     expect(classifyReplyForPendingActions(text, NOW).kind).toBe('keep_cancelled');
   });
 });
+
+describe('reply replanning: second review round', () => {
+  it.each([
+    ['why did you stop sending me updates?'], ['stop sending me the wrong size'], ['remove my number from the invoice please'],
+    ['I never said stop messaging'], ['انتو ليه بطلوا تبعتوا']
+  ])('does not opt out on %s', (text) => {
+    expect(detectOptOut(text)).toBeNull();
+  });
+
+  it.each([['stop sending me messages'], ['please stop messaging me now'], ['remove my number from your list'], ['امسحوا رقمي من عندكم']])(
+    'still opts out on %s',
+    (text) => {
+      expect(detectOptOut(text)).not.toBeNull();
+    }
+  );
+
+  it('reads a bare "الغاء" in the scheduler as a withdrawal, not a permanent opt-out', () => {
+    expect(classifyReplyForPendingActions('الغاء', NOW)).toEqual(expect.objectContaining({ kind: 'withdraw', reason: 'cancel_keyword' }));
+    expect(classifyReplyForPendingActions('Cancel', NOW).kind).toBe('withdraw');
+    expect(isOptOutMessage('CANCEL')).toBe(true);
+  });
+
+  it.each([['no thanks, but call me tomorrow', 1], ['ما احتاجه الحين، كلمني الشهر الجاي', 30], ['call me after tomorrow', 2]])(
+    'lets an explicit ask to be contacted win: %s',
+    (text, days) => {
+      const disposition = classifyReplyForPendingActions(text, NOW);
+      expect(disposition.kind === 'reschedule' && disposition.dueAt).toBe(NOW + days * DAY);
+    }
+  );
+});
