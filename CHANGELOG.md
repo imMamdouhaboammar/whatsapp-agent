@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.9.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.8.0...v1.9.0) (2026-12-12)
+
+
+### Features
+
+* **ui:** review and approve learned-rule merges in settings ([#319](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/319)) ([#354](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/354)) ([9cf3630](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/9cf36307e82d7168bd9c897160e7f7643d8620cd))
+
+
+### Bug Fixes
+
+* **agent:** hold sales replies whose prices or discounts are not in the computed offer ([#318](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/318)) ([#350](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/350)) ([6332330](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/63323304e9c10447acb551e8df1ad0b542a1ddb7))
+* **agent:** split replies by position so bubbles never lose or change text ([#328](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/328)) ([#347](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/347)) ([7671202](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/76712028e0240648a30a3a26f2ebb1bb61ffb3aa))
+* **ai:** hold replies whose intent has no rule and tie the policy to the offered intents ([#317](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/317)) ([#353](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/353)) ([2eee68f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/2eee68f1d5f2de268bed6d920099f95e28da2686))
+* **ai:** parse every model reply through one decision contract and fail closed ([#316](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/316)) ([#349](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/349)) ([b58ae14](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/b58ae146c46c1ca1c59d950662e3064f970f3a8a))
+* **domain:** send every reaction through the send ledger ([#329](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/329)) ([#352](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/352)) ([4d14889](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4d1488957d6da440ed2bd1dc7dd2384af72005ee))
+* **learnings:** make rule compaction an owner-approved proposal ([#319](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/319)) ([#351](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/351)) ([160a5d9](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/160a5d9d0fc57df7c1ea34ed1406d417f4226f57))
+
 ## [1.8.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.7.0...v1.8.0) (2026-12-12)
 
 
