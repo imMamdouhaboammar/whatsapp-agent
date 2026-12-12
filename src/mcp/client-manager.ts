@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CircuitBreaker } from '../funnel/circuit-breaker';
-import { describeError } from '../observability/safe-log';
+import { describeError, logEvent, redactSensitiveText } from '../observability/safe-log';
 import { isRecord, isStringRecord } from './records';
 
 export type McpTransportType = 'stdio' | 'sse' | 'streamable-http' | 'http';
@@ -239,9 +239,7 @@ export class McpClientManager {
     this.log =
       options.log ??
       ((level, msg) => {
-        if (level === 'error') console.error(msg);
-        else if (level === 'warn') console.warn(msg);
-        else console.info(msg);
+        logEvent(level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'info', 'mcp_client_manager', { detail: redactSensitiveText(msg) });
       });
   }
 

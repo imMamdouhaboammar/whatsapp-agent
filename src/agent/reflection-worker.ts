@@ -73,7 +73,7 @@ export class ReflectionWorker {
     const pg = this.persistenceStore;
     if (pg && 'updateThreadActivity' in pg && typeof pg.updateThreadActivity === 'function') {
       void pg.updateThreadActivity(this.brandId, chatId, timestamp).catch((err) => {
-        console.warn('⚠️ [ReflectionWorker] Postgres thread activity update failed:', describeError(err));
+        logEvent('warn', 'reflection_thread_activity_failed', { error: describeError(err) });
       });
     }
 
@@ -101,7 +101,7 @@ export class ReflectionWorker {
     list.push(feedback);
     // WA-018: bound the durable backlog; the oldest entry is dropped loudly, never silently.
     if (list.length > ReflectionWorker.MAX_PENDING_FEEDBACK_PER_CHAT) {
-      console.warn('⚠️ [ReflectionWorker] Feedback backlog full for a chat; dropping oldest entry');
+      logEvent('warn', 'reflection_feedback_backlog_full');
       list.splice(0, list.length - ReflectionWorker.MAX_PENDING_FEEDBACK_PER_CHAT);
     }
     this.pendingFeedback.set(feedback.chatId, list);
@@ -112,7 +112,7 @@ export class ReflectionWorker {
     const pg = this.persistenceStore;
     if (pg && 'recordModerationFeedback' in pg && typeof pg.recordModerationFeedback === 'function') {
       void pg.recordModerationFeedback({ ...feedback, brandId: this.brandId }).catch((err) => {
-        console.warn('⚠️ [ReflectionWorker] Postgres moderation feedback save failed:', describeError(err));
+        logEvent('warn', 'reflection_feedback_save_failed', { error: describeError(err) });
       });
     }
   }
@@ -124,7 +124,7 @@ export class ReflectionWorker {
     // WA-018: single-flight. A tick that arrives while a sweep is still running skips
     // instead of stacking overlapping evaluations and contending for the model.
     if (this.inFlightSweep) {
-      console.warn('⚠️ [ReflectionWorker] Sweep skipped: previous sweep still in flight');
+      logEvent('warn', 'reflection_sweep_skipped', { reason: 'in_flight' });
       return { evaluatedCount: 0, results: [] };
     }
     this.inFlightSweep = this.sweepColdThreadsInner();
@@ -150,7 +150,7 @@ export class ReflectionWorker {
           }
         }
       } catch (err: unknown) {
-        console.warn('⚠️ [ReflectionWorker] Failed to query cold threads from Postgres:', describeError(err));
+        logEvent('warn', 'reflection_cold_threads_failed', { error: describeError(err) });
       }
     }
 
@@ -249,7 +249,7 @@ export class ReflectionWorker {
             feedback = [...feedback, ...pgFeedback];
           }
         } catch (err) {
-          console.warn('⚠️ [ReflectionWorker] getUnreflectedFeedback failed:', describeError(err));
+          logEvent('warn', 'reflection_feedback_query_failed', { error: describeError(err) });
         }
       }
 
@@ -304,17 +304,17 @@ export class ReflectionWorker {
             createdAt: Date.now()
           });
         } catch (err) {
-          console.warn('⚠️ [ReflectionWorker] Postgres saveReflectionRun failed:', describeError(err));
+          logEvent('warn', 'reflection_run_save_failed', { error: describeError(err) });
         }
 
         if ('markFeedbackReflected' in pg && typeof pg.markFeedbackReflected === 'function') {
           await pg.markFeedbackReflected(chatId, this.brandId).catch((err) => {
-            console.warn('⚠️ [ReflectionWorker] markFeedbackReflected failed:', describeError(err));
+            logEvent('warn', 'reflection_feedback_mark_failed', { error: describeError(err) });
           });
         }
         if ('markThreadReflected' in pg && typeof pg.markThreadReflected === 'function') {
           await pg.markThreadReflected(this.brandId, chatId, record.lastReflectedAt).catch((err) => {
-            console.warn('⚠️ [ReflectionWorker] markThreadReflected failed:', describeError(err));
+            logEvent('warn', 'reflection_thread_mark_failed', { error: describeError(err) });
           });
         }
       }
@@ -360,7 +360,7 @@ export class ReflectionWorker {
           return undefined;
         })
         .catch((err) => {
-          console.warn('⚠️ [ReflectionWorker] Periodic sweep error:', describeError(err));
+          logEvent('warn', 'reflection_sweep_failed', { error: describeError(err) });
           if (this.loopActive) {
             this.scheduleNextSweep(this.errorRecoveryMs);
           }
@@ -402,7 +402,7 @@ export class ReflectionWorker {
     }
     if (this.inFlightSweep) {
       await this.inFlightSweep.catch((err) => {
-        console.warn('⚠️ [ReflectionWorker] In-flight sweep failed during shutdown:', describeError(err));
+        logEvent('warn', 'reflection_sweep_failed', { during: 'shutdown', error: describeError(err) });
       });
     }
   }

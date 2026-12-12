@@ -129,7 +129,7 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     try {
       await client.start(undefined, { refresh: true });
       expect(end).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith('[WhatsApp] Error during socket listener cleanup:', failure);
+      expect(warn).toHaveBeenCalledWith(JSON.stringify({ error: 'Error', level: 'warn', event: 'whatsapp_socket_cleanup_failed' }));
       expect(sockets).toHaveLength(1);
       expect(client.getState().state).toBe('failed');
       expect(client.getState().error).toContain('uncertain');
@@ -150,7 +150,7 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     try {
       await client.disconnect();
       expect(end).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith('[WhatsApp] Error during socket disconnect:', failure);
+      expect(warn).toHaveBeenCalledWith(JSON.stringify({ error: 'Error', level: 'warn', event: 'whatsapp_socket_disconnect_failed' }));
       expect(client.getState().state).toBe('failed');
       expect(client.getState().error).toContain('uncertain');
       await client.start();
@@ -292,10 +292,10 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
     if (!socket) throw new Error('Expected initial socket');
     const callbacks = socket.ev.snapshot('creds.update');
     expect(callbacks).toHaveLength(1);
-    const warn = spyOn(console, 'warn');
+    const logged = spyOn(console, 'error');
     try {
       await socket.ev.emit('creds.update', {});
-      expect(warn).toHaveBeenCalledWith('[WhatsApp] Failed to save credentials:', failure);
+      expect(logged).toHaveBeenCalledWith(JSON.stringify({ error: 'Error', level: 'error', event: 'whatsapp_credentials_save_failed' }));
       expect(saves).toBe(1);
       await client.disconnect();
       for (const callback of callbacks) await callback({});
@@ -303,7 +303,7 @@ describe('WA-013 serialized lifecycle with generation fencing', () => {
       expect(client.getState().state).toBe('failed');
       expect(client.getState().error).toContain('credential writes are uncertain');
     } finally {
-      warn.mockRestore();
+      logged.mockRestore();
     }
   });
 

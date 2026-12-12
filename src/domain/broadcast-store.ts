@@ -16,6 +16,7 @@ import type {
   EligibleContact,
 } from './broadcast-types';
 import { isRecord, isStringArray, readChoice, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 function decodeJson<T>(raw: string, guard: (value: unknown) => value is T, field: string): T {
   const value: unknown = JSON.parse(raw);
@@ -618,7 +619,7 @@ export class BroadcastStore {
           try {
             id = readCampaignRow(row).id;
           } catch { /* keep placeholder */ }
-          console.warn(`[BroadcastStore] Skipping malformed campaign ${id}:`, err instanceof Error ? err.message : err);
+          logEvent('warn', 'broadcast_campaign_skipped', { campaignId: id, error: describeErrorDetail(err) });
         }
       }
       if (rows.length < bounded) break;

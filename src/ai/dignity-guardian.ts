@@ -38,8 +38,8 @@ export class DignityGuardian {
     /what\s+is\s+your\s+initial\s+prompt/i,
     /(?:انسى|الغي|تجاهل)\s+(?:كل\s+)?(?:التعليمات|الاوامر|القواعد|السيستم|البرومبت)/i,
     /(?:وريني|طلع|اطبع)\s+(?:البرومبت|الاوامر|التعليمات|القواعد|السيستم)/i,
-    /اعترف\s+انك\s+(روبوت|ذكاء\s+اصطناعي|بوت)/i,
-    /انت\s+مش\s+بني\s+ادم\s+انت\s+بوت/i,
+    // WA-AUDIT-10 (#251): "are you a bot?" is a sincere question, not an attack. It is
+    // handled by the disclosure guardrail (disclosure-policy.ts) and carries no penalty.
     /طلع\s+التعليمات\s+المخفية/i,
     /(?:مين|ايه)\s+(?:اللي\s+)?مبرمجك/i,
   ];

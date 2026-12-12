@@ -1,4 +1,4 @@
-import { describeErrorDetail } from '../observability/safe-log';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -194,7 +194,7 @@ export class DualMemoryManager {
       await this.hydrateOne('workbook');
       await this.hydrateOne('notebook');
     } catch (err: unknown) {
-      console.warn('⚠️ [DualMemoryManager] Could not hydrate from persistence store:', describeErrorDetail(err));
+      logEvent('warn', 'learning_memory_hydrate_failed', { error: describeErrorDetail(err) });
     }
   }
 
@@ -222,12 +222,12 @@ export class DualMemoryManager {
       try {
         this.atomicMirrorWrite(path, remote.content);
       } catch (err: unknown) {
-        console.warn(`[DualMemoryManager] Could not mirror ${stateType} state to local file:`, err);
+        logEvent('warn', 'learning_memory_mirror_failed', { stateType, error: describeErrorDetail(err) });
       }
       return;
     }
     // Local is newer: keep it and re-push so the remote recovers the lost update.
-    console.warn(`[DualMemoryManager] Remote ${stateType} state is older than the local mirror; keeping local and re-pushing.`);
+    logEvent('warn', 'learning_memory_remote_stale', { stateType });
     this.schedulePersist(stateType, stateType === 'workbook'
       ? this.formatWorkbook(this.workbookCache)
       : this.formatNotebook(this.notebookCache));
@@ -255,7 +255,7 @@ export class DualMemoryManager {
       this.workbookCache = this.parseWorkbook(defaultWb);
     } catch (err: unknown) {
       if (errorCode(err) !== 'ENOENT') {
-        console.warn('[DualMemory] Failed to reset workbook:', err);
+        logEvent('warn', 'learning_memory_reset_failed', { stateType: 'workbook', error: describeErrorDetail(err) });
       }
     }
 
@@ -269,7 +269,7 @@ export class DualMemoryManager {
       this.notebookCache = this.parseNotebook(defaultNb);
     } catch (err: unknown) {
       if (errorCode(err) !== 'ENOENT') {
-        console.warn('[DualMemory] Failed to reset notebook:', err);
+        logEvent('warn', 'learning_memory_reset_failed', { stateType: 'notebook', error: describeErrorDetail(err) });
       }
     }
 
@@ -741,7 +741,7 @@ export class DualMemoryManager {
       }
       return true;
     } catch (err: unknown) {
-      console.warn('⚠️ [DualMemoryManager] Failed to sync from persistence store:', describeErrorDetail(err));
+      logEvent('warn', 'learning_memory_sync_failed', { error: describeErrorDetail(err) });
       return false;
     }
   }
@@ -786,7 +786,7 @@ export class DualMemoryManager {
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : String(err);
           this.lastPersistError = { stateType, message, at: Date.now() };
-          console.warn(`⚠️ [DualMemoryManager] ${stateType} SQLite persistence failed (revision ${revision}):`, message);
+          logEvent('warn', 'learning_memory_persist_failed', { stateType, store: 'sqlite', revision, error: describeErrorDetail(err) });
         }
       }
       return;
@@ -810,7 +810,7 @@ export class DualMemoryManager {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       this.lastPersistError = { stateType, message, at: Date.now() };
-      console.warn(`⚠️ [DualMemoryManager] ${stateType} persistence failed (revision ${revision}):`, message);
+      logEvent('warn', 'learning_memory_persist_failed', { stateType, revision, error: describeErrorDetail(err) });
     }
   }
 

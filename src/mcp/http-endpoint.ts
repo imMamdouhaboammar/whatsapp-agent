@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Context, Hono } from 'hono';
 import { createWhatsAppMcpServer, type WhatsAppMcpServerDeps } from './server';
 import type { McpToolTransport } from './tool-registry';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const FALLBACK_TRANSPORT: McpToolTransport = {
   getState: () => ({ state: 'disconnected', updatedAt: Date.now() }),
@@ -33,7 +34,7 @@ export function createMcpHttpHandler(deps: Omit<McpHttpRouteDeps, 'isAuthorized'
       return await transport.handleRequest(request);
     } finally {
       await server.close().catch((err: unknown) => {
-        console.warn('[MCP HTTP] server.close() failed:', err instanceof Error ? err.message : String(err));
+        logEvent('warn', 'mcp_http_close_failed', { error: describeErrorDetail(err) });
       });
     }
   };
