@@ -229,8 +229,11 @@ function restore(options: string[]) {
     return;
   }
   const dataDir = resolveDataDir();
-  const { files, manifest } = restoreBackup({ archiveDir, dataDir, supportedVersions: supportedSchemaVersions() });
+  const { files, manifest, uncheckedStores } = restoreBackup({ archiveDir, dataDir, supportedVersions: supportedSchemaVersions });
   console.log(`Restored ${files} files from a ${manifest.appVersion} backup into ${dataDir}`);
+  if (uncheckedStores.length > 0) {
+    console.log(`Not checked before restore (opened on first use, checked then): ${uncheckedStores.join(', ')}`);
+  }
   if (!manifest.includesSession) console.log('The backup had no WhatsApp session; pair the number again with: bun run cli pair');
 }
 

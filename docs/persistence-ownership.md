@@ -65,13 +65,19 @@ transaction stays out), the `learning` and `assistant-config` folders, the state
 WhatsApp session unless `--no-session` is given. The session's ownership lease
 (`session/.wa-session-owner`) is never copied. `manifest.json` lists every file with its size, its
 SHA-256 and, for a database, the schema version of each store inside it. The folder and its files are
-readable by this user only, because the session keys let whoever has them use the number.
+readable by this user only, because the session keys let whoever has them use the number. A folder
+that changes while it is copied (Baileys rotating keys) is copied again until one pass sees no change,
+so the session files in a backup come from one moment. A backup that fails leaves nothing behind.
 
-`bun run cli restore <folder>` checks every checksum, refuses an archive whose schema is newer than
-this build (compared with the versions a fresh runtime writes), refuses a data directory that
-already holds data, and holds the session lease while it copies, so a running agent cannot write
-credentials in between. Paths in the manifest must be registered data files under the data
-directory; anything else is refused.
+`bun run cli restore <folder>` checks every checksum, refuses a data directory that already holds
+data (SQLite `-wal`, `-shm` and `-journal` files count), then refuses an archive whose schema is newer
+than this build. The versions come from the archived files themselves, compared with what a fresh
+runtime writes; that runtime starts in a child process with no `.env`, MCP config or transport
+settings. Stores the fresh runtime does not open are listed as not checked, and their own migrations
+check them on first open. Restore holds the session lease while it copies, never overwrites a file
+that appears in the meantime, and removes what it copied if it fails, so it can be run again. Paths
+in the manifest must be registered data files under the data directory, each store listed once;
+anything else is refused.
 
 ## Schema versions
 

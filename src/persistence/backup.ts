@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -8,7 +9,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
@@ -130,6 +130,38 @@ function privateFile(path: string): void {
   chmodSync(path, 0o600);
 }
 
+/** Tries to get one unchanged pass over a folder the app keeps rewriting, such as the session keys. */
+const DIRECTORY_COPY_ATTEMPTS = 3;
+
+/** Size and change time of every file under a folder, to tell whether it changed during a copy. */
+function folderState(root: string, skip: string | undefined): string {
+  return filesUnder(root, skip)
+    .map((file) => {
+      try {
+        const { size, mtimeMs, ctimeMs } = lstatSync(join(root, file));
+        return `${file}:${size}:${mtimeMs}:${ctimeMs}`;
+      } catch (error) {
+        if (isMissing(error)) return `${file}:gone`;
+        throw error;
+      }
+    })
+    .join('\n');
+}
+
+/**
+ * Copies a folder until one pass sees no file change. Baileys rewrites `creds.json` and the key
+ * files together, so a pass that caught a rotation half done is copied again; the files a backup
+ * keeps then come from one moment, and the restored session decrypts.
+ */
+function copyStableDirectory(root: string, skip: string | undefined, copyFile: (file: string) => BackupEntry | undefined): BackupEntry[] {
+  for (let attempt = 1; attempt <= DIRECTORY_COPY_ATTEMPTS; attempt += 1) {
+    const before = folderState(root, skip);
+    const copied = filesUnder(root, skip).flatMap((file) => copyFile(file) ?? []);
+    if (folderState(root, skip) === before) return copied;
+  }
+  throw new Error(`${root} kept changing while it was copied; run the backup again`);
+}
+
 /**
  * Snapshots `dataDir` into `outDir`, which must be new or empty. The archive holds the session
  * keys unless `includeSession` is false, so it is written readable by this user only.
@@ -143,12 +175,19 @@ export function createBackup(options: {
   /** Test hook: runs before each non-SQLite file is copied. */
   beforeCopy?: (path: string) => void;
 }): BackupManifest {
-  if (!isEmptyDirectory(options.outDir)) throw new Error(`The backup folder ${options.outDir} is not empty`);
+  const { outDir } = options;
+  if (!isEmptyDirectory(outDir)) throw new Error(`The backup folder ${outDir} is not empty`);
+  const premade = existsSync(outDir);
   try {
     return writeBackup(options);
   } catch (error) {
     // Everything in the folder is this backup's own: it was empty or missing when the backup began.
-    rmSync(options.outDir, { recursive: true, force: true });
+    // A folder the user made (a mount point, say) stays; only what the backup wrote goes.
+    if (premade) {
+      for (const name of readdirSync(outDir)) rmSync(join(outDir, name), { recursive: true, force: true });
+    } else {
+      rmSync(outDir, { recursive: true, force: true });
+    }
     throw error;
   }
 }
@@ -161,13 +200,17 @@ function writeBackup(options: Parameters<typeof createBackup>[0]): BackupManifes
   chmodSync(join(outDir, DATA_ROOT), 0o700);
   const entries: BackupEntry[] = [];
 
-  const add = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => boolean | void): void => {
+  const copy = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => boolean | void): BackupEntry | undefined => {
     const archivePath = toArchivePath(relativeToData);
     const target = join(outDir, archivePath);
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    if (write(target) === false) return;
+    if (write(target) === false) return undefined;
     privateFile(target);
-    entries.push({ path: archivePath, kind, bytes: lstatSync(target).size, sha256: sha256(target) });
+    return { path: archivePath, kind, bytes: lstatSync(target).size, sha256: sha256(target) };
+  };
+  const add = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => boolean | void): void => {
+    const entry = copy(kind, relativeToData, write);
+    if (entry) entries.push(entry);
   };
 
   for (const id of DATA_FILE_IDS) {
@@ -187,9 +230,8 @@ function writeBackup(options: Parameters<typeof createBackup>[0]): BackupManifes
   for (const [key, { dir }] of Object.entries(DATA_DIRECTORIES)) {
     if (key === 'session' && !includeSession) continue;
     const root = join(dataDir, dir);
-    for (const file of filesUnder(root, key === 'session' ? SESSION_GUARD : undefined)) {
-      add('directory', join(dir, file), (target) => copyLiveFile(join(root, file), target, beforeCopy));
-    }
+    const skip = key === 'session' ? SESSION_GUARD : undefined;
+    entries.push(...copyStableDirectory(root, skip, (file) => copy('directory', join(dir, file), (target) => copyLiveFile(join(root, file), target, beforeCopy))));
   }
 
   for (const { file } of Object.values(STATE_FILES)) {
@@ -267,8 +309,14 @@ export function verifyBackup(archiveDir: string): BackupManifest {
     }
     return { path: item.path, kind: item.kind, bytes: Number(item.bytes), sha256: item.sha256, stores: parseStores(item.stores) };
   });
+  const stores = new Set<string>();
   for (const entry of entries) {
-    restorePath(entry);
+    const inside = restorePath(entry);
+    if (entry.kind === 'database') {
+      const id = registeredDataFile(inside) ?? inside;
+      if (stores.has(id)) throw new Error(`The backup lists the ${id} data more than once`);
+      stores.add(id);
+    }
     const file = join(archiveDir, entry.path);
     if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error(`The backup is missing ${entry.path}`);
     if (sha256(file) !== entry.sha256) throw new Error(`The checksum of ${entry.path} does not match the manifest`);
@@ -302,63 +350,82 @@ function occupiedBy(dataDir: string): string | undefined {
   return undefined;
 }
 
-/**
- * Restores a verified archive into an empty data directory. It refuses an archive whose schema is
- * newer than this build (`supportedVersions`: what this build writes), and holds the session lease
- * while it writes, so a running agent cannot write credentials in between.
- */
-/** The schema versions read from the archived database files themselves; an unreadable one is refused. */
-function archivedVersions(archiveDir: string): SchemaVersion[] {
-  return collectSchemaStatus(join(archiveDir, DATA_ROOT)).flatMap(({ file, stores, error }) => {
-    if (error) throw new Error(`The backup's ${file} could not be read: ${error}`);
-    return stores;
-  });
+/** The schema versions read from the archived database files the manifest lists; an unreadable one is refused. */
+function archivedVersions(archiveDir: string, manifest: BackupManifest): SchemaVersion[] {
+  const listed = new Set(manifest.entries.filter((entry) => entry.kind === 'database').map((entry) => entry.path));
+  return collectSchemaStatus(join(archiveDir, DATA_ROOT))
+    .filter(({ file }) => listed.has(toArchivePath(file)))
+    .flatMap(({ file, stores, error }) => {
+      if (error) throw new Error(`The backup's ${file} could not be read: ${error}`);
+      return stores;
+    });
 }
 
+function alreadyExists(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'EEXIST';
+}
+
+/**
+ * Restores a verified archive into an empty data directory. It refuses an archive whose schema is
+ * newer than this build, and holds the session lease while it writes, so an agent cannot connect
+ * and write credentials in between. `supportedVersions` (what this build writes) is asked only once
+ * the archive and the directory pass the cheap checks, since it starts a probe runtime. Stores this
+ * build did not report come back in `uncheckedStores`: their own migrations check them on first open.
+ */
 export function restoreBackup(options: {
   archiveDir: string;
   dataDir: string;
-  supportedVersions: readonly SchemaVersion[];
+  supportedVersions: () => readonly SchemaVersion[];
   /** Test hook: runs before each file is copied into the data directory. */
   beforeCopy?: (path: string) => void;
-}): { files: number; manifest: BackupManifest } {
+}): { files: number; manifest: BackupManifest; uncheckedStores: string[] } {
   const { archiveDir, dataDir } = options;
   const manifest = verifyBackup(archiveDir);
-  const supported = new Map(options.supportedVersions.map(({ store, version }) => [store, version]));
-  for (const { store, version } of archivedVersions(archiveDir)) {
+  const refuseOccupied = (): void => {
+    const occupied = occupiedBy(dataDir);
+    if (occupied) throw new Error(`The data directory ${dataDir} is not empty (${occupied}); restore into an empty one`);
+  };
+  refuseOccupied();
+
+  const supported = new Map(options.supportedVersions().map(({ store, version }) => [store, version]));
+  const uncheckedStores: string[] = [];
+  for (const { store, version } of archivedVersions(archiveDir, manifest)) {
     const latest = supported.get(store);
-    if (latest !== undefined && version > latest) {
+    if (latest === undefined) {
+      uncheckedStores.push(store);
+    } else if (version > latest) {
       throw new Error(
         `The backup's ${store} data is at schema version ${version}, newer than this app supports (${latest}). Update the app before restoring it.`
       );
     }
   }
 
-  const refuseOccupied = (): void => {
-    const occupied = occupiedBy(dataDir);
-    if (occupied) throw new Error(`The data directory ${dataDir} is not empty (${occupied}); restore into an empty one`);
-  };
-  refuseOccupied();
   mkdirSync(dataDir, { recursive: true });
   const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
   const written: string[] = [];
   try {
-    // Checked again under the lease, so nothing can land in the directory between the check and the copy.
     refuseOccupied();
     for (const entry of manifest.entries) {
       const target = join(dataDir, restorePath(entry));
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      options.beforeCopy?.(target);
-      copyFileSync(join(archiveDir, entry.path), target);
+      try {
+        options.beforeCopy?.(target);
+        // An agent can open a store before it takes the session lease; a file that appeared since the
+        // check fails the restore instead of being overwritten under the agent.
+        copyFileSync(join(archiveDir, entry.path), target, constants.COPYFILE_EXCL);
+      } catch (error) {
+        if (!alreadyExists(error)) rmSync(target, { force: true });
+        throw error;
+      }
       written.push(target);
       if (entry.path.startsWith(SESSION_PREFIX)) privateFile(target);
     }
   } catch (error) {
     // Leave the directory as empty as it was, so the restore can be run again.
-    for (const path of written) unlinkSync(path);
+    for (const path of written) rmSync(path, { force: true });
     throw error;
   } finally {
     ownership.release();
   }
-  return { files: manifest.entries.length, manifest };
+  return { files: manifest.entries.length, manifest, uncheckedStores: [...new Set(uncheckedStores)].toSorted() };
 }

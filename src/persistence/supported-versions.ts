@@ -7,6 +7,9 @@ import type { SchemaVersion } from './sqlite/migrations';
 /** The only settings the probe runtime sees: enough to run Bun, nothing that reaches a database, an MCP server or WhatsApp. */
 const PROBE_SETTINGS = ['PATH', 'HOME', 'TMPDIR'] as const;
 
+/** A fresh runtime starts and stops in well under a second; past this the probe is stuck. */
+const PROBE_TIMEOUT_MS = 60_000;
+
 /** #249: the environment for the schema probe, built from an allowlist so live settings never reach it. */
 export function probeEnvironment(dataDir: string, env: Record<string, string | undefined> = process.env): Record<string, string> {
   const probe: Record<string, string> = {};
@@ -41,9 +44,17 @@ export function supportedSchemaVersions(): SchemaVersion[] {
   try {
     const probe = Bun.spawnSync([process.execPath, import.meta.path], {
       env: probeEnvironment(dataDir),
+      // Away from the operator's checkout, so Bun loads no .env and the MCP manager finds no config.
+      cwd: dataDir,
+      timeout: PROBE_TIMEOUT_MS,
       stdout: 'ignore',
       stderr: 'pipe',
     });
+    if (probe.exitCode === null) {
+      throw new Error(
+        `Could not read the schema versions this app supports: the probe runtime was stopped (${String(probe.signalCode)}), usually after ${PROBE_TIMEOUT_MS / 1000}s`
+      );
+    }
     if (probe.exitCode !== 0) {
       throw new Error(`Could not read the schema versions this app supports: ${probe.stderr.toString().trim()}`);
     }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/domain/memory-store';
@@ -68,7 +68,7 @@ describe('backup and restore (#249)', () => {
     expect(manifest.entries.find((entry) => entry.path === 'data/fable_whatsapp.db')?.stores?.length).toBeGreaterThan(0);
 
     const target = scratch('backup-dst-');
-    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) });
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
 
     const memory = new MemoryStore({ dataDir: target });
     expect(memory.getMessages(CHAT, 50)).toHaveLength(5);
@@ -120,7 +120,7 @@ describe('backup and restore (#249)', () => {
     createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
     writeFileSync(join(archive, 'data', 'learning', 'workbook.md'), '- قاعدة مختلفة');
     expect(() => verifyBackup(archive)).toThrow(/checksum/i);
-    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-tamper-dst-'), supportedVersions: supported(source) })).toThrow(/checksum/i);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-tamper-dst-'), supportedVersions: () => supported(source) })).toThrow(/checksum/i);
   });
 
   it('refuses an archive from a newer schema version', () => {
@@ -130,7 +130,7 @@ describe('backup and restore (#249)', () => {
     createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
     const older = supported(source).map(({ store, version }) => ({ store, version: store === 'followups' ? version - 1 : version }));
     const target = scratch('backup-newer-dst-');
-    expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: older })).toThrow(/followups.*newer/i);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => older })).toThrow(/followups.*newer/i);
     expect(existsSync(join(target, 'fable_whatsapp.db'))).toBe(false);
   });
 
@@ -139,7 +139,7 @@ describe('backup and restore (#249)', () => {
     seed(source);
     const archive = join(scratch('backup-occupied-out-'), 'archive');
     createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
-    expect(() => restoreBackup({ archiveDir: archive, dataDir: source, supportedVersions: supported(source) })).toThrow(/not empty/i);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: source, supportedVersions: () => supported(source) })).toThrow(/not empty/i);
   });
 
   it('refuses to restore while a running agent owns the session', () => {
@@ -150,7 +150,7 @@ describe('backup and restore (#249)', () => {
     const target = scratch('backup-owned-dst-');
     const owner = SessionOwnership.acquire(join(target, 'session'));
     try {
-      expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) })).toThrow(/already owned/i);
+      expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) })).toThrow(/already owned/i);
     } finally {
       owner.release();
     }
@@ -198,7 +198,7 @@ describe('backup and restore: review findings (#249)', () => {
     createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
     const target = scratch('backup-wal-dst-');
     writeFileSync(join(target, 'fable_whatsapp.db-wal'), 'stale');
-    expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) })).toThrow(/not empty/i);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) })).toThrow(/not empty/i);
   });
 
   it('skips a session file that disappears during the copy and leaves temporary files out', () => {
@@ -224,7 +224,7 @@ describe('backup and restore: review findings (#249)', () => {
     createBackup({
       dataDir: source, outDir: archive, appVersion: '1.10.0',
       beforeCopy: (path) => {
-        if (path !== creds) return;
+        if (path !== creds || writes === 2) return;
         writes += 1;
         writeFileSync(creds, writes === 1 ? '{"me":' : '{"me":{"id":"201000000002"}}');
       }
@@ -256,7 +256,7 @@ describe('backup and restore: review findings (#249)', () => {
     }
     writeFileSync(manifestPath, JSON.stringify(raw));
     const older = supported(source).map(({ store, version }) => ({ store, version: store === 'followups' ? version - 1 : version }));
-    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-manifest-dst-'), supportedVersions: older })).toThrow(/followups.*newer/i);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-manifest-dst-'), supportedVersions: () => older })).toThrow(/followups.*newer/i);
   });
 
   it('removes what it copied when a restore fails halfway', () => {
@@ -266,11 +266,11 @@ describe('backup and restore: review findings (#249)', () => {
     createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
     const target = scratch('backup-half-dst-');
     expect(() => restoreBackup({
-      archiveDir: archive, dataDir: target, supportedVersions: supported(source),
+      archiveDir: archive, dataDir: target, supportedVersions: () => supported(source),
       beforeCopy: (path) => { if (path.endsWith('workbook.md')) throw new Error('disk full'); }
     })).toThrow(/disk full/);
     expect(existsSync(join(target, 'fable_whatsapp.db'))).toBe(false);
-    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) });
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
     expect(existsSync(join(target, 'fable_whatsapp.db'))).toBe(true);
   });
 
@@ -285,5 +285,126 @@ describe('backup and restore: review findings (#249)', () => {
       DATA_DIR: '/srv/live-data',
     });
     expect(env).toEqual({ PATH: '/usr/bin', HOME: '/home/owner', TMPDIR: '/tmp', DATA_DIR: '/tmp/probe-data' });
+  });
+});
+
+function archiveOf(prefix: string): { source: string; archive: string } {
+  const source = scratch(`${prefix}-`);
+  seed(source);
+  const archive = join(scratch(`${prefix}-out-`), 'archive');
+  createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
+  return { source, archive };
+}
+
+function manifestEntries(archive: string): { raw: unknown; entries: unknown[] } {
+  const raw: unknown = JSON.parse(readFileSync(join(archive, 'manifest.json'), 'utf8'));
+  const entries: unknown = typeof raw === 'object' && raw !== null ? Reflect.get(raw, 'entries') : undefined;
+  return { raw, entries: Array.isArray(entries) ? entries : [] };
+}
+
+function sha(path: string): string {
+  return new Bun.CryptoHasher('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function unexpectedProbe(): never {
+  throw new Error('the schema probe ran');
+}
+
+describe('backup and restore: second review (#249)', () => {
+  it('never overwrites a file that appears in the data directory during the restore', () => {
+    const { source, archive } = archiveOf('backup-race');
+    const target = scratch('backup-race-dst-');
+    const agentFile = join(target, 'fable_whatsapp.db');
+    expect(() => restoreBackup({
+      archiveDir: archive, dataDir: target, supportedVersions: () => supported(source),
+      beforeCopy: (path) => { if (path === agentFile) writeFileSync(agentFile, 'opened by an agent'); }
+    })).toThrow(/exists/i);
+    expect(readFileSync(agentFile, 'utf8')).toBe('opened by an agent');
+  });
+
+  it('removes a half-copied file, so the restore can run again', () => {
+    const { source, archive } = archiveOf('backup-partial');
+    const target = scratch('backup-partial-dst-');
+    const db = join(target, 'fable_whatsapp.db');
+    expect(() => restoreBackup({
+      archiveDir: archive, dataDir: target, supportedVersions: () => supported(source),
+      beforeCopy: (path) => {
+        if (path !== db) return;
+        writeFileSync(db, 'half');
+        throw new Error('no space left on device');
+      }
+    })).toThrow(/no space/);
+    expect(existsSync(db)).toBe(false);
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
+    expect(existsSync(db)).toBe(true);
+  });
+
+  it('copies the session folder again when a key file changes while it is being copied', () => {
+    const source = scratch('backup-session-');
+    seed(source);
+    const keyFile = join(source, 'session', 'app-state-sync-key-1.json');
+    writeFileSync(keyFile, JSON.stringify({ key: 'old' }));
+    let rotated = false;
+    const archive = join(scratch('backup-session-out-'), 'archive');
+    createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => {
+        if (rotated || !path.endsWith('creds.json')) return;
+        rotated = true;
+        writeFileSync(keyFile, JSON.stringify({ key: 'rotated-key' }));
+      }
+    });
+    expect(JSON.parse(readFileSync(join(archive, 'data', 'session', 'app-state-sync-key-1.json'), 'utf8'))).toEqual({ key: 'rotated-key' });
+    expect(() => verifyBackup(archive)).not.toThrow();
+  });
+
+  it('lists the stores whose version this build could not check', () => {
+    const { source, archive } = archiveOf('backup-unchecked');
+    const known = supported(source).filter(({ store }) => store !== 'followups');
+    const result = restoreBackup({ archiveDir: archive, dataDir: scratch('backup-unchecked-dst-'), supportedVersions: () => known });
+    expect(result.uncheckedStores).toContain('followups');
+  });
+
+  it('keeps a backup folder the user made when the backup fails', () => {
+    const source = scratch('backup-premade-');
+    seed(source);
+    const outDir = scratch('backup-premade-out-');
+    expect(() => createBackup({
+      dataDir: source, outDir, appVersion: '1.10.0',
+      beforeCopy: (path) => { if (path.endsWith('workbook.md')) throw new Error('disk full'); }
+    })).toThrow(/disk full/);
+    expect(existsSync(outDir)).toBe(true);
+    expect(readdirSync(outDir)).toEqual([]);
+  });
+
+  it('refuses a manifest that lists one store under both its current and its old file name', () => {
+    const { archive } = archiveOf('backup-dup');
+    const knowledge = join(archive, 'data', 'agent-knowledge.sqlite');
+    new Database(knowledge).close();
+    const copy = join(archive, 'data', 'brand-knowledge.sqlite');
+    writeFileSync(copy, readFileSync(knowledge));
+    const { raw, entries } = manifestEntries(archive);
+    entries.push(
+      { path: 'data/agent-knowledge.sqlite', kind: 'database', bytes: statSync(knowledge).size, sha256: sha(knowledge) },
+      { path: 'data/brand-knowledge.sqlite', kind: 'database', bytes: statSync(copy).size, sha256: sha(copy) },
+    );
+    writeFileSync(join(archive, 'manifest.json'), JSON.stringify(raw));
+    expect(() => verifyBackup(archive)).toThrow(/more than once/i);
+  });
+
+  it('runs the schema probe only after the cheap checks pass', () => {
+    const { archive } = archiveOf('backup-lazy');
+    expect(() => restoreBackup({ archiveDir: join(archive, 'missing'), dataDir: scratch('backup-lazy-dst-'), supportedVersions: unexpectedProbe })).toThrow(/manifest/);
+    const occupied = scratch('backup-lazy-occupied-');
+    seed(occupied);
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: occupied, supportedVersions: unexpectedProbe })).toThrow(/not empty/);
+  });
+
+  it('ignores a database file that is in the archive folder but not in the manifest', () => {
+    const { source, archive } = archiveOf('backup-unlisted');
+    writeFileSync(join(archive, 'data', 'rsi-ledger.sqlite'), 'not a database');
+    const target = scratch('backup-unlisted-dst-');
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: () => supported(source) });
+    expect(existsSync(join(target, 'rsi-ledger.sqlite'))).toBe(false);
   });
 });
