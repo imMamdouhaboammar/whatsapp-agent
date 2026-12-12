@@ -202,11 +202,11 @@ describe('CEO Executive Command Handler', () => {
       publishSse: () => {},
     });
 
-    // 1. Tracked employee sends an inbound reply -> forwarded to CEO, returns null so normal reply proceeds
+    // 1. Tracked employee sends an inbound reply -> forwarded to CEO; the customer lanes stay out of it
     const firstEmployeeMsg = employeeMessages[0];
     if (!firstEmployeeMsg) throw new Error('Expected employee message');
     const forwardResult = await handler.tryHandle(firstEmployeeMsg);
-    expect(forwardResult).toBeNull();
+    expect(forwardResult?.decision).toMatchObject({ action: 'ignore', intent: 'executive_employee_reply' });
     expect(sent.length).toBe(1);
     expect(sent[0]?.chatId).toBe(ceoChatId);
     expect(sent[0]?.text).toContain('والله تعبان');

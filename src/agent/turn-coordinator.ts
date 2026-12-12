@@ -117,7 +117,7 @@ export class AgentTurnCoordinator {
     return { decision, draftCreated, shouldSendImmediately: false };
   }
   private async process(message:ChatMessage):Promise<DecisionResult>{
-    if (this.deps.ceoCommand && !message.isFromMe && (message.type === 'text' || message.type === 'audio') && message.text.trim()) {
+    if (this.deps.ceoCommand && !message.isFromMe) {
       try {
         const ceoDecision = await this.deps.ceoCommand.tryHandle(message);
         if (ceoDecision) return ceoDecision;
