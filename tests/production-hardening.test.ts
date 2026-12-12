@@ -22,6 +22,7 @@ import evaluationSuite from "../fixtures/reply-evaluation/cases-v1.json";
 import approvedEvaluation from "../fixtures/reply-evaluation/synthetic-reference-v1.json";
 import candidateEvaluation from "../fixtures/reply-evaluation/candidate-demo.json";
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 describe('Production Hardening & Reliability Regressions', () => {
   it("rejects a malformed offline evaluation policy before replay", async () => {
@@ -124,7 +125,7 @@ describe('Production Hardening & Reliability Regressions', () => {
   });
 
   it('ReflectionEngine > gates global workbook rules behind explicit human moderation feedback', async () => {
-    const testDir = `./data/test_learning_${Date.now()}`;
+    const testDir = testDataDir('learning');
     const memoryManager = new DualMemoryManager({ storageDir: testDir });
 
     const fakeGemini = new GeminiClient({ apiKey: 'test-key' });

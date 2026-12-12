@@ -3,6 +3,7 @@ import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { MemoryStore } from '../src/domain/memory-store';
 import type { ChatMessage } from '../src/domain/types';
+import { testDataDir } from './helpers/test-data-dir';
 
 function makeGeminiStub(fn: GeminiClient['generateContent']): GeminiClient {
   const client = new GeminiClient({ apiKey: 'test-key' });
@@ -12,7 +13,7 @@ function makeGeminiStub(fn: GeminiClient['generateContent']): GeminiClient {
 
 describe('ModeratorAgent', () => {
   it('automatically replies in autopilot mode for casual greeting', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-1' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-1') });
     const mockGemini = makeGeminiStub(async () => ({
       text: JSON.stringify({
         action: 'reply',
@@ -44,7 +45,7 @@ describe('ModeratorAgent', () => {
   });
 
   it('generates a draft when intent is sensitive or requires approval', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-2' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-2') });
     const mockGemini = makeGeminiStub(async () => ({
       text: JSON.stringify({
         action: 'reply',
@@ -74,7 +75,7 @@ describe('ModeratorAgent', () => {
   });
 
   it('respects copilot mode and creates a draft for manual approval', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-3' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-3') });
     memory.setChatMode('contact3@s.whatsapp.net', 'copilot');
 
     const mockGemini = makeGeminiStub(async () => ({
@@ -104,7 +105,7 @@ describe('ModeratorAgent', () => {
   });
 
   it('incorporates swiped/quoted message context into reasoning prompt', async () => {
-    const memory = new MemoryStore({ dataDir: './data/test-memory-4' });
+    const memory = new MemoryStore({ dataDir: testDataDir('memory-4') });
     let capturedPrompt = '';
 
     const mockGemini = makeGeminiStub(async (contents) => {

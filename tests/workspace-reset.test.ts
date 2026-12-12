@@ -9,20 +9,21 @@ import type { ChatMessage, ChatSummary } from '../src/domain/types';
 import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { SSEBroadcaster } from '../src/server/sse';
+import { testDataDir } from './helpers/test-data-dir';
 
 describe('Workspace Reset & Cleaner Endpoints', () => {
-  const testDataDir = './data/test_ws_reset_suite';
+  const suiteDataDir = testDataDir('ws-reset-suite');
 
   const setupServer = () => {
     try {
-      rmSync(testDataDir, { recursive: true, force: true });
+      rmSync(suiteDataDir, { recursive: true, force: true });
     } catch {
       // ignore
     }
-    mkdirSync(testDataDir, { recursive: true });
+    mkdirSync(suiteDataDir, { recursive: true });
 
-    const memory = new MemoryStore({ dataDir: testDataDir });
-    const learningMemory = new DualMemoryManager({ storageDir: testDataDir });
+    const memory = new MemoryStore({ dataDir: suiteDataDir });
+    const learningMemory = new DualMemoryManager({ storageDir: suiteDataDir });
 
     let disconnectCalledWithPurge = false;
     const mockClient = new WhatsAppSocketClient();
@@ -45,7 +46,7 @@ describe('Workspace Reset & Cleaner Endpoints', () => {
     });
 
     const app = createApiServer({
-      dataDir: testDataDir,
+      dataDir: suiteDataDir,
       memoryStore: memory,
       whatsappClient: mockClient,
       moderatorAgent: mockAgent,
@@ -63,7 +64,7 @@ describe('Workspace Reset & Cleaner Endpoints', () => {
       cleanup: () => {
         memory.close();
         try {
-          rmSync(testDataDir, { recursive: true, force: true });
+          rmSync(suiteDataDir, { recursive: true, force: true });
         } catch {
           // ignore
         }
@@ -202,8 +203,8 @@ describe('Workspace Reset & Cleaner Endpoints', () => {
   it('POST /api/workspace/clean cleans temporary files and optimizes SQLite storage', async () => {
     const { app, cleanup } = setupServer();
     try {
-      // Create a temporary cache directory inside testDataDir that cleanWorkspace should detect and remove
-      const dummyTestDir = join(testDataDir, '.temp');
+      // Create a temporary cache directory inside suiteDataDir that cleanWorkspace should detect and remove
+      const dummyTestDir = join(suiteDataDir, '.temp');
       mkdirSync(dummyTestDir, { recursive: true });
       writeFileSync(join(dummyTestDir, 'dummy.txt'), 'hello world');
 

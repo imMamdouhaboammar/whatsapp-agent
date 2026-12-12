@@ -5,9 +5,10 @@ import { WhatsAppSocketClient } from '../src/transport/whatsapp-socket';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { GeminiClient } from '../src/ai/gemini-client';
 import { SSEBroadcaster } from '../src/server/sse';
+import { testDataDir } from './helpers/test-data-dir';
 
 function setupServer() {
-  const memory = new MemoryStore({ dataDir: './data/test-sticker-api' });
+  const memory = new MemoryStore({ dataDir: testDataDir('sticker-api') });
   const mockClient = new WhatsAppSocketClient();
   mockClient.getState = () => ({ state: 'connected', updatedAt: Date.now() });
   mockClient.disconnect = async () => {};

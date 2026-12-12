@@ -7,6 +7,7 @@ import { GeminiClient } from '../../src/ai/gemini-client';
 import { WhatsAppSocketClient } from '../../src/transport/whatsapp-socket';
 import { SSEBroadcaster } from '../../src/server/sse';
 import { FableFunnelEngine, FunnelRegistry } from '../../src/funnel';
+import { testDataDir } from '../helpers/test-data-dir';
 
 const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ available: 99 }), {
   status: 200,
@@ -14,7 +15,7 @@ const mockFetcher: typeof fetch = async () => new Response(JSON.stringify({ avai
 });
 
 function setupServer() {
-  const memory = new MemoryStore({ dataDir: './data/test-funnel-api' });
+  const memory = new MemoryStore({ dataDir: testDataDir('funnel-api') });
   const mockGemini = new GeminiClient({ apiKey: 'test-key' });
   mockGemini.generateContent = async () => ({ text: '{}' });
   const agent = new ModeratorAgent(mockGemini, memory);
