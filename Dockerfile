@@ -4,7 +4,7 @@
 # frozen against the committed lockfiles with no unlocked fallback.
 
 # --- Stage 1: Build Web Cockpit UI ---
-FROM oven/bun:1.4 AS ui-builder
+FROM oven/bun:1.4.4 AS ui-builder
 WORKDIR /app/ui
 
 COPY ui/package.json ui/bun.lock ./
@@ -14,7 +14,7 @@ COPY ui/ ./
 RUN bun run build
 
 # --- Stage 2: Production Runtime ---
-FROM oven/bun:1.4-slim AS runner
+FROM oven/bun:1.4.4-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
