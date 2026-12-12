@@ -105,6 +105,9 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
+/** A policy can turn a requested "act" into "reply", so the reply guardrails cover both. */
+const sendsText = (action: AutonomyAction): boolean => action === 'reply' || action === 'act';
+
 export class ModeratorAgent {
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
@@ -745,7 +748,7 @@ ${message.text || message.transcription || `[${message.type}]`}
         staleYearDetected: finalAudit.staleYearDetected,
         spoofedEvidence: finalAudit.spoofedEvidence
       };
-      if (finalAudit.severity === 'block' && parsedDecision.action === 'reply') {
+      if (finalAudit.severity === 'block' && sendsText(parsedDecision.action)) {
         parsedDecision.action = 'draft';
         parsedDecision.reasoning = `${parsedDecision.reasoning} [NowGuard: ${finalAudit.reasons.join('; ')}]`.trim();
       }
@@ -753,11 +756,11 @@ ${message.text || message.transcription || `[${message.type}]`}
 
     // 2.6 WA-AUDIT-10 (#251): a reply that claims to be human never goes out on its own, and the
     // owner's disclosure text is added to what the contact will read.
-    if (parsedDecision.replyText && parsedDecision.action === 'reply' && claimsToBeHuman(parsedDecision.replyText)) {
+    if (parsedDecision.replyText && sendsText(parsedDecision.action) && claimsToBeHuman(parsedDecision.replyText)) {
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
-    if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
+    if (parsedDecision.replyText && (sendsText(parsedDecision.action) || parsedDecision.action === 'draft')) {
       parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
         firstReplyInChat: !history.some((entry) => entry.isFromMe)
       });

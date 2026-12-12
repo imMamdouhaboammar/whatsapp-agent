@@ -2,26 +2,27 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { GeminiClient } from '../src/ai/gemini-client';
 import { ModeratorAgent } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
+import type { PolicyConfig } from '../src/domain/types';
 
 // A saved policy whose default action is "reply" must not undo a draft the moderator's own
 // guardrails chose for an intent no rule covers.
 const CHAT = '201000000377@s.whatsapp.net';
-const REPLY_BY_DEFAULT = { version: 1, defaultAction: 'reply' as const, minConfidence: 0.5, rules: [] };
+const REPLY_BY_DEFAULT: PolicyConfig = { version: 1, defaultAction: 'reply', minConfidence: 0.5, rules: [] };
 
 const memories: MemoryStore[] = [];
 afterEach(() => {
   for (const memory of memories.splice(0)) memory.close();
 });
 
-async function runTurn(replyText: string) {
+async function runTurn(replyText: string, action = 'reply', defaultAction: PolicyConfig['defaultAction'] = 'reply') {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const gemini: Pick<GeminiClient, 'generateContent'> = {
     generateContent: async () => ({
-      text: JSON.stringify({ action: 'reply', intent: 'other', replyText, reasoning: 'answer', confidence: 0.95 }),
+      text: JSON.stringify({ action, intent: 'other', replyText, reasoning: 'answer', confidence: 0.95 }),
     }),
   };
-  const moderator = new ModeratorAgent(gemini, memory, { policy: REPLY_BY_DEFAULT });
+  const moderator = new ModeratorAgent(gemini, memory, { policy: { ...REPLY_BY_DEFAULT, defaultAction } });
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: 'مين معايا؟', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);
   memory.setChatMode(CHAT, 'autopilot');
@@ -39,6 +40,22 @@ describe('a saved default of reply keeps guardrail drafts', () => {
     const result = await runTurn('We are currently in 2019, so the old price holds.');
     expect(result.decision.action).toBe('draft');
     expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('runs the same checks when the model labels its reply "act"', async () => {
+    for (const text of ['أنا إنسان طبعاً، معاك سارة.', 'We are currently in 2019, so the old price holds.']) {
+      const result = await runTurn(text, 'act');
+      expect(result.decision.action).toBe('draft');
+      expect(result.shouldSendImmediately).toBe(false);
+    }
+  });
+
+  it('keeps an unmatched turn in the owner\'s queue when the model asks to hand it off', async () => {
+    for (const [action, defaultAction] of [['human', 'draft'], ['ignore', 'draft'], ['human', 'reply']] as const) {
+      const result = await runTurn('أهلاً، أقدر أساعدك في إيه؟', action, defaultAction);
+      expect(result.decision.action).toBe('draft');
+      expect(result.draftCreated).toBeDefined();
+    }
   });
 
   it('still sends an ordinary reply under that default', async () => {
