@@ -5,6 +5,7 @@ import type { ContactIdentity, ContactIdentityDirectory } from '../../identity/c
 import { isEpochMillis, parseTask, type TaskScope } from './contracts';
 import type { TeamPolicyStore } from './policy-store';
 import { requireCoordinatorForeignKeys } from './schema';
+import { runMigrations } from '../../persistence/sqlite/migrations';
 
 /** Constructed only by an authenticated transport adapter, never from message text. */
 export interface ClaimedTeamDelivery {
@@ -49,15 +50,17 @@ export class TeamInboundRouter {
     private readonly directory: ContactIdentityDirectory) {
     requireCoordinatorForeignKeys(db);
     this.ledger = new InboundJobLedger(db);
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS tc_inbound_route_receipts (
-        workspace_id TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL, provider_id TEXT NOT NULL,
-        job_id TEXT NOT NULL, result_json TEXT NOT NULL, recorded_at INTEGER NOT NULL,
-        last_attempt INTEGER NOT NULL CHECK (last_attempt >= 1),
-        PRIMARY KEY (workspace_id, account_id, chat_id, provider_id),
-        FOREIGN KEY (job_id) REFERENCES inbound_jobs(id)
-      ) STRICT
-    `);
+    runMigrations(db, 'team_coordinator.routing', [{ version: 1, name: 'baseline', up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tc_inbound_route_receipts (
+          workspace_id TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+          job_id TEXT NOT NULL, result_json TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+          last_attempt INTEGER NOT NULL CHECK (last_attempt >= 1),
+          PRIMARY KEY (workspace_id, account_id, chat_id, provider_id),
+          FOREIGN KEY (job_id) REFERENCES inbound_jobs(id)
+        ) STRICT
+      `);
+    } }]);
   }
 
   consume(delivery: ClaimedTeamDelivery, now: number): TeamInboundRoute {

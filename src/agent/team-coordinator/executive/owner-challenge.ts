@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isRecord, sqliteTransaction } from '../../../domain/sqlite-values';
 import { isEpochMillis, isTeamCoordinatorId } from '../contracts';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 interface InstallationScope {
   readonly workspaceId: string;
@@ -92,7 +93,7 @@ const tokenDigest = (token: string) => createHash('sha256').update(token, 'hex')
 export class TeamOwnerChallengeStore {
   constructor(private readonly db: Database, private readonly readCurrentBinding: CurrentBinding) {
     if (db.inTransaction) throw new Error('Owner challenge setup requires a standalone connection transaction');
-    sqliteTransaction(db, 'immediate', () => { db.exec(schema); });
+    runMigrations(db, 'team_coordinator.owner_challenge', [{ version: 1, name: 'baseline', up: () => { db.exec(schema); } }]);
   }
 
   issue(owner: VerifiedCockpitChallengePrincipal, now: number, ttlMs: number): IssuedOwnerChallenge | undefined {

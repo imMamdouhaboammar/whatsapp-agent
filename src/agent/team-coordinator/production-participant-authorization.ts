@@ -7,6 +7,7 @@ import {ContactOnboardingService,type ConsentEvidence} from './executive/enrollm
 import {TeamPolicyStore,type GrantCommand,type Grant} from './policy-store';
 import type {ProductionTeamCoordinatorHost} from './production-host';
 import type {TaskScope} from './contracts';
+import { runMigrations } from '../../persistence/sqlite/migrations';
 
 type Account={account_id:string;account_jid:string;blocked_at:number|null};
 type Challenge={digest:string;workspace_id:string;project_id:string;enrollment_id:string;account_id:string;contact_id:string;identity_version:number;created_at:number;expires_at:number;consumed_at:number|null};
@@ -27,6 +28,7 @@ export class ProductionParticipantAuthorization {
  constructor(private readonly host:ProductionTeamCoordinatorHost,identityPath:string,private readonly receivingAccount:()=>string|undefined){
   if(!host.dashboardOwner||!host.coordinatorId)throw Error('Team owner not provisioned');
   this.owner=host.dashboardOwner;this.db=host.database;
+  runMigrations(this.db,'team_coordinator.host.participants',[{version:1,name:'baseline',up:()=>{
   this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_transport_account (
    workspace_id TEXT PRIMARY KEY REFERENCES tc_host_installation(workspace_id),
    account_id TEXT NOT NULL UNIQUE, account_jid TEXT NOT NULL, bound_at INTEGER NOT NULL, blocked_at INTEGER) STRICT`);
@@ -45,6 +47,7 @@ export class ProductionParticipantAuthorization {
   this.db.run(`CREATE TABLE IF NOT EXISTS tc_host_identity_receipts (
    account_id TEXT NOT NULL,contact_id TEXT NOT NULL,identity_version INTEGER NOT NULL,receipt_id TEXT NOT NULL UNIQUE REFERENCES tc_host_provider_events(receipt_id),
    PRIMARY KEY(account_id,contact_id,identity_version)) STRICT`);
+  }}]);
   this.directory=new ContactIdentityDirectory({dbPath:identityPath,verifyEvidence:claim=>{
    const active=this.activeIdentityProof;
    return !!active&&this.readyAccount()!==undefined&&claim.brandId===active.brandId&&claim.primaryJid===active.primaryJid

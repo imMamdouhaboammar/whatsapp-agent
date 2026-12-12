@@ -4,6 +4,7 @@ import { sqliteTransaction } from '../../../domain/sqlite-values';
 import { isEpochMillis, isTeamCoordinatorId } from '../contracts';
 import type { TeamPolicyStore } from '../policy-store';
 import type { ContactIdentityDirectory } from '../../../identity/contact-directory';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 /** Evidence must be resolved by a trusted host adapter, never supplied as an owner assertion. */
 export interface ConsentEvidence {
@@ -75,19 +76,21 @@ export class ContactOnboardingService {
     this.now = options?.now ?? (() => Date.now());
     this.authority = options?.consentAuthority;
     if (this.authority && !this.authority.policy.usesDatabase(db)) throw new Error('consent_authority_database_mismatch');
-    this.db.run(TABLE_SQL);
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS tc_contact_consent_evidence (
-        receipt_id TEXT PRIMARY KEY,
-        workspace_id TEXT NOT NULL,
-        project_id TEXT NOT NULL,
-        enrollment_id TEXT NOT NULL REFERENCES tc_contact_enrollments(enrollment_id),
-        contact_id TEXT NOT NULL,
-        generation INTEGER NOT NULL CHECK (generation > 0),
-        record_json TEXT NOT NULL,
-        UNIQUE (enrollment_id, generation)
-      ) STRICT;
-    `);
+    runMigrations(db, 'team_coordinator.enrollment', [{ version: 1, name: 'baseline', up: () => {
+      this.db.run(TABLE_SQL);
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS tc_contact_consent_evidence (
+          receipt_id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          enrollment_id TEXT NOT NULL REFERENCES tc_contact_enrollments(enrollment_id),
+          contact_id TEXT NOT NULL,
+          generation INTEGER NOT NULL CHECK (generation > 0),
+          record_json TEXT NOT NULL,
+          UNIQUE (enrollment_id, generation)
+        ) STRICT;
+      `);
+    } }]);
   }
 
   proposeEnrollment(input: {

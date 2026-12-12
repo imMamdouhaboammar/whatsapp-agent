@@ -43,11 +43,24 @@ function dataFiles(dataDir: string): string[] {
     .toSorted();
 }
 
-/** The Team Coordinator and its host keep their own version tables from before the shared runner. */
+/**
+ * The Team Coordinator, its host and four of its modules keep their own version tables from before
+ * the shared runner.
+ */
 const OWN_VERSION_TABLES = [
   { table: 'tc_schema_migrations', store: 'team_coordinator' },
   { table: 'tc_host_migrations', store: 'team_coordinator.host' },
+  { table: 'tc_activation_schema', store: 'team_coordinator.activation' },
+  { table: 'tc_approval_schema', store: 'team_coordinator.approval' },
+  { table: 'tc_dependency_schema', store: 'team_coordinator.dependency' },
+  { table: 'tc_policy_schema', store: 'team_coordinator.policy' },
 ] as const;
+
+/** Binary order, the same as `ORDER BY store` in SQLite and on every machine. */
+function byStoreName(left: SchemaVersion, right: SchemaVersion): number {
+  if (left.store === right.store) return 0;
+  return left.store < right.store ? -1 : 1;
+}
 
 function teamCoordinatorVersions(db: Database): SchemaVersion[] {
   return OWN_VERSION_TABLES.flatMap(({ table, store }) => {
@@ -82,7 +95,8 @@ export function collectSchemaStatus(dataDir: string): DataFileStatus[] {
     try {
       const db = openForStatus(path);
       try {
-        return { file, stores: [...readSchemaVersions(db), ...teamCoordinatorVersions(db)] };
+        const stores = [...readSchemaVersions(db), ...teamCoordinatorVersions(db)];
+        return { file, stores: stores.toSorted(byStoreName) };
       } finally {
         db.close();
       }

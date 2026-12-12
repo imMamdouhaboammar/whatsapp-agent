@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import type { PlaybookCapability, PlaybookLifecycle, PlaybookRevisionRecord, PlaybookStep } from './contracts';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 const SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS tc_playbooks (
@@ -52,7 +53,7 @@ export class PlaybookRepository {
   constructor(db: Database, options?: { now?: () => number }) {
     this.db = db;
     this.now = options?.now ?? (() => Date.now());
-    this.db.run(SCHEMA_SQL);
+    runMigrations(db, 'team_coordinator.playbooks', [{ version: 1, name: 'baseline', up: () => { this.db.run(SCHEMA_SQL); } }]);
   }
 
   publishRevision(input: {

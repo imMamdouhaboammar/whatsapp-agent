@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { RoomBindingRecord } from './contracts';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 const TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS tc_executive_rooms (
@@ -31,7 +32,7 @@ export class ExecutiveRoomBindingStore {
   constructor(db: Database, options?: { now?: () => number }) {
     this.db = db;
     this.now = options?.now ?? (() => Date.now());
-    this.db.run(TABLE_SQL);
+    runMigrations(db, 'team_coordinator.rooms', [{ version: 1, name: 'baseline', up: () => { this.db.run(TABLE_SQL); } }]);
   }
 
   bindRoom(input: {

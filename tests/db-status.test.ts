@@ -79,6 +79,22 @@ describe('db status (#248)', () => {
     ]);
   });
 
+  it('reports the Team Coordinator modules that keep a one-row version table', () => {
+    const dir = dataDir();
+    const db = new Database(join(dir, 'team-coordinator.sqlite'));
+    for (const table of ['tc_approval_schema', 'tc_activation_schema', 'tc_dependency_schema', 'tc_policy_schema']) {
+      db.run(`CREATE TABLE ${table} (version INTEGER PRIMARY KEY) STRICT`);
+      db.run(`INSERT INTO ${table} (version) VALUES (1)`);
+    }
+    db.close();
+    expect(collectSchemaStatus(dir)).toEqual([{ file: 'team-coordinator.sqlite', stores: [
+      { store: 'team_coordinator.activation', version: 1 },
+      { store: 'team_coordinator.approval', version: 1 },
+      { store: 'team_coordinator.dependency', version: 1 },
+      { store: 'team_coordinator.policy', version: 1 },
+    ] }]);
+  });
+
   it('reports a data directory it cannot walk instead of crashing', () => {
     const dir = dataDir();
     const notADir = join(dir, 'file.txt');
