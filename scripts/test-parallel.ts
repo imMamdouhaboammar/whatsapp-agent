@@ -128,16 +128,20 @@ export function parseParallelArgs(args: string[]): ParallelTestOptions {
     } else if (rawArg === '--bail') {
       options.bail = true;
     } else if (rawArg === '--cores' || rawArg === '-c') {
-      i++;
-      const nextArg = args[i];
-      if (typeof nextArg === 'string') {
-        const parsed = parseInt(nextArg, 10);
-        if (!Number.isNaN(parsed)) options.cores = parsed;
+      const nextArg = args[i + 1];
+      if (typeof nextArg === 'string' && /^[1-9]\d*$/.test(nextArg)) {
+        options.cores = parseInt(nextArg, 10);
+        i++;
+      } else {
+        throw new Error(`Option '${rawArg}' requires a positive integer argument`);
       }
     } else if (rawArg.startsWith('--cores=')) {
       const val = rawArg.slice('--cores='.length);
-      const parsed = parseInt(val, 10);
-      if (!Number.isNaN(parsed)) options.cores = parsed;
+      if (/^[1-9]\d*$/.test(val)) {
+        options.cores = parseInt(val, 10);
+      } else {
+        throw new Error(`Option '--cores' requires a positive integer argument`);
+      }
     } else if (rawArg === '--help' || rawArg === '-h') {
       printHelp();
       process.exit(0);
@@ -201,7 +205,13 @@ async function runCommand(cmd: string[], cwd?: string): Promise<number> {
  * Main execution orchestration.
  */
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
-  const options = parseParallelArgs(argv);
+  let options: ParallelTestOptions;
+  try {
+    options = parseParallelArgs(argv);
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
   const cores = detectCpuCores(options.cores);
 
   console.log('='.repeat(64));

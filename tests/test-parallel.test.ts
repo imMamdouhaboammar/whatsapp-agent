@@ -76,8 +76,31 @@ describe('Parallel Test Orchestrator (Multi-Core)', () => {
     expect(opts2.cores).toBe(6);
     expect(opts2.backend).toBeUndefined();
 
-    const opts3 = parseParallelArgs(['tests/sample.test.ts']);
-    expect(opts3.backend).toBe(true);
-    expect(opts3.filters).toEqual(['tests/sample.test.ts']);
+    const opts3 = parseParallelArgs(['-c', '4', '--ui']);
+    expect(opts3.ui).toBe(true);
+    expect(opts3.cores).toBe(4);
+    expect(opts3.backend).toBeUndefined();
+
+    const opts4 = parseParallelArgs(['tests/sample.test.ts']);
+    expect(opts4.backend).toBe(true);
+    expect(opts4.filters).toEqual(['tests/sample.test.ts']);
+  });
+
+  it('rejects invalid or missing core counts without consuming subsequent flags', () => {
+    expect(() => parseParallelArgs(['-c', '--ui'])).toThrow(
+      "Option '-c' requires a positive integer argument"
+    );
+    expect(() => parseParallelArgs(['--cores', '--backend'])).toThrow(
+      "Option '--cores' requires a positive integer argument"
+    );
+    expect(() => parseParallelArgs(['-c'])).toThrow(
+      "Option '-c' requires a positive integer argument"
+    );
+    expect(() => parseParallelArgs(['--cores=0'])).toThrow(
+      "Option '--cores' requires a positive integer argument"
+    );
+    expect(() => parseParallelArgs(['--cores=invalid'])).toThrow(
+      "Option '--cores' requires a positive integer argument"
+    );
   });
 });

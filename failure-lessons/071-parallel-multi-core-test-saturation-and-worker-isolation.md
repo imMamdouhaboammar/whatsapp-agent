@@ -28,7 +28,7 @@ The repository had individual test scripts defined in various `package.json` fil
 
 ## Fix
 1. **Multi-Core Test Saturation Script (`scripts/test-parallel.ts`)**: Implemented a universal test runner that queries `os.availableParallelism()` to saturate physical and logical CPU cores across all test suites with sub-second IPC overhead.
-2. **Default Parallel Execution in `package.json`**: Updated root `"test"` to `"bun test --parallel"`, guaranteeing that all local and CI executions automatically run with multi-worker process isolation.
+2. **Default Parallel Execution in `package.json` & CI Workflows**: Updated root `"test"` to `"bun test --timeout=20000 --parallel"`, and explicitly configured `--timeout=20000 --parallel` across CI test jobs (`.github/workflows/ci.yml`, `.github/workflows/lint-gate.yml`, `.github/workflows/build.yml`), guaranteeing that both local and CI executions run with multi-worker process isolation and sufficient scheduling headroom.
 3. **Dynamic Hardware Thread Concurrency in UI**: Updated `ui/package.json` `"test:ui"` to `"node --test --test-concurrency=true"`, allowing Node's native test runner to dynamically scale concurrency to available hardware parallelism.
 4. **Pytest-Xdist Multi-Core Parity**: Maintained `pytest -n auto --dist=loadscope` for Python media worker tests to achieve identical hardware saturation.
 5. **Worker Isolation Preservation**: Preserved filesystem and data directory isolation per worker process using `BUN_TEST_WORKER_ID` and `tests/setup/isolate-data-dir.ts` to prevent race conditions on shared temporary stores.
