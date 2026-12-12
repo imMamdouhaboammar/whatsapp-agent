@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'bun:test';
+import { classifyReplyForPendingActions, detectOptOut } from '../src/agent/reply-replanning';
+import { isOptOutMessage } from '../src/crm/compliance-guard';
+
+const NOW = Date.UTC(2026, 11, 12, 10, 0);
+const DAY = 86_400_000;
+
+describe('reply replanning: opt-out phrases', () => {
+  it.each([
+    ['stop.'], ['Stop please'], ['STOP!'], ['unsubscribe'], ['please stop messaging me'], ["don't message me again"],
+    ['remove my number'], ['بطلوا تبعتولي'], ['متبعتوليش تاني لو سمحت'], ['وقف الرسايل'], ['الغاء الاشتراك'],
+    ['لا ترسلون لي شي'], ['ما ابي رسايل'], ['لا أريد رسائل'], ['توقف'], ['امسحوا رقمي من عندكم']
+  ])('opts out on %s', (text) => {
+    expect(detectOptOut(text)).not.toBeNull();
+  });
+
+  it.each([
+    ['Please do not stop sending my order updates'], ["don't stop messaging me"], ['متى يوصل الطلب؟'], ['stop by the shop tomorrow?'],
+    ['تمام شكرا']
+  ])('does not opt out on %s', (text) => {
+    expect(detectOptOut(text)).toBeNull();
+  });
+
+  it('names the phrase that matched, for the audit trail', () => {
+    expect(detectOptOut('بطلوا تبعتولي يا جماعة')?.phrase).toBe('بطلوا تبعتولي');
+  });
+
+  it('is the same rule the compliance guard uses', () => {
+    expect(isOptOutMessage('Stop please')).toBe(true);
+    expect(isOptOutMessage('بطلوا تبعتولي')).toBe(true);
+    expect(isOptOutMessage('Please do not stop sending my order updates')).toBe(false);
+    expect(isOptOutMessage('berhenti')).toBe(true);
+  });
+});
+
+describe('reply replanning: dispositions', () => {
+  it.each([
+    ['كلمني الأسبوع الجاي', 7],
+    ['call me next week', 7],
+    ['كلمني بكرة', 1],
+    ['ابغاكم تكلموني باكر', 1],
+    ['remind me in 3 days', 3],
+    ['ابعتلي بعد اسبوعين ان شاء الله', 14],
+    ['الشهر القادم من فضلك تواصلوا معي', 30],
+    ['كلمني بعدين', 3]
+  ])('reschedules "%s" about %d days out', (text, days) => {
+    const disposition = classifyReplyForPendingActions(text, NOW);
+    expect(disposition.kind).toBe('reschedule');
+    if (disposition.kind === 'reschedule') {
+      expect(disposition.dueAt).toBe(NOW + days * DAY);
+      expect(disposition.reason).toBe('customer_requested_later');
+    }
+  });
+
+  it('caps a requested delay at 30 days', () => {
+    const disposition = classifyReplyForPendingActions('remind me in 90 days', NOW);
+    expect(disposition.kind === 'reschedule' && disposition.dueAt).toBe(NOW + 30 * DAY);
+  });
+
+  it.each([
+    ['خلاص اشتريت من مكان تاني', 'purchase_completed'],
+    ['I already bought it, thanks', 'purchase_completed'],
+    ['شريته من محل ثاني', 'purchase_completed'],
+    ['مش مهتم شكرا', 'not_interested'],
+    ['not interested anymore', 'not_interested'],
+    ['استلمت الطلب الحمد لله', 'resolved']
+  ])('withdraws on "%s" (%s)', (text, reason) => {
+    expect(classifyReplyForPendingActions(text, NOW)).toEqual(expect.objectContaining({ kind: 'withdraw', reason }));
+  });
+
+  it.each([['لسه ما اشتريتش'], ["I haven't bought it yet"]])('does not read "%s" as a purchase', (text) => {
+    expect(classifyReplyForPendingActions(text, NOW).kind).toBe('keep_cancelled');
+  });
+
+  it.each([['تمام'], ['I replied to the quote'], ['later'], ['بعدين'], ['تمام هبعتلك بكرة'], ["I'll order next week"]])('keeps today\'s cancel on a neutral reply: %s', (text) => {
+    expect(classifyReplyForPendingActions(text, NOW)).toEqual({ kind: 'keep_cancelled', reason: 'customer_replied' });
+  });
+
+  it('puts an opt-out ahead of everything else', () => {
+    expect(classifyReplyForPendingActions('stop messaging me, call me next week', NOW).kind).toBe('opt_out');
+  });
+});

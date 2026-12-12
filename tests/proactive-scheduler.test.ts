@@ -461,3 +461,91 @@ test('a persisted binary consent reference cannot authorize a follow-up', async 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+describe('A08 replanning on a customer reply (#291)', () => {
+  const quietSender = {
+    submit: async () => ({ state: 'accepted' as const, intentId: 'unused', providerMessageId: 'unused' }),
+    lookup: async () => undefined
+  };
+
+  test.each([['stop.'], ['Stop please'], ['بطلوا تبعتولي']])('"%s" opts the contact out for good', (text) => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('optout-phrase'));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text, now: due });
+      expect(store.get(id)?.decisionReason).toBe('opted_out');
+      expect(store.optOutPhrase('brand-a', 'contact-a')).toBeTruthy();
+      expect(() => store.schedule(trigger('after-optout'))).toThrow(/opted.out/i);
+    } finally { store.close(); }
+  });
+
+  test('"call me next week" moves the same trigger about seven days out and keeps it scheduled', async () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('later-flow'));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني الأسبوع الجاي', now: due });
+      const moved = store.get(id);
+      expect(moved?.status).toBe('scheduled');
+      expect(moved?.dueAt).toBe(due + 7 * 86_400_000);
+      expect(moved?.decisionReason).toBe('reschedule:customer_requested_later');
+      expect(moved?.sourceWorkflowId).toBe('later-flow');
+    } finally { store.close(); }
+  });
+
+  test('a rescheduled trigger still meets the due-time relevance gate', async () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('stale-later'));
+      let sends = 0;
+      const scheduler = new ProactiveEngagementScheduler({
+        store,
+        eligibility: async (item, now) => ({ ...contextFor(item.sourceWorkflowId, now), relevance: { relevant: true, sourceWorkflowId: item.sourceWorkflowId, verifiedAtMs: now - 10_000, expiresAtMs: now - 1 } }),
+        sender: { submit: async () => { sends++; return { state: 'accepted', intentId: 'x', providerMessageId: 'y' }; }, lookup: async () => undefined }
+      });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due });
+      const later = due + 7 * 86_400_000;
+      await scheduler.runOnce(later);
+      expect(sends).toBe(0);
+      expect(store.get(id)?.status).toBe('cancelled');
+    } finally { store.close(); }
+  });
+
+  test('a purchase elsewhere withdraws with its own reason', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('bought'));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت من مكان تاني', now: due });
+      expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'withdraw:purchase_completed' }));
+      expect(() => store.schedule(trigger('next-flow'))).not.toThrow();
+    } finally { store.close(); }
+  });
+
+  test('a neutral reply still cancels with customer_replied', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('neutral'));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'تمام', now: due });
+      expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'customer_replied' }));
+    } finally { store.close(); }
+  });
+
+  test('a quiet-hours deferral waits for the first allowed minute in the brand zone', async () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      // 23:30 in Cairo (UTC+2) is 21:30 UTC; quiet 22 to 9 ends at 09:00 Cairo, 07:00 UTC next day.
+      const lateNight = Date.UTC(2026, 11, 12, 21, 30);
+      const id = store.schedule(trigger('night', lateNight));
+      const scheduler = new ProactiveEngagementScheduler({
+        store,
+        eligibility: async (item, now) => ({ ...contextFor(item.sourceWorkflowId, now), timeZone: 'Africa/Cairo', quietHours: { from: 22, to: 9 } }),
+        sender: quietSender
+      });
+      expect(await scheduler.runOnce(lateNight)).toContainEqual({ triggerId: id, status: 'deferred', reason: 'quiet_hours' });
+      expect(store.get(id)?.dueAt).toBe(Date.UTC(2026, 11, 13, 7, 0));
+    } finally { store.close(); }
+  });
+});
