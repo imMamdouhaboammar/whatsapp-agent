@@ -9,7 +9,7 @@ import { createBackup, restoreBackup, verifyBackup } from '../src/persistence/ba
 import { DATA_DIRECTORIES, dataFilePath } from '../src/persistence/sqlite/data-files';
 import { collectSchemaStatus } from '../src/persistence/sqlite/db-status';
 import { SessionOwnership } from '../src/transport/session-ownership';
-import { supportedSchemaVersions } from '../src/persistence/supported-versions';
+import { probeEnvironment, supportedSchemaVersions } from '../src/persistence/supported-versions';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -182,10 +182,108 @@ describe('backup and restore (#249)', () => {
 });
 
 describe('the schema versions this build writes (#249)', () => {
-  it('come from a fresh runtime, so restore can refuse a newer archive', async () => {
-    const versions = await supportedSchemaVersions();
+  it('come from a fresh runtime, so restore can refuse a newer archive', () => {
+    const versions = supportedSchemaVersions();
     const stores = new Map(versions.map(({ store, version }) => [store, version]));
     expect(stores.get('memory.core')).toBeGreaterThanOrEqual(1);
     expect(stores.get('followups')).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('backup and restore: review findings (#249)', () => {
+  it('treats a leftover write-ahead log as data and refuses to restore over it', () => {
+    const source = scratch('backup-wal-');
+    seed(source);
+    const archive = join(scratch('backup-wal-out-'), 'archive');
+    createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
+    const target = scratch('backup-wal-dst-');
+    writeFileSync(join(target, 'fable_whatsapp.db-wal'), 'stale');
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) })).toThrow(/not empty/i);
+  });
+
+  it('skips a session file that disappears during the copy and leaves temporary files out', () => {
+    const source = scratch('backup-vanish-');
+    seed(source);
+    writeFileSync(join(source, 'learning', 'workbook.md.tmp'), 'half');
+    const archive = join(scratch('backup-vanish-out-'), 'archive');
+    const manifest = createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => { if (path.endsWith('creds.json')) rmSync(path); }
+    });
+    expect(manifest.entries.some((entry) => entry.path.endsWith('creds.json'))).toBe(false);
+    expect(manifest.entries.some((entry) => entry.path.endsWith('.tmp'))).toBe(false);
+    expect(manifest.includesSession).toBe(false);
+  });
+
+  it('copies a JSON state file again when the first copy caught it half-written', () => {
+    const source = scratch('backup-torn-');
+    seed(source);
+    const creds = join(source, 'session', 'creds.json');
+    let writes = 0;
+    const archive = join(scratch('backup-torn-out-'), 'archive');
+    createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => {
+        if (path !== creds) return;
+        writes += 1;
+        writeFileSync(creds, writes === 1 ? '{"me":' : '{"me":{"id":"201000000002"}}');
+      }
+    });
+    expect(JSON.parse(readFileSync(join(archive, 'data', 'session', 'creds.json'), 'utf8'))).toEqual({ me: { id: '201000000002' } });
+  });
+
+  it('removes a half-written backup folder when the backup fails', () => {
+    const source = scratch('backup-fail-');
+    seed(source);
+    const archive = join(scratch('backup-fail-out-'), 'archive');
+    expect(() => createBackup({
+      dataDir: source, outDir: archive, appVersion: '1.10.0',
+      beforeCopy: (path) => { if (path.endsWith('workbook.md')) throw new Error('disk full'); }
+    })).toThrow(/disk full/);
+    expect(existsSync(archive)).toBe(false);
+  });
+
+  it('checks the schema of the archived files, not only what the manifest says', () => {
+    const source = scratch('backup-manifest-');
+    seed(source);
+    const archive = join(scratch('backup-manifest-out-'), 'archive');
+    createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
+    const manifestPath = join(archive, 'manifest.json');
+    const raw: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const entries: unknown = typeof raw === 'object' && raw !== null ? Reflect.get(raw, 'entries') : undefined;
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (typeof entry === 'object' && entry !== null) Reflect.deleteProperty(entry, 'stores');
+    }
+    writeFileSync(manifestPath, JSON.stringify(raw));
+    const older = supported(source).map(({ store, version }) => ({ store, version: store === 'followups' ? version - 1 : version }));
+    expect(() => restoreBackup({ archiveDir: archive, dataDir: scratch('backup-manifest-dst-'), supportedVersions: older })).toThrow(/followups.*newer/i);
+  });
+
+  it('removes what it copied when a restore fails halfway', () => {
+    const source = scratch('backup-half-');
+    seed(source);
+    const archive = join(scratch('backup-half-out-'), 'archive');
+    createBackup({ dataDir: source, outDir: archive, appVersion: '1.10.0' });
+    const target = scratch('backup-half-dst-');
+    expect(() => restoreBackup({
+      archiveDir: archive, dataDir: target, supportedVersions: supported(source),
+      beforeCopy: (path) => { if (path.endsWith('workbook.md')) throw new Error('disk full'); }
+    })).toThrow(/disk full/);
+    expect(existsSync(join(target, 'fable_whatsapp.db'))).toBe(false);
+    restoreBackup({ archiveDir: archive, dataDir: target, supportedVersions: supported(source) });
+    expect(existsSync(join(target, 'fable_whatsapp.db'))).toBe(true);
+  });
+
+  it('starts the schema probe without the database, MCP or transport settings of the caller', () => {
+    const env = probeEnvironment('/tmp/probe-data', {
+      PATH: '/usr/bin',
+      HOME: '/home/owner',
+      TMPDIR: '/tmp',
+      DATABASE_URL: 'postgres://example.invalid/db',
+      MCP_SERVERS: 'live',
+      WHATSAPP_TRANSPORT: 'meta-cloud',
+      DATA_DIR: '/srv/live-data',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/home/owner', TMPDIR: '/tmp', DATA_DIR: '/tmp/probe-data' });
   });
 });

@@ -204,7 +204,7 @@ function appVersion(): string {
 function backup(options: string[]) {
   const outFlag = options.indexOf('--out');
   const out = outFlag >= 0 ? options[outFlag + 1] : undefined;
-  if (outFlag >= 0 && !out) {
+  if (outFlag >= 0 && (!out || out.startsWith('--'))) {
     console.log('Usage: bun run cli backup [--out <folder>] [--no-session]');
     process.exitCode = 1;
     return;
@@ -221,7 +221,7 @@ function backup(options: string[]) {
 }
 
 /** #249: restore a backup folder into an empty data directory. */
-async function restore(options: string[]) {
+function restore(options: string[]) {
   const archiveDir = options[0];
   if (!archiveDir) {
     console.log('Usage: bun run cli restore <backup folder>');
@@ -229,7 +229,7 @@ async function restore(options: string[]) {
     return;
   }
   const dataDir = resolveDataDir();
-  const { files, manifest } = restoreBackup({ archiveDir, dataDir, supportedVersions: await supportedSchemaVersions() });
+  const { files, manifest } = restoreBackup({ archiveDir, dataDir, supportedVersions: supportedSchemaVersions() });
   console.log(`Restored ${files} files from a ${manifest.appVersion} backup into ${dataDir}`);
   if (!manifest.includesSession) console.log('The backup had no WhatsApp session; pair the number again with: bun run cli pair');
 }
@@ -239,7 +239,7 @@ switch (command) {
   case 'restore':
     try {
       if (command === 'backup') backup(args);
-      else await restore(args);
+      else restore(args);
     } catch (error) {
       console.error(`${command} failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;

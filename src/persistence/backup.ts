@@ -7,6 +7,8 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
@@ -36,6 +38,9 @@ const MANIFEST = 'manifest.json';
 const DATA_ROOT = 'data';
 /** The #231 ownership lease: never copied, and never restored. */
 const SESSION_GUARD = '.wa-session-owner';
+const SESSION_PREFIX = `${DATA_ROOT}/${DATA_DIRECTORIES.session.dir}/`;
+/** Side files SQLite keeps next to a database; a stale one would be replayed onto a restored file. */
+const SQLITE_SIDE_FILES = ['', '-wal', '-shm', '-journal'];
 
 export type BackupEntryKind = 'database' | 'directory' | 'state';
 
@@ -70,14 +75,51 @@ function isEmptyDirectory(path: string): boolean {
   return !existsSync(path) || readdirSync(path).length === 0;
 }
 
-/** Plain files under a directory, recursively, as paths relative to it; links and the session lease are skipped. */
+/**
+ * Plain files under a directory, recursively, as paths relative to it. Links, the session lease
+ * and `*.tmp` files (a write in progress, renamed into place when done) are skipped.
+ */
 function filesUnder(root: string, skip?: string): string[] {
   if (!existsSync(root)) return [];
   return readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && !entry.isSymbolicLink())
+    .filter((entry) => entry.isFile() && !entry.isSymbolicLink() && !entry.name.endsWith('.tmp'))
     .map((entry) => relative(root, join(entry.parentPath, entry.name)))
     .filter((path) => !skip || (path !== skip && !path.startsWith(`${skip}${sep}`)))
     .toSorted();
+}
+
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+function parsesAsJson(path: string): boolean {
+  try {
+    JSON.parse(readFileSync(path, 'utf8'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Tries for a file the app may be rewriting while the backup copies it. */
+const JSON_COPY_ATTEMPTS = 5;
+
+/**
+ * Copies a file the running app may rewrite. A file that vanished (Baileys retires old keys) is
+ * skipped; a JSON file caught half-written is copied again until it parses.
+ */
+function copyLiveFile(source: string, target: string, beforeCopy?: (path: string) => void): boolean {
+  for (let attempt = 1; attempt <= JSON_COPY_ATTEMPTS; attempt += 1) {
+    try {
+      beforeCopy?.(source);
+      copyFileSync(source, target);
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
+    if (!source.endsWith('.json') || parsesAsJson(target)) return true;
+  }
+  throw new Error(`${source} kept changing while it was copied; run the backup again`);
 }
 
 function toArchivePath(relativeToData: string): string {
@@ -98,20 +140,32 @@ export function createBackup(options: {
   appVersion: string;
   includeSession?: boolean;
   now?: number;
+  /** Test hook: runs before each non-SQLite file is copied. */
+  beforeCopy?: (path: string) => void;
 }): BackupManifest {
-  const { dataDir, outDir, appVersion } = options;
+  if (!isEmptyDirectory(options.outDir)) throw new Error(`The backup folder ${options.outDir} is not empty`);
+  try {
+    return writeBackup(options);
+  } catch (error) {
+    // Everything in the folder is this backup's own: it was empty or missing when the backup began.
+    rmSync(options.outDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function writeBackup(options: Parameters<typeof createBackup>[0]): BackupManifest {
+  const { dataDir, outDir, appVersion, beforeCopy } = options;
   const includeSession = options.includeSession ?? true;
-  if (!isEmptyDirectory(outDir)) throw new Error(`The backup folder ${outDir} is not empty`);
   mkdirSync(join(outDir, DATA_ROOT), { recursive: true, mode: 0o700 });
   chmodSync(outDir, 0o700);
   chmodSync(join(outDir, DATA_ROOT), 0o700);
   const entries: BackupEntry[] = [];
 
-  const add = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => void): void => {
+  const add = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => boolean | void): void => {
     const archivePath = toArchivePath(relativeToData);
     const target = join(outDir, archivePath);
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    write(target);
+    if (write(target) === false) return;
     privateFile(target);
     entries.push({ path: archivePath, kind, bytes: lstatSync(target).size, sha256: sha256(target) });
   };
@@ -134,13 +188,13 @@ export function createBackup(options: {
     if (key === 'session' && !includeSession) continue;
     const root = join(dataDir, dir);
     for (const file of filesUnder(root, key === 'session' ? SESSION_GUARD : undefined)) {
-      add('directory', join(dir, file), (target) => copyFileSync(join(root, file), target));
+      add('directory', join(dir, file), (target) => copyLiveFile(join(root, file), target, beforeCopy));
     }
   }
 
   for (const { file } of Object.values(STATE_FILES)) {
     const source = join(dataDir, file);
-    if (existsSync(source)) add('state', file, (target) => copyFileSync(source, target));
+    if (existsSync(source)) add('state', file, (target) => copyLiveFile(source, target, beforeCopy));
   }
 
   const versions = new Map(collectSchemaStatus(join(outDir, DATA_ROOT)).map((status) => [toArchivePath(status.file), status.stores]));
@@ -153,7 +207,7 @@ export function createBackup(options: {
     formatVersion: BACKUP_FORMAT_VERSION,
     createdAt: options.now ?? Date.now(),
     appVersion,
-    includesSession: includeSession,
+    includesSession: entries.some((entry) => entry.path.startsWith(SESSION_PREFIX)),
     entries,
   };
   const manifestPath = join(outDir, MANIFEST);
@@ -234,7 +288,9 @@ function occupiedBy(dataDir: string): string | undefined {
   for (const id of DATA_FILE_IDS) {
     const { file, legacyName } = dataFileSpec(id);
     for (const name of legacyName ? [file, legacyName] : [file]) {
-      if (existsSync(join(dataDir, name))) return name;
+      for (const suffix of SQLITE_SIDE_FILES) {
+        if (existsSync(join(dataDir, `${name}${suffix}`))) return `${name}${suffix}`;
+      }
     }
   }
   for (const [key, { dir }] of Object.entries(DATA_DIRECTORIES)) {
@@ -251,36 +307,56 @@ function occupiedBy(dataDir: string): string | undefined {
  * newer than this build (`supportedVersions`: what this build writes), and holds the session lease
  * while it writes, so a running agent cannot write credentials in between.
  */
+/** The schema versions read from the archived database files themselves; an unreadable one is refused. */
+function archivedVersions(archiveDir: string): SchemaVersion[] {
+  return collectSchemaStatus(join(archiveDir, DATA_ROOT)).flatMap(({ file, stores, error }) => {
+    if (error) throw new Error(`The backup's ${file} could not be read: ${error}`);
+    return stores;
+  });
+}
+
 export function restoreBackup(options: {
   archiveDir: string;
   dataDir: string;
   supportedVersions: readonly SchemaVersion[];
+  /** Test hook: runs before each file is copied into the data directory. */
+  beforeCopy?: (path: string) => void;
 }): { files: number; manifest: BackupManifest } {
   const { archiveDir, dataDir } = options;
   const manifest = verifyBackup(archiveDir);
   const supported = new Map(options.supportedVersions.map(({ store, version }) => [store, version]));
-  for (const entry of manifest.entries) {
-    for (const { store, version } of entry.stores ?? []) {
-      const latest = supported.get(store);
-      if (latest !== undefined && version > latest) {
-        throw new Error(
-          `The backup's ${store} data is at schema version ${version}, newer than this app supports (${latest}). Update the app before restoring it.`
-        );
-      }
+  for (const { store, version } of archivedVersions(archiveDir)) {
+    const latest = supported.get(store);
+    if (latest !== undefined && version > latest) {
+      throw new Error(
+        `The backup's ${store} data is at schema version ${version}, newer than this app supports (${latest}). Update the app before restoring it.`
+      );
     }
   }
-  const occupied = occupiedBy(dataDir);
-  if (occupied) throw new Error(`The data directory ${dataDir} is not empty (${occupied}); restore into an empty one`);
 
+  const refuseOccupied = (): void => {
+    const occupied = occupiedBy(dataDir);
+    if (occupied) throw new Error(`The data directory ${dataDir} is not empty (${occupied}); restore into an empty one`);
+  };
+  refuseOccupied();
   mkdirSync(dataDir, { recursive: true });
   const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+  const written: string[] = [];
   try {
+    // Checked again under the lease, so nothing can land in the directory between the check and the copy.
+    refuseOccupied();
     for (const entry of manifest.entries) {
       const target = join(dataDir, restorePath(entry));
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      options.beforeCopy?.(target);
       copyFileSync(join(archiveDir, entry.path), target);
-      if (entry.path.startsWith(`${DATA_ROOT}/${DATA_DIRECTORIES.session.dir}/`)) privateFile(target);
+      written.push(target);
+      if (entry.path.startsWith(SESSION_PREFIX)) privateFile(target);
     }
+  } catch (error) {
+    // Leave the directory as empty as it was, so the restore can be run again.
+    for (const path of written) unlinkSync(path);
+    throw error;
   } finally {
     ownership.release();
   }
