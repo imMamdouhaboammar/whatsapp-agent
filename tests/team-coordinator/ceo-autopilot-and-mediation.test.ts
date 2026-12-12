@@ -17,6 +17,7 @@ function makeMemoryDouble() {
     messagesByChat,
     getMessages: (chatId?: string) => (chatId ? messagesByChat.get(chatId) ?? [] : []),
     saveDraft: (d: AgentDraft) => { drafts.push(d); },
+    getDraftOutcome: () => 'waiting' as const,
     getDraft: (id: string) => drafts.find((d) => d.id === id),
     getDossier: (chatId: string) => dossiers.get(chatId),
     saveDossier: (d: ContactDossier) => { dossiers.set(d.chatId, d); },

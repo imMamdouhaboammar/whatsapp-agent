@@ -8,11 +8,11 @@ import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpT
 import { classifyEmployeeReply } from './reply-classifier';
 import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
-import { saveExecutiveDraft } from './executive-drafts';
+import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getChat' | 'saveChat'>;
+  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraftOutcome' | 'getChat' | 'saveChat'>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
   /** #254: logicalId names the message, so a retry of the same reply is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
@@ -130,6 +130,7 @@ export class CeoCommandHandler {
    */
   async tryHandle(message: ChatMessage): Promise<DecisionResult | null> {
     if (message.isFromMe) return null;
+    startSentCommandFollowUps(this.deps);
     if (!this.deps.store.isVerifiedCeoSender(message.sender)) return this.handleStaffMessage(message);
     if ((message.type !== 'text' && message.type !== 'audio') || !message.text.trim()) return null;
 
@@ -268,8 +269,9 @@ export class CeoCommandHandler {
     }
 
     if (settings.executionMode === 'approval') {
+      const draftId = `ceo_draft_${crypto.randomUUID()}`;
       saveExecutiveDraft(this.deps, {
-        id: `ceo_draft_${crypto.randomUUID()}`,
+        id: draftId,
         chatId: targetChatId,
         incomingMessageId: message.id,
         incomingText: `[أمر CEO]: ${message.text}`,
@@ -279,9 +281,16 @@ export class CeoCommandHandler {
         createdAt: Date.now(),
         sendAsVoiceNote: Boolean(parsed.sendAsVoiceNote),
       });
+      this.deps.store.savePendingCommand({
+        draftId,
+        chatId: targetChatId,
+        employeeName: resolvedName ?? null,
+        taskSummary,
+        ceoChatId: message.chatId,
+      });
 
       return buildReplyDecision(
-        `📝 جهّزت مسودة ${parsed.sendAsVoiceNote ? 'الفويس نوت' : 'الرسالة'} لـ ${employeeLabel} في وضع الموافقة (Approval Mode):\n\n"${messageToSend}"\n\nتقدر تعتمدها من الداشبورد (أو تحول الوضع لـ Direct عشان أبعت علطول).`
+        `📝 جهّزت مسودة ${parsed.sendAsVoiceNote ? 'الفويس نوت' : 'الرسالة'} لـ ${employeeLabel} في وضع الموافقة (Approval Mode):\n\n"${messageToSend}"\n\nتقدر تعتمدها من الداشبورد (أو تحول الوضع لـ Direct عشان أبعت علطول). التتبع هيبدأ أول ما المسودة تتبعت.`
       );
     }
 
@@ -320,7 +329,9 @@ export class CeoCommandHandler {
       }
       return staffTurn('executive_employee_reply');
     }
-    return this.deps.store.getRosterMemberByChatId(message.chatId)?.active ? staffTurn('executive_staff_message') : null;
+    // A command draft to this chat that has not gone out yet already makes it a staff chat.
+    const isStaff = this.deps.store.getRosterMemberByChatId(message.chatId)?.active || this.deps.store.hasPendingCommand(message.chatId);
+    return isStaff ? staffTurn('executive_staff_message') : null;
   }
 
   private async handleEmployeeReply(message: ChatMessage, thread: CeoFollowUpThread): Promise<void> {

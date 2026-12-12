@@ -7,6 +7,10 @@ import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
 
 export type SendIntentState = 'queued' | 'attempting' | 'accepted' | 'delivered' | 'read' | 'uncertain' | 'failed';
+/** States in which the transport has taken the message. */
+export const SENT_STATES: ReadonlySet<SendIntentState> = new Set(['accepted', 'delivered', 'read']);
+/** Where a draft's message stands: it may still go out, it went out, or it never will. */
+export type DraftOutcome = 'waiting' | 'sent' | 'dropped';
 
 /** Persisted SQLite state counts; values are authoritative across process restarts. */
 export interface PersistedSendSummary {
@@ -776,6 +780,28 @@ export class SendLedger {
       const intent = this.insertIntent(identity, now);
       return { created: true, intent };
     });
+  }
+
+  draftOutcome(draftId: string): DraftOutcome {
+    const draft = this.db.prepare('SELECT status FROM drafts WHERE id=?').get(draftId);
+    if (draft === null) return 'dropped';
+    const status = readText(readRow(draft), 'status');
+    if (status === 'pending') return 'waiting';
+    if (status === 'sent') return 'sent';
+    if (status === 'rejected') return 'dropped';
+    // Approved: the newest send in the draft's retry chain decides, wherever that send ran.
+    const latest = this.db.prepare(`
+      WITH RECURSIVE chain(id, state, depth) AS (
+        SELECT id, state, 0 FROM send_intents WHERE source_kind='draft' AND source_id=?
+        UNION ALL
+        SELECT retry.id, retry.state, chain.depth + 1 FROM send_intents AS retry JOIN chain ON retry.parent_intent_id = chain.id
+      )
+      SELECT state FROM chain ORDER BY depth DESC LIMIT 1
+    `).get(draftId);
+    if (latest === null) return 'waiting';
+    const state = readText(readRow(latest), 'state');
+    if (state === 'failed') return 'dropped';
+    return isSendState(state) && SENT_STATES.has(state) ? 'sent' : 'waiting';
   }
 
   getOutstanding(chatId: string): SendIntent[] {
