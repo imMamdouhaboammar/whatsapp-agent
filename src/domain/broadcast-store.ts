@@ -17,6 +17,7 @@ import type {
 } from './broadcast-types';
 import { isRecord, isStringArray, readChoice, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber, readNullableSqliteText } from './sqlite-values';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { runMigrations } from '../persistence/sqlite/migrations';
 
 function decodeJson<T>(raw: string, guard: (value: unknown) => value is T, field: string): T {
   const value: unknown = JSON.parse(raw);
@@ -257,7 +258,7 @@ function resolveBroadcastName(label: string, history: BroadcastHistoryEntry[]): 
 
 export class BroadcastStore {
   constructor(private readonly db: Database, private readonly brandId = 'default') {
-    this.init();
+    runMigrations(this.db, 'memory.broadcasts', [{ version: 1, name: 'baseline', up: () => this.init() }]);
   }
 
   private init(): void {

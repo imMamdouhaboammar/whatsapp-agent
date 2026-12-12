@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { formatDoctorReport, runDoctor, verifyBaileysPatch } from './doctor';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { McpClientManager } from './mcp/client-manager';
+import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db-status';
 
 resolveRuntimeDatastore();
 
@@ -200,6 +201,16 @@ switch (command) {
   case 'pair':
     await pair(args[0]);
     break;
+  case 'db':
+    if (args[0] === 'status') {
+      // #248: read-only; prints each data file's schema versions for support.
+      const dataDir = resolveDataDir();
+      console.log(formatSchemaStatus(dataDir, collectSchemaStatus(dataDir)));
+    } else {
+      console.log('Usage: bun run cli db status');
+      process.exitCode = 1;
+    }
+    break;
   default:
     console.log(`
 Fable Agentic WhatsApp CLI
@@ -208,6 +219,7 @@ Usage:
                                      Install preflight plus live readiness; exits 1 on any failure
   bun run cli simulate "<text>"      Test Gemini moderator response from CLI
   bun run cli pair [phone]           Initiate WhatsApp companion pairing
+  bun run cli db status              Show the schema version of each data file
   bun run dev                        Start full web server + agent engine
   bun run mcp                        Start Model Context Protocol stdio server
 `);

@@ -7,6 +7,7 @@ import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { BoundedPlanner, PlannerGoal, PlannerOutcome } from './bounded-planner';
 import type { ToolRegistry } from './tools';
 import {ConversationQueueError} from './conversation-coordinator';
+import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type Env = Readonly<Record<string,string|undefined>>;
@@ -56,12 +57,14 @@ export class InboundPlanner {
     this.db=new Database(deps.dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    this.db.run(`CREATE TABLE IF NOT EXISTS inbound_planner_turns (
-      brand_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,
-      workflow_id TEXT NOT NULL, state TEXT NOT NULL,
-      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      PRIMARY KEY(brand_id,chat_id,message_id)
-    )`);
+    migrateOwnedDatabase(this.db, 'agent.inbound_planner', [{ version: 1, name: 'baseline', up: (db) => {
+      db.run(`CREATE TABLE IF NOT EXISTS inbound_planner_turns (
+        brand_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,
+        workflow_id TEXT NOT NULL, state TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY(brand_id,chat_id,message_id)
+      )`);
+    } }]);
   }
 
   /** Returns null for normal moderator fallback, or a concrete autopilot decision. */

@@ -263,6 +263,9 @@ bun run cli simulate "Can I get pricing for the enterprise tier?"
 # Pair a WhatsApp companion client via QR code or phone pairing code
 bun run cli pair
 
+# Show the schema version of each SQLite data file (read-only, for support)
+bun run cli db status
+
 # Run PostgreSQL schema migrations
 bun run db:postgres --schema
 

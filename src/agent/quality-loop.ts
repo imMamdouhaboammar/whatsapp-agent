@@ -3,6 +3,7 @@ import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 import {resolveDataPath} from '../domain/data-dir';
+import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 
 export interface EvaluationRecord {
  brandId:string;
@@ -20,8 +21,10 @@ export class QualityLoop {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode=WAL');
-  this.db.run('CREATE TABLE IF NOT EXISTS agent_evaluations(brand_id TEXT NOT NULL,scenario_id TEXT NOT NULL,intent TEXT NOT NULL,resolved INTEGER NOT NULL,supported INTEGER NOT NULL,missing_source TEXT,question_hash TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,scenario_id))');
-  this.db.run('CREATE INDEX IF NOT EXISTS idx_evaluation_gaps ON agent_evaluations(brand_id,intent,missing_source)');
+  migrateOwnedDatabase(this.db,'agent.quality',[{version:1,name:'baseline',up:(db)=>{
+   db.run('CREATE TABLE IF NOT EXISTS agent_evaluations(brand_id TEXT NOT NULL,scenario_id TEXT NOT NULL,intent TEXT NOT NULL,resolved INTEGER NOT NULL,supported INTEGER NOT NULL,missing_source TEXT,question_hash TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,scenario_id))');
+   db.run('CREATE INDEX IF NOT EXISTS idx_evaluation_gaps ON agent_evaluations(brand_id,intent,missing_source)');
+  }}]);
  }
  record(event:EvaluationRecord) {
   if(!event.brandId?.trim()||!event.scenarioId?.trim()||!event.intent?.trim())throw new Error('Missing evaluation identity');

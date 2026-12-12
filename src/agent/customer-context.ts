@@ -3,6 +3,7 @@ import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {resolveDataPath} from '../domain/data-dir';
+import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
 
 export interface CustomerFact {
  key:string;value:string;sourceMessageId:string;confidence:number;verifiedAt:number;expiresAt?:number;
@@ -16,9 +17,11 @@ export class CustomerContextStore {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
   this.db=new Database(dbPath);
   this.db.run('PRAGMA journal_mode = WAL');
-  this.db.run('CREATE TABLE IF NOT EXISTS customer_facts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,source_message_id TEXT NOT NULL,confidence REAL NOT NULL,verified_at INTEGER NOT NULL,expires_at INTEGER,PRIMARY KEY(brand_id,contact_id,key))');
-  this.db.run('CREATE TABLE IF NOT EXISTS customer_cases(case_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,intent TEXT NOT NULL,source_message_id TEXT NOT NULL,status TEXT NOT NULL,provider_receipt_id TEXT,updated_at INTEGER NOT NULL)');
-  this.db.run('CREATE INDEX IF NOT EXISTS idx_cases_customer ON customer_cases(brand_id,contact_id)');
+  migrateOwnedDatabase(this.db,'agent.customer_context',[{version:1,name:'baseline',up:(db)=>{
+   db.run('CREATE TABLE IF NOT EXISTS customer_facts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,source_message_id TEXT NOT NULL,confidence REAL NOT NULL,verified_at INTEGER NOT NULL,expires_at INTEGER,PRIMARY KEY(brand_id,contact_id,key))');
+   db.run('CREATE TABLE IF NOT EXISTS customer_cases(case_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,intent TEXT NOT NULL,source_message_id TEXT NOT NULL,status TEXT NOT NULL,provider_receipt_id TEXT,updated_at INTEGER NOT NULL)');
+   db.run('CREATE INDEX IF NOT EXISTS idx_cases_customer ON customer_cases(brand_id,contact_id)');
+  }}]);
  }
  recordFact(input:{brandId:string;contactId:string;key:string;value:string;sourceMessageId:string;confidence?:number;verifiedAt?:number;expiresAt?:number}) {
   if(!input.brandId||!input.contactId||!input.key||!input.value||!input.sourceMessageId)throw new Error('Incomplete fact provenance');
