@@ -125,29 +125,41 @@ export type Commitment = 'free' | 'guarantee' | 'refund' | 'same_day';
 
 const COMMITMENTS: Array<[Commitment, RegExp]> = [
   // English "free" counts only next to what is given away, so "feel free" and "sugar-free" do not.
-  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?<![\p{L}-])free\s+(?:shipping|delivery|trial|gift|installation|consultation|session|of\s+charge)|for\s+free/iu],
-  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان"; one prefix letter is allowed.
-  ['guarantee', /(?<![\p{L}])[وفبل]?(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])مضمون(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/iu],
-  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت)?ترجع|(?:هن|ن|هت|ت)رجع(?:لك|لكم|ك)\s+(?:ال)?فلوس/iu],
-  // "النهاردة" alone is too common; it counts with a delivery verb next to it.
-  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|هن|ت|ي|ن)وصل\S*\s+(?:\S+\s+)?النهارد[هة]|توصيل\s+النهارد[هة]/iu],
+  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?:بدون|من\s+غير)\s+(?:أي\s+|اي\s+)?(?:مصاريف|تكلف[ةه]|رسوم)\s+(?:[إا]ضافي[ةه]|زياد[ةه])|(?<![\p{L}-])free\s+(?:shipping|delivery|trial|gift|installation|consultation|session|returns?|exchanges?|of\s+charge)|for\s+free|(?:at\s+)?no\s+(?:extra|additional)\s+(?:cost|charge)s?/giu],
+  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان"; up to two prefix letters
+  // ("للضمان", "وبالضمان"). Only the first-person verb counts: "الباقة تضمن" means "includes".
+  ['guarantee', /(?<![\p{L}])[وفبل]{0,2}(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])مضمون(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])(?:ب|ه)?[اأن]ضمن(?:لك|لكم|لكو|ك)?(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/giu],
+  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت|ه)?ت?رجع|(?:هن|ن|هت|ت)رجع(?:لك|لكم|ك)\s+(?:ال)?فلوس/giu],
+  // "النهاردة" and "اليوم" alone are too common; each counts with a delivery word next to it.
+  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|هن|ت|ي|ن)وصل\S*\s+(?:\S+\s+)?(?:النهارد[هة]|اليوم(?![\p{L}]))|توصيل\s+(?:النهارد[هة]|اليوم(?![\p{L}]))|(?<![\p{L}])(?:delivered|arrives?|ships?)\s+today(?![\p{L}])/giu],
 ];
 /** A promise right after one of these words is denied ("التوصيل مش مجاني", "no refunds"). */
-const NEGATION_BEFORE = /(?:^|[\s،,.])(?:مش|مفيش|مافيش|ما\s*في|لا|غير|بدون|ليس|مو|no|not|non|without|isn't|aren't)\s+$/iu
+const NEGATION_BEFORE = /(?:^|[\s،,.])(?:مش|مفيش|مافيش|ما\s*في|لا|بدون|ليس|مو|no|not|non|without|isn't|aren't)\s+$/iu;
+const NEGATION_WINDOW = 12;
 
-/** The promises a reply makes, once per kind, with the words that make each one. */
+/**
+ * The promises a reply makes, once per kind, with the words that make each one. A kind counts when any
+ * of its mentions is not denied: "الشحن مش مجاني بس التركيب مجاني" still promises something free.
+ */
 export function extractCommitments(text: string): Array<{ commitment: Commitment; text: string }> {
   return COMMITMENTS.flatMap(([commitment, pattern]) => {
-    const match = pattern.exec(text);
-    if (!match || NEGATION_BEFORE.test(text.slice(Math.max(0, match.index - 12), match.index))) return [];
-    return [{ commitment, text: match[0] }];
+    for (const match of text.matchAll(pattern)) {
+      if (!NEGATION_BEFORE.test(text.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index))) {
+        return [{ commitment, text: match[0] }];
+      }
+    }
+    return [];
   });
 }
 
+/** Words with which a customer states an amount about themselves: a budget or what they have. */
+const SELF_STATEMENT_BEFORE = /(?:ميزاني(?:ت|ة|ه)|معاي(?:ا)?|معانا|(?<![\p{L}])budget|(?<![\p{L}])i\s+(?:have|'ve\s+got))[^؟?]*$/iu;
+const SELF_STATEMENT_WINDOW = 24;
+
 /**
  * Amounts the customer stated as facts about themselves, such as a budget, with the multiplier and any
- * currency they named. A number they put forward as a price or a discount ("بـ 2000", "خصم 30%") is an
- * ask, not evidence, and a bare count never backs a percentage.
+ * currency they named. Any other number the customer wrote is an ask ("ممكن تعملهولي 2000؟", "بـ 2000",
+ * "خصم 30%", a date or a count), and agreeing to it is a promise the owner has to make.
  */
 function customerAmounts(customerText: string): ClaimEvidence['amounts'] {
   const normalized = asciiDigits(customerText);
@@ -163,6 +175,7 @@ function customerAmounts(customerText: string): ClaimEvidence['amounts'] {
       end += multiplier[0].length;
     }
     if (PERCENT_AFTER.test(normalized.slice(end)) || PRICE_WORD_BEFORE.test(before) || DISCOUNT_WORD_BEFORE.test(before)) continue;
+    if (!SELF_STATEMENT_BEFORE.test(normalized.slice(Math.max(0, start - SELF_STATEMENT_WINDOW), start))) continue;
     const currency = currencyAfter(normalized.slice(end))?.code ?? CURRENCY_BEFORE.exec(before)?.[1];
     amounts.push(currency ? { value, currency: currencyCode(currency) } : { value });
   }

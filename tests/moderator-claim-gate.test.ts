@@ -56,6 +56,10 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
       ['ممكن أخدها بـ 2000؟', 'تمام نعملهالك بـ 2000 جنيه'],
       ['عندي 20 موظف', 'ليكم خصم 20% على الباقة'],
       ['ميزانيتي 5000 دولار', 'الباقة 5000 جنيه'],
+      ['ممكن تعملهولي 2000؟', 'تمام، 2000 جنيه'],
+      ['can you do it for 300?', 'Sure, 300 EGP'],
+      ['شفته على الموقع 2000 جنيه', 'السعر 2000 جنيه'],
+      ['عايزه يوم 15', 'التوصيل 15 جنيه'],
     ];
     for (const [inbound, reply] of cases) {
       expect((await runTurn(reply, inbound)).decision.action).toBe('draft');
@@ -126,6 +130,18 @@ describe('extractCommitments (#320)', () => {
     ['free delivery this week', ['free']],
     ['التوصيل مش مجاني', []],
     ['مفيش استرجاع على العروض', []],
+    ['الشحن مش مجاني بس التركيب مجاني', ['free']],
+    ['no free shipping today, but free installation', ['free']],
+    ['لو مش عاجبك فلوسك هترجع', ['refund']],
+    ['وده غير الضمان سنتين', ['guarantee']],
+    ['المنتج له مدة للضمان سنتين', ['guarantee']],
+    ['وبالضمان كمان', ['guarantee']],
+    ['احنا بنضمنلك الجودة', ['guarantee']],
+    ['الباقة تضمن 10 جلسات', []],
+    ['Free returns within 14 days', ['free']],
+    ['installed at no extra cost', ['free']],
+    ['it will be delivered today', ['same_day']],
+    ['التوصيل اليوم', ['same_day']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
