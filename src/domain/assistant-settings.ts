@@ -1,5 +1,5 @@
 import { isRecord } from './sqlite-values';
-import type { ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
+import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -22,6 +22,13 @@ export function isVoiceProfiles(value: unknown): value is VoiceProfile[] {
     (value.length === 0 || value.some(profile => profile.enabled));
 }
 
+export function isDisclosurePolicy(value: unknown): value is DisclosurePolicy {
+  return isRecord(value) && Object.keys(value).every(key => ['mode','text','identityQuestion'].includes(key)) &&
+    (value.mode === 'off' || value.mode === 'first_message' || value.mode === 'always_signature') &&
+    typeof value.text === 'string' && value.text.length <= 500 &&
+    (value.identityQuestion === 'answer_honestly' || value.identityQuestion === 'handoff_to_human');
+}
+
 export function isPersonaPatch(value: unknown): value is Partial<ModeratorPersona> {
   if (!isRecord(value)) return false;
   return Object.entries(value).every(([key,v]) => {
@@ -32,6 +39,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'rules': return Array.isArray(v) && v.length <= 100 && v.every((item: unknown) => bounded(item,2000));
       case 'model': case 'voiceName': return bounded(v,160);
       case 'voiceProfiles': return isVoiceProfiles(v);
+      case 'disclosure': return isDisclosurePolicy(v);
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';

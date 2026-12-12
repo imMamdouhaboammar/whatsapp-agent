@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brush, AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, HardDrive, LockKeyhole, LogOut, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
-import type { ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
+import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, SystemStatus, WorkspaceStats } from '../api/types';
 import { SUPPORTED_GEMINI_MODELS } from '../api/types';
 import { api } from '../api/client';
 import { Gemini, Google, ModelIcon } from '@lobehub/icons';
@@ -359,6 +359,9 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
     setPersona((previous) => ({ ...previous, [key]: value }));
     setSavedNotice(false);
   };
+  // WA-AUDIT-10 (#251): owner-chosen introduction; the never-claim-human guardrail is fixed.
+  const disclosure: DisclosurePolicy = { mode: 'off', text: '', identityQuestion: 'answer_honestly', ...persona.disclosure };
+  const setDisclosure = (patch: Partial<DisclosurePolicy>) => setField('disclosure', { ...disclosure, ...patch });
 
   const navigate = (section: SettingsSection) => {
     if (section === active || voiceDesignBusy) return;
@@ -481,6 +484,24 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                       <label className="wa-ps-field"><span>{tr('اللغة واللهجة', 'Language & dialect')}</span><select required value={persona.language} onChange={(event) => setField('language', event.target.value)}>{DIALECT_OPTIONS.map(option => <option key={option.language} value={option.language}>{language === 'ar' ? option.ar : option.en}</option>)}{!DIALECT_OPTIONS.some(option => option.language === persona.language) && <option value={persona.language}>{persona.language}</option>}</select></label>
                     </div>
                     <label className="wa-ps-field"><span>{tr('نبرة الحديث', 'Tone of voice')}</span><input dir="auto" maxLength={2000} required value={persona.tone} onChange={(event) => setField('tone', event.target.value)} /></label>
+                    </div>
+                  </section>
+                  <section className="wa-ps-card" aria-labelledby="wa-ps-disclosure-title">
+                    <div className="wa-ps-card-head"><div><h2 id="wa-ps-disclosure-title">{tr('التعريف بالمساعد', 'Assistant disclosure')}</h2><p>{tr('اختار إزاي المساعد يعرّف نفسه للعملاء. لو حد سأل بجدية إذا كان بيكلم بوت، المساعد عمره ما هيقول إنه إنسان، مهما كان الاختيار.', 'Choose how the assistant introduces itself. Whatever you pick, it never claims to be human when someone sincerely asks.')}</p></div></div>
+                    <div className="wa-ps-section-body">
+                      <div className="wa-ps-field-grid">
+                        <label className="wa-ps-field"><span>{tr('التعريف التلقائي', 'Automatic introduction')}</span><select value={disclosure.mode} onChange={(event) => setDisclosure({ mode: event.target.value === 'first_message' || event.target.value === 'always_signature' ? event.target.value : 'off' })}>
+                          <option value="off">{tr('من غير تعريف', 'Off')}</option>
+                          <option value="first_message">{tr('في أول رد في المحادثة', 'On the first reply in a chat')}</option>
+                          <option value="always_signature">{tr('في آخر كل رد', 'At the end of every reply')}</option>
+                        </select></label>
+                        <label className="wa-ps-field"><span>{tr('لو حد سأل: إنت بوت؟', 'When asked "are you a bot?"')}</span><select value={disclosure.identityQuestion} onChange={(event) => setDisclosure({ identityQuestion: event.target.value === 'handoff_to_human' ? 'handoff_to_human' : 'answer_honestly' })}>
+                          <option value="answer_honestly">{tr('يرد بصراحة إنه مساعد آلي', 'Answer honestly that it is an assistant')}</option>
+                          <option value="handoff_to_human">{tr('يحوّل المحادثة لحد من الفريق', 'Hand the chat to a person')}</option>
+                        </select></label>
+                      </div>
+                      {disclosure.mode !== 'off' && <label className="wa-ps-field"><span>{tr('نص التعريف', 'Introduction text')}</span><input dir="auto" maxLength={500} value={disclosure.text} placeholder={tr('سيبه فاضي عشان نستخدم نص قصير جاهز', 'Leave empty to use a short default')} onChange={(event) => setDisclosure({ text: event.target.value })} /></label>}
+                      <p className="wa-ps-field-meta">{tr('قوانين الإفصاح بتختلف من بلد للتاني، وانت المسؤول عن الاختيار المناسب لنشاطك.', 'Disclosure rules differ by country; you are responsible for the setting that fits your business.')}</p>
                     </div>
                   </section>
                   <section className="wa-ps-card wa-ps-instructions">

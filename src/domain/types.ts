@@ -194,6 +194,18 @@ export interface ModeratorPersona {
   maxTypingDelayMs: number;
   voiceName?: string;
   voiceProfiles?: VoiceProfile[];
+  /** WA-AUDIT-10 (#251): owner-chosen self-introduction; the never-claim-human guardrail is fixed. */
+  disclosure?: DisclosurePolicy;
+}
+
+export type DisclosureMode = 'off' | 'first_message' | 'always_signature';
+export type IdentityQuestionResponse = 'answer_honestly' | 'handoff_to_human';
+export interface DisclosurePolicy {
+  mode: DisclosureMode;
+  /** Owner-written introduction; empty uses a short default in the persona language. */
+  text: string;
+  /** What happens when someone sincerely asks whether they are talking to a bot. */
+  identityQuestion: IdentityQuestionResponse;
 }
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'qr_ready' | 'pairing_code_ready' | 'connected' | 'failed';

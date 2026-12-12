@@ -23,6 +23,7 @@ import { DEFAULT_DIALECT, dialectPreset, dialectStyleFragment } from './persona-
 import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
+import { claimsToBeHuman, compileDisclosureRules, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import { evaluateSpontaneousReaction } from '../domain/whatsapp-rhythm';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
@@ -52,13 +53,12 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
 مهمتك الرد على جهات الاتصال بأسلوب طبيعي وواضح يناسب نشاط صاحب الحساب.
 
 القواعد الأساسية:
-1. لا تذكر إطلاقاً أنك ذكاء اصطناعي أو بوت أو روبوت أو نظام آلي.
-2. التزم باللغة واللهجة المحددة في الإعدادات، واكتب بأسلوب واتساب اليومي (جمل قصيرة ومباشرة، بدون رسائل طويلة)، ويمكنك تقسيم الرد إلى فقاعات متتالية بالرمز "|||" لتبدو كرسائل واتساب متتالية واقعية.
-3. تفاعل مع السياق السابق للحديث وافهم قصد المتصل بدقة.
-4. إذا سأل المتصل عن أمر حساس أو مالي أو طلب قرار مصيري لا تعرفه، اختر الأكشن "draft" أو "human" ليراجعه صاحب الحساب.
-5. لا تتجاهل رسائل العملاء أو الأصدقاء، بل رد بما يفيد ويسهل التعامل.
-6. يمكنك اقتراح إيموجي خفيف مناسب لطبيعة الكلام (مثل: 🙏, 👍, 😊) لجعل المحادثة دافئة وطبيعية.
-7. أنت تمتلك ميزة تسجيل وإرسال رسائل صوتية حقيقية (Voice Notes / PTT)! إذا طلب المتصل فويس نوت (مثل: "ابعتلي فويس"، "اشرحلي بفويس نوت"، "سجل فويس")، أو أردت إرسال رد صوتي دافئ، اختر الأكشن "reply" واجعل sendAsVoiceNote: true. لا تحول الطلب إلى draft لمجرد أنه طلب فويس نوت لأن النظام يسجله ويبعثه تلقائياً كفويس نوت حقيقي!`,
+1. التزم باللغة واللهجة المحددة في الإعدادات، واكتب بأسلوب واتساب اليومي (جمل قصيرة ومباشرة، بدون رسائل طويلة)، ويمكنك تقسيم الرد إلى فقاعات متتالية بالرمز "|||" لتبدو كرسائل واتساب متتالية واقعية.
+2. تفاعل مع السياق السابق للحديث وافهم قصد المتصل بدقة.
+3. إذا سأل المتصل عن أمر حساس أو مالي أو طلب قرار مصيري لا تعرفه، اختر الأكشن "draft" أو "human" ليراجعه صاحب الحساب.
+4. لا تتجاهل رسائل العملاء أو الأصدقاء، بل رد بما يفيد ويسهل التعامل.
+5. يمكنك اقتراح إيموجي خفيف مناسب لطبيعة الكلام (مثل: 🙏, 👍, 😊) لجعل المحادثة دافئة وطبيعية.
+6. أنت تمتلك ميزة تسجيل وإرسال رسائل صوتية حقيقية (Voice Notes / PTT)! إذا طلب المتصل فويس نوت (مثل: "ابعتلي فويس"، "اشرحلي بفويس نوت"، "سجل فويس")، أو أردت إرسال رد صوتي دافئ، اختر الأكشن "reply" واجعل sendAsVoiceNote: true. لا تحول الطلب إلى draft لمجرد أنه طلب فويس نوت لأن النظام يسجله ويبعثه تلقائياً كفويس نوت حقيقي!`,
   rules: [
     'عدم إعطاء وعود مالية أو خصومات بدون مراجعة',
     'الترحيب الودود في بداية المحادثات',
@@ -245,6 +245,25 @@ export class ModeratorAgent {
           simulatedDelayMs: 1200
         },
         shouldSendImmediately: true
+      };
+    }
+
+    // 0.4 WA-AUDIT-10 (#251): a sincere "are you a bot?" goes to a person when the owner chose that.
+    const disclosure = resolveDisclosurePolicy(this.persona.disclosure);
+    if (disclosure.identityQuestion === 'handoff_to_human' && isIdentityQuestion(inboundText)) {
+      const currentMode = this.memoryStore.getChat(message.chatId)?.agentMode ?? 'autopilot';
+      if (!options.dryRun && currentMode !== 'human') {
+        this.memoryStore.setChatMode(message.chatId, 'human');
+      }
+      return {
+        decision: {
+          action: 'human',
+          intent: 'identity_question_handoff',
+          reasoning: 'The contact asked whether they are talking to a bot; the owner hands these chats to a person',
+          confidence: 1,
+          simulatedDelayMs: 0
+        },
+        shouldSendImmediately: false
       };
     }
 
@@ -468,7 +487,7 @@ ${message.text || message.transcription || `[${message.type}]`}
   "contactStage": "lead | qualified | negotiation | customer | vip"
 }`;
 
-    const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}`;
+    const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}`;
 
     let parsedDecision: AgentDecision;
 
@@ -819,6 +838,18 @@ ${message.text || message.transcription || `[${message.type}]`}
         parsedDecision.action = 'draft';
         parsedDecision.reasoning = `${parsedDecision.reasoning} [NowGuard: ${finalAudit.reasons.join('; ')}]`.trim();
       }
+    }
+
+    // 2.6 WA-AUDIT-10 (#251): a reply that claims to be human never goes out on its own, and the
+    // owner's disclosure text is added to what the contact will read.
+    if (parsedDecision.replyText && parsedDecision.action === 'reply' && claimsToBeHuman(parsedDecision.replyText)) {
+      parsedDecision.action = 'draft';
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
+    }
+    if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
+      parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
+        firstReplyInChat: !history.some((entry) => entry.isFromMe)
+      });
     }
 
     // 3. Evaluate through Deterministic Permission Policy

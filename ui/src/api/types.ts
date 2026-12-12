@@ -217,6 +217,13 @@ export interface ModeratorPersona {
   maxTypingDelayMs: number;
   voiceName?: string;
   voiceProfiles?: VoiceProfile[];
+  disclosure?: DisclosurePolicy;
+}
+
+export interface DisclosurePolicy {
+  mode: 'off' | 'first_message' | 'always_signature';
+  text: string;
+  identityQuestion: 'answer_honestly' | 'handoff_to_human';
 }
 
 export interface PolicyConfig {

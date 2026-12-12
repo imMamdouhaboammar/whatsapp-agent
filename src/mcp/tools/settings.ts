@@ -23,7 +23,7 @@ export const settingsTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_update_persona_settings',
-    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, policy.defaultAction, policy.minConfidence, policy.rules).',
+    description: 'Update AI persona and autonomy policy settings (name, language, tone, systemPrompt, rules, model, temperature, minConfidence, simulateTypingDelay, minTypingDelayMs, maxTypingDelayMs, voiceName, voiceProfiles, disclosure {mode: off|first_message|always_signature, text, identityQuestion: answer_honestly|handoff_to_human}, policy.defaultAction, policy.minConfidence, policy.rules).',
     readOnly: false,
     annotations: { readOnlyHint: false, idempotentHint: true },
     inputSchema: {
