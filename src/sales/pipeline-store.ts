@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
+import { addColumnIfMissing, migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import {
   isBuyingSignal,
@@ -95,6 +96,11 @@ export class SalesPipelineStore {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
+    migrateOwnedDatabase(this.db, 'sales.pipeline', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+  }
+
+  /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
+  private createBaselineSchema() {
     this.db.run(`
       CREATE TABLE IF NOT EXISTS sales_deals (
         brand_id TEXT NOT NULL,
@@ -128,10 +134,7 @@ export class SalesPipelineStore {
         followup_template TEXT NOT NULL DEFAULT ''
       )
     `);
-    const configColumns = this.db.query<{ name: string }, []>('PRAGMA table_info(sales_configs)').all();
-    if (!configColumns.some((column) => column.name === 'followup_template')) {
-      this.db.run("ALTER TABLE sales_configs ADD COLUMN followup_template TEXT NOT NULL DEFAULT ''");
-    }
+    addColumnIfMissing(this.db, 'sales_configs', 'followup_template', "followup_template TEXT NOT NULL DEFAULT ''");
   }
 
   getConfig(brandId: string): SalesPlaybookConfig {

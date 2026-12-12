@@ -1,5 +1,6 @@
 import type { DraftOutcome } from '../../../domain/send-ledger';
 import { Database } from 'bun:sqlite';
+import { addColumnIfMissing, migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
 import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -184,8 +185,14 @@ export class CeoExecutiveSettingsStore {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new Database(dbPath);
+    this.db.run('PRAGMA journal_mode = WAL');
+    this.db.run('PRAGMA busy_timeout = 5000');
+    migrateOwnedDatabase(this.db, 'executive', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+  }
+
+  /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
+  private createBaselineSchema(): void {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS ceo_executive_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         ceo_phone TEXT,
@@ -248,16 +255,7 @@ export class CeoExecutiveSettingsStore {
         updated_at INTEGER NOT NULL
       ) STRICT;
     `);
-    this.ensureColumns();
-  }
-
-  private ensureColumns(): void {
-    const addIfMissing = (table: string, column: string, ddl: string) => {
-      const cols = this.db.query<{ name?: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) {
-        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
-      }
-    };
+    const addIfMissing = (table: string, column: string, ddl: string) => addColumnIfMissing(this.db, table, column, ddl);
     addIfMissing('ceo_executive_settings', 'auto_follow_up_enabled', 'auto_follow_up_enabled INTEGER NOT NULL DEFAULT 0');
     addIfMissing('ceo_executive_settings', 'quiet_start_hour', 'quiet_start_hour INTEGER NOT NULL DEFAULT 21');
     addIfMissing('ceo_executive_settings', 'quiet_end_hour', 'quiet_end_hour INTEGER NOT NULL DEFAULT 9');
