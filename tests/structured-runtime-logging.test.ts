@@ -36,7 +36,7 @@ describe('structured runtime logging (#264)', () => {
     });
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await mediator.mediate({ thread, employeeMessageText: 'still waiting', peerNameOrRole: 'Design' });
+      await mediator.mediate({ thread, employeeMessageText: 'still waiting', peerNameOrRole: 'Design', sourceMessageId: 'msg-1' });
       const lines = parsedLines(warn.mock.calls);
       const escalation = lines.find((line) => line.event === 'executive_conflict_escalation_failed');
       expect(escalation).toEqual({ error: 'Error', level: 'warn', event: 'executive_conflict_escalation_failed' });

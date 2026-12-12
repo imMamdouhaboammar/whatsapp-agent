@@ -163,6 +163,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       thread,
       employeeMessageText: 'مستني التصميم من سارة',
       peerNameOrRole: 'سارة',
+      sourceMessageId: 'msg-auto',
     });
     expect(resolvedConflict?.status).toBe('auto_resolved');
     expect(
@@ -193,6 +194,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
       thread,
       employeeMessageText: 'سارة مش فاضية عشان عميل تاني',
       peerNameOrRole: 'سارة',
+      sourceMessageId: 'msg-escalate',
     });
     expect(escalated?.status).toBe('escalated_to_ceo');
 
