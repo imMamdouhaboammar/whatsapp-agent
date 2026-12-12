@@ -5,6 +5,7 @@ import type { FollowUpStore } from '../agent/follow-ups';
 import type { AgentDecision, AgentMode, ChatMessage, ContactStage } from '../domain/types';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
+import { extractCommercialClaims, verifyCommercialClaims, type ClaimEvidence } from '../domain/commercial-claims';
 import { analyzeSalesSignals } from './signal-detector';
 import {
   isSalesStage,
@@ -71,6 +72,18 @@ function buildCatalogContext(items: CatalogItem[], offer?: BundleOfferCalculatio
     );
   }
   return lines.join('\n');
+}
+
+/** #318: the only prices and discount a sales reply may state this turn. */
+function offerEvidence(items: CatalogItem[], offer?: BundleOfferCalculation): ClaimEvidence {
+  const amounts = items.flatMap((item) => [item.priceCents, item.anchorPriceCents ?? item.priceCents]
+    .map((cents) => ({ value: cents / 100, currency: item.currency })));
+  if (offer) {
+    for (const cents of [offer.subtotalCents, offer.anchorTotalCents, offer.discountCents, offer.finalTotalCents, offer.savingsFromAnchorCents]) {
+      amounts.push({ value: cents / 100, currency: offer.currency });
+    }
+  }
+  return { amounts, percents: offer && offer.appliedDiscountPct > 0 ? [offer.appliedDiscountPct] : [] };
 }
 
 function parseLlmSalesJson(raw: string): {
@@ -191,6 +204,7 @@ export class SalesAgent {
 
     let replyText = '';
     let parsed: ReturnType<typeof parseLlmSalesJson> = null;
+    let unparseable = false;
     try {
       const response = await this.deps.model.generateContent(
         [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -201,9 +215,9 @@ export class SalesAgent {
           systemInstruction
         }
       );
-      const rawText = response.text?.trim() ?? '';
-      parsed = parseLlmSalesJson(rawText);
-      replyText = parsed?.replyText || rawText;
+      parsed = parseLlmSalesJson(response.text?.trim() ?? '');
+      replyText = parsed?.replyText ?? '';
+      unparseable = !replyText;
     } catch {
       replyText = 'أهلاً بك! يسعدني أساعدك تختار الأنسب لاحتياجك. ممكن تقولي إيه أكتر حاجة بتدور عليها حالياً؟';
     }
@@ -219,8 +233,19 @@ export class SalesAgent {
       Boolean(offer?.requiresApproval) ||
       Boolean(offer && offer.finalTotalCents >= config.requireApprovalAboveCents && analysis.recommendedStage === 'closing');
 
+    const offerItems = (offer?.skus ?? []).map((sku) => this.deps.catalog.getItem(brandId, sku))
+      .filter((item): item is CatalogItem => item !== undefined);
+    const unverifiedClaims = verifyCommercialClaims(
+      extractCommercialClaims(replyText),
+      offerEvidence([...catalogItems, ...offerItems], offer)
+    );
+    const holdForOwner = requiresApproval || unparseable || unverifiedClaims.length > 0;
     const finalAction: AgentDecision['action'] =
-      agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || requiresApproval ? 'draft' : 'reply';
+      agentMode === 'human' ? 'ignore' : agentMode === 'copilot' || holdForOwner ? 'draft' : 'reply';
+    const holdReasons = [
+      unparseable ? 'model output was not the reply JSON, nothing was sent' : '',
+      unverifiedClaims.length ? `not in the computed offer: ${unverifiedClaims.map((claim) => claim.text).join(', ')}` : '',
+    ].filter(Boolean);
 
     const nextStage = parsed?.nextStage ?? analysis.recommendedStage;
     const recommendedSkus = parsed?.recommendedSkus?.length ? parsed.recommendedSkus : candidateSkus;
@@ -269,7 +294,10 @@ export class SalesAgent {
         action: finalAction,
         intent: `sales_${nextStage}`,
         replyText,
-        reasoning: `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
+        reasoning: [
+          `SalesAgent [${analysis.tactic}] signals=[${analysis.signals.join(',')}] score=${nextScore}`,
+          ...holdReasons.map((reason) => `[Claim gate: ${reason}]`),
+        ].join(' '),
         confidence: 0.9,
         simulatedDelayMs: 1200,
         contactStage: CONTACT_STAGE_MAP[nextStage]

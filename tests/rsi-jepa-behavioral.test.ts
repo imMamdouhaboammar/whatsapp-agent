@@ -133,7 +133,7 @@ describe('RSI-JEPA Behavioral Contracts', () => {
     const orchestrator = new RsiCycleOrchestrator({ worldModel, memoryManager, ledger });
 
     const gemini = createBoundaryGeminiStub((prompt) => {
-      if (prompt.includes('distillation')) {
+      if (prompt.includes('distilledRules')) {
         return JSON.stringify({
           distilledRules: [
             'NEVER give financial promises, discounts, or price cuts without operator confirmation',
@@ -190,14 +190,16 @@ describe('RSI-JEPA Behavioral Contracts', () => {
     expect(ledger.getRecentTransitions('brand-beh', 10).length).toBe(1);
     expect(ledger.getRecentGenerations('brand-beh', 10).some((g) => g.status === 'promoted')).toBe(true);
 
-    // 3. Compaction via RSI promotes distilled rules cleanly once rules exceed the 5-rule floor
+    // 3. Compaction is only a proposal until the owner approves it; approval promotes it via RSI
     memoryManager.addEnforcedRule('ALWAYS verify stock before confirming dispatch');
     memoryManager.addEnforcedRule('NEVER promise same-day delivery outside Cairo');
     memoryManager.addEnforcedRule('ALWAYS escalate refund disputes to operator');
     expect(memoryManager.getWorkbook().enforcedRules.length).toBeGreaterThan(5);
-    const compacted = await engine.performCompaction();
-    expect(compacted).toBe(true);
-    expect(memoryManager.getWorkbook().enforcedRules.length).toBe(3);
+    const proposal = await engine.performCompaction();
+    if (!proposal) throw new Error('expected a compaction proposal');
+    expect(memoryManager.getWorkbook().enforcedRules.length).toBeGreaterThan(5);
+    expect(engine.resolveCompaction(proposal.id, 'approve')).toEqual({ status: 'applied' });
+    expect(memoryManager.getWorkbook().enforcedRules).toEqual(proposal.proposedRules);
 
     ledger.close();
   });

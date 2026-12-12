@@ -170,7 +170,7 @@ describe('SalesAgent & Pipeline Integration', () => {
       model: {
         generateContent: async () => ({
           text: JSON.stringify({
-            replyText: 'أهلاً بك! سعر الباقة 500 جنيه.',
+            replyText: 'أهلاً بك! تحب أعرفك على الباقات المتاحة؟',
             nextStage: 'value_framing',
             recommendedSkus: [],
             appliedDiscountPct: 0,

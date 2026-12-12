@@ -388,7 +388,7 @@ describe('Continuous Learning & Self-Correction Engine', () => {
           factsAdded: 0,
           summary: 'OK'
         }));
-      spyOn(mockEngine, 'performCompaction').mockResolvedValue(true);
+      spyOn(mockEngine, 'performCompaction').mockResolvedValue(undefined);
 
       const reflectionWorker = new ReflectionWorker({
         memoryStore,
@@ -432,7 +432,7 @@ describe('Continuous Learning & Self-Correction Engine', () => {
 
       const compactRes = await app.request('/api/learning/compact', { method: 'POST' });
       expect(compactRes.status).toBe(200);
-      expect(await compactRes.json()).toMatchObject({ success: true, compacted: true });
+      expect(await compactRes.json()).toEqual({ success: true, proposal: null });
     });
 
     it('captures operator draft rejection & edits and queues feedback for reflection worker', async () => {
