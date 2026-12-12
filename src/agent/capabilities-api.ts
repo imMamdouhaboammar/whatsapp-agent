@@ -11,7 +11,8 @@ import {BoundedPlanner} from './bounded-planner';
 import {WebScout} from './web-scout';
 import type {GeminiClient} from '../ai/gemini-client';
 import {CustomerContextStore} from './customer-context';
-import {FollowUpContactIdError,FollowUpStore} from './follow-ups';
+import {FollowUpContactIdError,FollowUpStore,isFollowUpStatus} from './follow-ups';
+import { pageQuery } from '../server/page-query';
 import {QualityLoop} from './quality-loop';
 import {DocumentExtractionService} from './media-service';
 import {clockTruth} from '../ai/temporal-guard';
@@ -44,7 +45,11 @@ function isValidBase64(str: string): boolean {
   }
   return true;
 }
-export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact}:{resolveFollowUpContact?:SalesFollowUpContactResolver}={}) {
+export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'generateContent'>,{resolveFollowUpContact,directoryContactId}:{
+ resolveFollowUpContact?:SalesFollowUpContactResolver;
+ /** Maps a chat JID to the identity directory's contact, where the transport keeps a directory. */
+ directoryContactId?:(brandId:string,jid:string)=>string|undefined;
+}={}) {
  const path=(filename:string)=>dataDir===':memory:' ? ':memory:' : join(dataDir,filename);
  const knowledge=new BrandKnowledgeStore({dbPath:path('agent-knowledge.sqlite')});
  const journal=new ActionJournal({dbPath:path('agent-actions.sqlite')});
@@ -75,7 +80,7 @@ export function createCapabilities(dataDir:string,model?:Pick<GeminiClient,'gene
   });
  };
  for(const item of connectors.listSheets())registerSheet(item.brandId,item.sheetId,item.gid);
- return {knowledge,journal,connectors,customers,followups,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
+ return {knowledge,journal,connectors,customers,followups,directoryContactId,quality,salesCatalog,salesPipeline,salesAgent,documents,registry,operator,planner,webScout,registerSheet,
   close:()=>{knowledge.close();journal.close();connectors.close();customers.close();followups.close();quality.close();salesCatalog.close();salesPipeline.close();taskEngine.close();}
  };
 }
@@ -217,8 +222,18 @@ export function registerCapabilityRoutes(app:Hono, capabilities:CapabilityEngine
  app.post('/api/brands/:brandId/customers/:contactId/optout',(c)=>{
   const {brandId,contactId}=c.req.param();
   if(!validBrand(brandId)||!contactId||contactId.length>128)return c.json({error:'Invalid identity'},400);
-  capabilities.followups.optOut(brandId,contactId);
+  // Follow-ups are keyed by directory contact, so an opt-out by chat JID must reach that contact too.
+  const directoryId=contactId.includes('@')?capabilities.directoryContactId?.(brandId,contactId):undefined;
+  capabilities.followups.optOut(brandId,contactId,...(directoryId?[directoryId]:[]));
   return c.json({optedOut:true});
+ });
+ app.get('/api/brands/:brandId/followups',(c)=>{
+  const brandId=c.req.param('brandId');
+  const page=pageQuery(c,true);
+  const status=c.req.query('status');
+  if(!validBrand(brandId)||!page||(status!==undefined&&!isFollowUpStatus(status)))return c.json({error:'Invalid follow-up query'},400);
+  c.header('Cache-Control','no-store');
+  return c.json(capabilities.followups.page(brandId,{...page,status}));
  });
  // A08: schedule is separate from sending; only official Cloud API eligibility can dispatch.
  app.post('/api/brands/:brandId/followups',async(c)=>{

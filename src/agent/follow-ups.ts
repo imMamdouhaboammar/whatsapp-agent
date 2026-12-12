@@ -10,7 +10,10 @@ export interface FollowUpInput {
 export interface FollowUpEvaluation {
  now:number;channel:'meta-cloud'|'baileys';optIn:boolean;templateApproved:boolean;timeZone:string;quietHours:{from:number;to:number};
 }
-export type FollowUpTrigger=FollowUpInput & {triggerId:string;status:'scheduled'|'attempting'|'sent'|'uncertain'|'cancelled';receiptId?:string;decisionReason?:string};
+const FOLLOW_UP_STATUSES=['scheduled','attempting','sent','uncertain','cancelled'] as const;
+export type FollowUpStatus=typeof FOLLOW_UP_STATUSES[number];
+export const isFollowUpStatus=(value:unknown):value is FollowUpStatus=>FOLLOW_UP_STATUSES.some(status=>status===value);
+export type FollowUpTrigger=FollowUpInput & {triggerId:string;status:FollowUpStatus;receiptId?:string;decisionReason?:string};
 const idFor=(v:FollowUpInput)=>createHash('sha256').update(JSON.stringify([v.brandId,v.contactId,v.reason,v.sourceWorkflowId])).digest('hex');
 export class FollowUpContactIdError extends Error {
  constructor(){super('Follow-ups need a directory contact id, not a chat JID');}
@@ -31,6 +34,7 @@ export class FollowUpStore {
    this.db.run('ALTER TABLE engagement_triggers ADD COLUMN decision_reason TEXT');
   }
   this.db.run('CREATE INDEX IF NOT EXISTS idx_followup_due ON engagement_triggers(status,due_at)');
+  this.db.run('CREATE INDEX IF NOT EXISTS idx_followup_brand_recent ON engagement_triggers(brand_id,updated_at)');
   // Older sales follow-ups were keyed by chat JID without consent or template evidence and can never be sent.
   this.db.query("UPDATE engagement_triggers SET status='cancelled',decision_reason='legacy_identity',updated_at=? WHERE status='scheduled' AND instr(contact_id,'@')>0").run(Date.now());
   this.db.run('CREATE TABLE IF NOT EXISTS engagement_optouts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,contact_id))');
@@ -60,7 +64,7 @@ export class FollowUpStore {
    (template_ref !== null && typeof template_ref !== 'string') ||
    (receipt_id !== null && typeof receipt_id !== 'string') ||
    (decision_reason !== null && typeof decision_reason !== 'string') ||
-   (status !== 'scheduled' && status !== 'attempting' && status !== 'sent' && status !== 'uncertain' && status !== 'cancelled')) {
+   !isFollowUpStatus(status)) {
    return null;
   }
   return {
@@ -68,6 +72,15 @@ export class FollowUpStore {
    sourceWorkflowId:source_workflow_id,consentRef:consent_ref??undefined,templateRef:template_ref??undefined,
    status,receiptId:receipt_id??undefined,decisionReason:decision_reason??undefined
   };
+ }
+ /** A brand's follow-ups, most recently changed first, so the owner can see what happened to each. */
+ page(brandId:string,{status,offset,limit}:{status?:FollowUpStatus;offset:number;limit:number}) {
+  const where=status?'brand_id=? AND status=?':'brand_id=?';
+  const args=status?[brandId,status]:[brandId];
+  const total=this.db.query<{n:number},string[]>(`SELECT COUNT(*) AS n FROM engagement_triggers WHERE ${where}`).get(...args)?.n??0;
+  const items=this.db.query<{trigger_id:string},(string|number)[]>(`SELECT trigger_id FROM engagement_triggers WHERE ${where} ORDER BY updated_at DESC,rowid DESC LIMIT ? OFFSET ?`)
+   .all(...args,limit,offset).map(row=>this.get(row.trigger_id)).filter((row):row is FollowUpTrigger=>row!==null);
+  return {items,total,nextOffset:offset+limit<total?offset+limit:null};
  }
  /** A bounded due scan; dispatch still owns the atomic status claim. */
  listDue(now:number,limit=25):FollowUpTrigger[] {
@@ -111,13 +124,16 @@ export class FollowUpStore {
  isOptedOut(brandId:string,contactId:string):boolean {
   return this.db.query('SELECT 1 FROM engagement_optouts WHERE brand_id=? AND contact_id=? LIMIT 1').get(brandId,contactId)!==null;
  }
- optOut(brandId:string,contactId:string):string[] {
-  let ids: string[] = [];
+ /** Every id given (a chat JID and its directory contact, say) is opted out together or not at all. */
+ optOut(brandId:string,...contactIds:string[]):string[] {
+  const ids: string[] = [];
   this.db.transaction(()=>{
-   this.db.query('INSERT OR IGNORE INTO engagement_optouts(brand_id,contact_id,created_at) VALUES(?,?,?)').run(brandId,contactId,Date.now());
-   const rows=this.db.query<{trigger_id:string}, [number, string, string]>("UPDATE engagement_triggers SET status='cancelled',decision_reason='opted_out',updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled' RETURNING trigger_id")
-    .all(Date.now(),brandId,contactId);
-   ids = rows.map(row=>row.trigger_id);
+   for(const contactId of contactIds){
+    this.db.query('INSERT OR IGNORE INTO engagement_optouts(brand_id,contact_id,created_at) VALUES(?,?,?)').run(brandId,contactId,Date.now());
+    const rows=this.db.query<{trigger_id:string}, [number, string, string]>("UPDATE engagement_triggers SET status='cancelled',decision_reason='opted_out',updated_at=? WHERE brand_id=? AND contact_id=? AND status='scheduled' RETURNING trigger_id")
+     .all(Date.now(),brandId,contactId);
+    ids.push(...rows.map(row=>row.trigger_id));
+   }
   }).immediate();
   return ids;
  }

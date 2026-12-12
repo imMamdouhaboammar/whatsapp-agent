@@ -5,6 +5,7 @@ import { POLICY_RULE_INTENTS } from './moderator-intents';
 import { isRecord } from './sqlite-values';
 import type { ModeratorPersona, PolicyConfig, PolicyRule, VoiceProfile } from './types';
 import { isSalesDialect, isSalesPersonaStyle, type SalesPlaybookConfig } from '../sales/types';
+import { isMetaTemplateName, META_TEMPLATE_NAME_PATTERN } from './meta-template-name';
 
 export type FablePatchMode = 'merge' | 'replace';
 export type FablePatchSection = 'persona' | 'policy' | 'learning' | 'sales';
@@ -228,6 +229,11 @@ function validateSalesPatch(value: unknown): string[] {
         break;
       case 'autoFollowUpHours':
         if (!finiteRange(v, 0, 720)) errors.push('config.sales.autoFollowUpHours must be between 0 and 720');
+        break;
+      case 'followUpTemplate':
+        if (typeof v !== 'string' || (v !== '' && !isMetaTemplateName(v))) {
+          errors.push('config.sales.followUpTemplate must be a Meta template name (lowercase letters, digits, underscores)');
+        }
         break;
       case 'valueProposition':
       case 'guaranteeStatement':
@@ -608,6 +614,7 @@ export function getFablePatchJsonSchema(): Record<string, unknown> {
               maxDiscountPct: { type: 'number', minimum: 0, maximum: 50 },
               requireApprovalAboveCents: { type: 'number', minimum: 0 },
               autoFollowUpHours: { type: 'number', minimum: 1, maximum: 168 },
+              followUpTemplate: { type: 'string', pattern: `^(?:${META_TEMPLATE_NAME_PATTERN})?$` },
               valueProposition: { type: 'string', maxLength: 500 },
               guaranteeStatement: { type: 'string', maxLength: 500 },
             },

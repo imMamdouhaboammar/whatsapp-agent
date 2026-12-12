@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { isMetaTemplateName } from '../domain/meta-template-name';
 
 /**
  * Official Meta Cloud API transport. It does not own the S01 send ledger:
@@ -125,8 +126,6 @@ const MAX_RECENT_EVENTS = 10_000;
 const META_MESSAGE_ID = /^wamid[.][A-Za-z0-9_+\-./:]{1,510}={0,2}$/;
 const PHONE_NUMBER = /^\d{6,15}$/;
 const CLOUD_JID = /^(\d{6,15})@s[.]whatsapp[.]net$/;
-const TEMPLATE_NAME = /^[a-z][a-z0-9_]{0,511}$/;
-export const isMetaTemplateName = (name: string): boolean => TEMPLATE_NAME.test(name);
 const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
 const MEDIA_ID = /^\d{1,64}$/;
 const MIME_TYPE = /^[a-z]+\/[a-z0-9.+-]{1,100}(?:;\s?[a-z0-9=.\-; ]{1,100})?$/i;
@@ -417,7 +416,7 @@ export class MetaCloudApi {
       throw new Error('Approved template and prior customer opt-in evidence are required');
     }
     const { name, languageCode, components } = request.template ?? {};
-    if (typeof name !== 'string' || !TEMPLATE_NAME.test(name) ||
+    if (typeof name !== 'string' || !isMetaTemplateName(name) ||
         typeof languageCode !== 'string' || !TEMPLATE_LANGUAGE.test(languageCode)) {
       throw new TypeError('Invalid approved template identifier');
     }

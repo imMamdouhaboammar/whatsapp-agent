@@ -383,3 +383,32 @@ test('#317: an imported rule with an unknown intent names the allowed intents', 
   expect(parsed.ok).toBe(false);
   if (!parsed.ok) expect(parsed.errors.join(' ')).toContain('financial_transaction');
 });
+
+function withTemplate(followUpTemplate: string) {
+  return parseFablePatchDocument({ format: 'fable-patch', schemaVersion: 1, config: { sales: { followUpTemplate } } });
+}
+
+test('#290: a patch carries the sales follow-up template and refuses a name Meta would reject', async () => {
+  const h = createHarness();
+  h.salesPipeline.saveConfig('default', { followUpTemplate: 'sales_followup' });
+  const app = createApiServer({
+    memoryStore: h.memoryStore,
+    moderatorAgent: h.moderatorAgent,
+    dualMemoryManager: h.dualMemoryManager,
+    dataDir: h.dir,
+    sse: h.sse,
+    salesPipeline: h.salesPipeline,
+  });
+
+  const exported = await (await app.request('/api/fable-patch/export?name=Baseline')).json();
+  expect(exported.config.sales.followUpTemplate).toBe('sales_followup');
+
+  expect(withTemplate('order_update_v2')).toMatchObject({ ok: true });
+  expect(withTemplate('')).toMatchObject({ ok: true });
+  expect(withTemplate('Order Update')).toEqual({
+    ok: false, errors: ['config.sales.followUpTemplate must be a Meta template name (lowercase letters, digits, underscores)'],
+  });
+
+  const schema = await (await app.request('/api/fable-patch/schema')).json();
+  expect(JSON.stringify(schema)).toContain('followUpTemplate');
+});
