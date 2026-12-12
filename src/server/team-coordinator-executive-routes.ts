@@ -4,6 +4,7 @@ import { isValidTimeZone } from '../domain/zoned-time';
 import {
   isExecutiveLocale, validateTemplateOverrides, type ExecutiveTemplateOverrides
 } from '../agent/team-coordinator/executive/message-templates';
+import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage';
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
@@ -149,6 +150,11 @@ export function registerCeoExecutiveSettingsRoutes(
       if (!checked.ok) return c.json({ error: 'invalid_message_template', detail: checked.error }, 400);
       messageTemplates = checked.overrides;
     }
+    // #306: which employee replies reach the CEO right away.
+    if (body.notifyPolicy !== undefined && !isNotifyPolicy(body.notifyPolicy)) {
+      return c.json({ error: 'invalid_notify_policy' }, 400);
+    }
+    const notifyPolicy = isNotifyPolicy(body.notifyPolicy) ? body.notifyPolicy : undefined;
     const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
     const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
     const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
@@ -171,6 +177,7 @@ export function registerCeoExecutiveSettingsRoutes(
         timeZone,
         messageLocale,
         messageTemplates,
+        notifyPolicy,
       });
       return c.json({
         ...updated,

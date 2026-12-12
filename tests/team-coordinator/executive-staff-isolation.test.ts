@@ -68,7 +68,9 @@ describe('executive staff chats stay out of the customer pipeline', () => {
         decision: expect.objectContaining({ action: 'ignore', intent: 'executive_employee_reply' }),
         shouldSendImmediately: false,
       });
-      expect(f.sent).toEqual([expect.objectContaining({ chatId: CEO })]);
+      // #306: a progress update waits for the digest instead of pinging the CEO.
+      expect(f.sent).toEqual([]);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['digest']);
     } finally {
       f.store.close();
     }
@@ -92,7 +94,9 @@ describe('executive staff chats stay out of the customer pipeline', () => {
     try {
       f.store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Q1 deck', ceoChatId: CEO });
       await f.handler.tryHandle(message(EMPLOYEE, 'done, deck attached', { type: 'document' }));
-      expect(f.sent).toEqual([expect.objectContaining({ chatId: CEO, text: expect.stringContaining('done, deck attached') })]);
+      // #306: the CEO gets a summary of the completion claim, not the employee's words.
+      expect(f.sent).toEqual([expect.objectContaining({ chatId: CEO, text: expect.stringContaining('Q1 deck') })]);
+      expect(f.sent[0]?.text).not.toContain('deck attached');
       expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
     } finally {
       f.store.close();

@@ -157,7 +157,8 @@ describe('CEO Executive Command Handler', () => {
 
   it('forwards tracked employee replies to the CEO and answers audio status inquiries from employee messages', async () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
-    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });
+    // #306: word-for-word forwarding is the opt-in "all" policy.
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct', notifyPolicy: 'all' });
     const employeeChatId = '201111104875@s.whatsapp.net';
     const ceoChatId = '201092677269@s.whatsapp.net';
     store.upsertFollowUpThread({

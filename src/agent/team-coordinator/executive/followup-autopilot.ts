@@ -301,14 +301,22 @@ export class FollowUpAutopilot {
     const blocked: string[] = [];
     const waiting: string[] = [];
 
+    // #306: replies kept for the digest show here as the classifier's summary and the agreed time.
+    const summaries = this.deps.store.latestReplySummaries();
     for (const t of threads) {
       const label = t.employeeName || t.chatId.replace(/@.*/, '');
+      const etaSlot = t.state === 'eta_committed' && t.etaAt !== null ? zonedSlot(t.etaAt, settings.timeZone) : null;
+      const eta = etaSlot ? ` · ⏱️ ${etaSlot.dateKey === dateKey ? etaSlot.hhmm : `${etaSlot.dateKey} ${etaSlot.hhmm}`}` : '';
+      const summary = summaries.get(t.chatId);
+      const latest = `${eta}${summary ? ` · ${summary}` : ''}`;
       if (t.status === 'completed' || t.state === 'done' as string) {
-        done.push(`• ${label}: ${t.taskSummary}`);
+        done.push(`• ${label}: ${t.taskSummary}${latest}`);
       } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
-        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${t.blockerReason ? ` · ${t.blockerReason}` : ''}`);
+        // The summary usually restates the blocker, so the line shows one or the other.
+        const why = summary ? '' : t.blockerReason ? ` · ${t.blockerReason}` : '';
+        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${why}${latest}`);
       } else {
-        waiting.push(`• ${label}: ${t.taskSummary}`);
+        waiting.push(`• ${label}: ${t.taskSummary}${latest}`);
       }
     }
     const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
