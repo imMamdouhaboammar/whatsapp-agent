@@ -18,14 +18,47 @@ export interface ParentLink {
   readonly columns: readonly string[];
 }
 
+/**
+ * Rows linked to the contact's rows through an edge table, and to nothing else: an order or a
+ * ticket the contact's message created. A row another contact also links to stays.
+ */
+export interface ExclusiveNeighbors {
+  readonly edges: string;
+  readonly ends: readonly [string, string];
+  readonly key: string;
+}
+
+/** Sends still waiting when the contact is erased: failed, with an event, so the outbox skips them. */
+export interface OpenSends {
+  readonly stateColumn: string;
+  readonly states: readonly string[];
+  readonly failedState: string;
+  readonly events: string;
+}
+
 export type TableEntry =
   /** Rows about the contact: exported, then deleted. */
-  | { readonly kind: 'contact'; readonly columns?: readonly ContactColumn[]; readonly via?: readonly ParentLink[] }
+  | {
+      readonly kind: 'contact';
+      readonly columns?: readonly ContactColumn[];
+      readonly via?: readonly ParentLink[];
+      readonly neighbors?: ExclusiveNeighbors;
+    }
   /**
    * The send ledger: rows stay so counts and delivery state hold, but the text goes and the chat
-   * id becomes an erasure marker.
+   * and source ids become erasure markers.
    */
-  | { readonly kind: 'ledger'; readonly columns: readonly ContactColumn[]; readonly keyColumn: string; readonly textColumns: readonly string[] }
+  | {
+      readonly kind: 'ledger';
+      readonly columns: readonly ContactColumn[];
+      readonly idColumn: string;
+      readonly keyColumn: string;
+      readonly sourceColumn: string;
+      readonly textColumns: readonly string[];
+      readonly open: OpenSends;
+    }
+  /** A brand-wide notebook stored as text, with one section per contact: only those sections go. */
+  | { readonly kind: 'notebook'; readonly textColumn: string; readonly typeColumn: string; readonly type: string }
   /** Kept on purpose after an erasure, so the contact is never messaged again. Exported. */
   | { readonly kind: 'suppression'; readonly columns: readonly ContactColumn[]; readonly reason: string }
   /** Team Coordinator and executive assistant data: team members, not customers. */
@@ -57,7 +90,15 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   learning_reflections: { kind: 'contact', columns: cols('chat_id') },
   inbound_jobs: { kind: 'contact', columns: cols('chat_id') },
   inbound_job_events: { kind: 'contact', via: [{ parent: 'inbound_jobs', parentKey: 'id', columns: ['job_id'] }] },
-  send_intents: { kind: 'ledger', columns: cols('chat_id'), keyColumn: 'chat_id', textColumns: ['payload_json'] },
+  send_intents: {
+    kind: 'ledger',
+    columns: cols('chat_id'),
+    idColumn: 'id',
+    keyColumn: 'chat_id',
+    sourceColumn: 'source_id',
+    textColumns: ['payload_json'],
+    open: { stateColumn: 'state', states: ['queued', 'attempting', 'uncertain'], failedState: 'failed', events: 'send_intent_events' },
+  },
   send_attempts: none('timing and outcome of a send; the text lives on the send intent'),
   send_intent_events: none('state changes of a send; the text lives on the send intent'),
   // fable_whatsapp.db: memory
@@ -73,10 +114,14 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   memory_exclusive_relations: { kind: 'contact', columns: cols('scope_id') },
   memory_graph_versions: { kind: 'contact', columns: cols('scope_id') },
   entity_aspects: { kind: 'contact', columns: cols('entity_id') },
-  kg_entities: { kind: 'contact', columns: cols('external_key') },
+  kg_entities: {
+    kind: 'contact',
+    columns: cols('external_key'),
+    neighbors: { edges: 'kg_edges', ends: ['source_id', 'target_id'], key: 'id' },
+  },
   kg_edges: { kind: 'contact', via: [{ parent: 'kg_entities', parentKey: 'id', columns: ['source_id', 'target_id'] }] },
   experience_cases: none('task patterns learned across chats, with no chat id'),
-  learning_states: none('learned brand rules'),
+  learning_states: { kind: 'notebook', textColumn: 'content', typeColumn: 'state_type', type: 'notebook' },
   // fable_whatsapp.db: CRM and broadcasts
   crm_contact_tags: { kind: 'contact', columns: cols('chat_id') },
   broadcast_recipients: { kind: 'contact', columns: [...cols('chat_id'), phone('phone_number')] },

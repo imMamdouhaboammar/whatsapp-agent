@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -290,6 +290,145 @@ describe('contact export and delete from the CLI (#249)', () => {
     const parsed: unknown = JSON.parse(readFileSync(out, 'utf8'));
     expect(typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'format') : undefined).toBe('fable-whatsapp-contact-export');
     expect(cli(dir, 'contact', 'export', A, '--out', out).code).toBe(1);
+  });
+});
+
+describe('contact erasure: first review (#249)', () => {
+  it('fails a queued send to the contact instead of leaving an outbox row it cannot read', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'send_intents', { id: 'queued-a', chat_id: A_JID, source_id: `${A_JID}:m1:part-1-of-1`, payload_json: JSON.stringify({ text: 'later' }), state: 'queued' });
+    });
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const row = db.query<{ state: string; source_id: string }, [string]>('SELECT state, source_id FROM send_intents WHERE id = ?').get('queued-a');
+    const event = db.query<{ to_state: string; reason: string }, [string]>('SELECT to_state, reason FROM send_intent_events WHERE intent_id = ? ORDER BY created_at DESC LIMIT 1').get('queued-a');
+    const sent = db.query<{ state: string }, [string]>('SELECT state FROM send_intents WHERE id = ?').get(`intent-${A}`);
+    db.close();
+    expect(row?.state).toBe('failed');
+    expect(event).toEqual({ to_state: 'failed', reason: 'contact_erased' });
+    expect(sent?.state).toBe('sent');
+    expect(row?.source_id).not.toContain(A);
+  });
+
+  it('takes the number out of the send ledger source ids', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      db.query('UPDATE send_intents SET source_id = ? WHERE id = ?').run(`${A_JID}:m-${A}:part-1-of-1`, `intent-${A}`);
+    });
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const leftovers = db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM send_intents WHERE source_id LIKE ?").get(`%${A_JID}%`);
+    db.close();
+    expect(leftovers?.n).toBe(0);
+  });
+
+  it('removes the contact from the learning notebook, on disk and in the database copy', () => {
+    const dir = freshDataDir();
+    const notebook = [
+      '# NOTEBOOK: EPHEMERAL FACTS & USER CONTEXT PROFILES',
+      '',
+      '## [Active Thread Semantics & Context]',
+      `- [${A_JID}] wants the blue sofa delivered Friday`,
+      `- [${B_JID}] asked about returns`,
+      '',
+      '## [Customer Profiles & Ephemeral Facts]',
+      `### ${A_JID}`,
+      '- Stage: lead',
+      '* lives near the stadium',
+      `### ${B_JID}`,
+      '- Stage: customer',
+      '* prefers mornings',
+      '',
+      '## [Business & Market Insights Discovered]',
+      '- weekends are busy',
+      '',
+    ].join('\n');
+    mkdirSync(join(dir, 'learning'), { recursive: true });
+    writeFileSync(join(dir, 'learning', 'notebook.md'), notebook);
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => insertRow(db, 'learning_states', { id: 'nb', brand_id: 'brand', state_type: 'notebook', content: notebook }));
+
+    const exported = exportContact({ dataDir: dir, phone: A, now: 1 });
+    expect(JSON.stringify(exported.files)).toContain('lives near the stadium');
+    expect(JSON.stringify(exported.files)).not.toContain('prefers mornings');
+
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    const onDisk = readFileSync(join(dir, 'learning', 'notebook.md'), 'utf8');
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const stored = db.query<{ content: string }, []>("SELECT content FROM learning_states WHERE state_type = 'notebook'").get()?.content ?? '';
+    db.close();
+    for (const text of [onDisk, stored]) {
+      expect(text).not.toContain(A);
+      expect(text).not.toContain('blue sofa');
+      expect(text).not.toContain('stadium');
+      expect(text).toContain('prefers mornings');
+      expect(text).toContain('asked about returns');
+      expect(text).toContain('weekends are busy');
+    }
+  });
+
+  it('erases order and ticket entities that only the contact links to, and keeps shared ones', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'kg_entities', { id: 'cust-a', brand_id: 'brand', kind: 'customer', external_key: A_JID });
+      insertRow(db, 'kg_entities', { id: 'cust-b', brand_id: 'brand', kind: 'customer', external_key: B_JID });
+      insertRow(db, 'kg_entities', { id: 'order-a', brand_id: 'brand', kind: 'order', external_key: 'order:12345', summary: 'never arrived, 5 X street' });
+      insertRow(db, 'kg_entities', { id: 'company', brand_id: 'brand', kind: 'company', external_key: 'company:acme' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-a', target_id: 'order-a', relation: 'placed' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-a', target_id: 'company', relation: 'works_at' });
+      insertRow(db, 'kg_edges', { brand_id: 'brand', source_id: 'cust-b', target_id: 'company', relation: 'works_at' });
+    });
+    const exported = exportContact({ dataDir: dir, phone: A, now: 1 });
+    expect(exported.tables['fable_whatsapp.db']?.kg_entities?.map((row) => row.id).toSorted()).toEqual(['cust-a', 'order-a']);
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    expect(countWhere(dir, 'fable_whatsapp.db', 'kg_entities', 'id', ['cust-a', 'order-a'])).toBe(0);
+    expect(countWhere(dir, 'fable_whatsapp.db', 'kg_entities', 'id', ['cust-b', 'company'])).toBe(2);
+    expect(countWhere(dir, 'fable_whatsapp.db', 'kg_edges', 'source_id', ['cust-b'])).toBe(1);
+  });
+
+  it('records the erasure before it starts and erases the directory last, so a failed run can be finished', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'rsi-ledger.sqlite'), (db) => insertRow(db, 'rsi_transitions', { id: 'rsi-a', chat_id: A_LID }));
+    expect(() => eraseContact({
+      dataDir: dir, phone: A, now: 9,
+      beforeFile: (name) => { if (name === 'rsi-ledger.sqlite') throw new Error('database is locked'); },
+    })).toThrow(/locked/);
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const audit = db.query<{ status: string }, []>('SELECT status FROM data_subject_erasures').all();
+    db.close();
+    expect(audit).toEqual([{ status: 'started' }]);
+    expect(countWhere(dir, 'contact-identity.sqlite', 'identity_aliases', 'jid', [A_LID])).toBe(1);
+
+    eraseContact({ dataDir: dir, phone: A, now: 10 });
+    expect(countWhere(dir, 'rsi-ledger.sqlite', 'rsi_transitions', 'id', ['rsi-a'])).toBe(0);
+    const after = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const statuses = after.query<{ status: string }, []>('SELECT status FROM data_subject_erasures ORDER BY erased_at').all();
+    after.close();
+    expect(statuses).toEqual([{ status: 'started' }, { status: 'done' }]);
+  });
+
+  it('refuses a number written without its country code, and an erasure that finds nothing', () => {
+    const dir = freshDataDir();
+    expect(() => resolveContactKeys(dir, '01001234567')).toThrow(/country code/);
+    expect(() => eraseContact({ dataDir: dir, phone: '+447700900123', now: 9 })).toThrow(/no data/i);
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const audit = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name = 'data_subject_erasures'").all();
+    db.close();
+    expect(audit).toEqual([]);
+  });
+
+  it('removes the contact’s session key files and lists them in the export by name only', () => {
+    const dir = freshDataDir();
+    const session = join(dir, 'session');
+    mkdirSync(session, { recursive: true });
+    for (const name of [`session-${A}.0.json`, `lid-mapping-${A}.json`, 'lid-mapping-99887766_reverse.json', `session-${B}.0.json`, 'creds.json']) {
+      writeFileSync(join(session, name), JSON.stringify({ secret: `SIGNAL-KEY-${name}` }));
+    }
+    const exported = exportContact({ dataDir: dir, phone: A, now: 1 });
+    expect(exported.sessionFiles.toSorted()).toEqual([`lid-mapping-${A}.json`, 'lid-mapping-99887766_reverse.json', `session-${A}.0.json`]);
+    expect(JSON.stringify(exported)).not.toContain('SIGNAL-KEY');
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    expect(readdirSync(session).filter((name) => !name.startsWith('.')).toSorted()).toEqual(['creds.json', `session-${B}.0.json`]);
   });
 });
 

@@ -93,12 +93,17 @@ readable by this user only. The contact is found by the number, its chat JIDs, e
 contact directory links to it (a LID, say) and its directory contact ids.
 
 `bun run cli contact delete <phone> --yes` erases the contact. Stop the agent first: the command
-holds the session lease and refuses while an agent owns it. It deletes the contact's chats,
-messages, drafts, dossier, memory, folds, CRM tags, sales deals, follow-ups, workflows, facts and
-directory entries. Send ledger rows stay so counts and delivery state hold, with the message text
-taken out and the chat id replaced by an erasure marker. Opt-outs stay on purpose, so the contact
-is not messaged again. Each run writes an audit row to `data_subject_erasures` with the SHA-256 of
-the number and the date; a phone number is short, so that hash proves an erasure for a number you
+holds the session lease and refuses while an agent owns it. A number needs its country code, and
+a number with no data is refused rather than recorded as erased. It deletes the contact's chats,
+messages, drafts, dossier, memory, folds, CRM tags, sales deals, follow-ups, workflows, facts,
+directory entries, order and ticket entities only that contact links to, its lines in the learning
+notebook (on disk and in the database copy) and its WhatsApp session key files. Send ledger rows
+stay so counts and delivery state hold, with the message text taken out and the chat and source ids
+replaced by an erasure marker; a send still waiting is marked failed. Opt-outs stay on purpose, so
+the contact is not messaged again. The command finds everything first, records the erasure as
+started, then changes each file with the contact directory last, so a run that stops halfway can be
+run again. The audit row in `data_subject_erasures` holds the SHA-256 of the number, the date and
+the counts; a phone number is short, so that hash proves an erasure for a number you
 already have and should be treated as personal data. Team Coordinator and executive assistant
 tables hold team members, and are out of scope for a customer erasure. A table this build does not
 know is listed in the output, never skipped silently. Backups made before an erasure still hold the
