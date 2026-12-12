@@ -40,6 +40,8 @@ export interface CeoExecutiveSettings {
 
 export interface CeoFollowUpThread {
   chatId: string;
+  /** #254: identifies the task currently assigned on this chat; changes when a new task replaces it. */
+  taskKey: string;
   employeeName: string | null;
   taskSummary: string;
   ceoChatId: string;
@@ -262,6 +264,7 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_followup_threads', 'last_employee_reply_at', 'last_employee_reply_at INTEGER');
     addIfMissing('ceo_followup_threads', 'delivery_failure_count', 'delivery_failure_count INTEGER NOT NULL DEFAULT 0');
     addIfMissing('ceo_followup_threads', 'last_delivery_error', 'last_delivery_error TEXT');
+    addIfMissing('ceo_followup_threads', 'task_key', 'task_key TEXT');
   }
 
   getSettings(): CeoExecutiveSettings {
@@ -527,12 +530,13 @@ export class CeoExecutiveSettingsStore {
       .prepare(`
         INSERT INTO ceo_followup_threads (
           chat_id, employee_name, task_summary, ceo_chat_id, status, state,
-          nudge_count, next_nudge_at, created_at, updated_at
+          nudge_count, next_nudge_at, task_key, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, 'active', 'pending', 0, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'active', 'pending', 0, ?, ?, ?, ?)
         ON CONFLICT(chat_id) DO UPDATE SET
           employee_name = COALESCE(excluded.employee_name, ceo_followup_threads.employee_name),
           task_summary = excluded.task_summary,
+          task_key = excluded.task_key,
           ceo_chat_id = excluded.ceo_chat_id,
           status = 'active',
           state = 'pending',
@@ -545,7 +549,7 @@ export class CeoExecutiveSettingsStore {
           last_delivery_error = NULL,
           updated_at = excluded.updated_at
       `)
-      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, now, now);
+      .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, crypto.randomUUID(), now, now);
     const saved = this.getFollowUpThread(input.chatId);
     if (!saved) throw new Error('Failed to persist follow-up thread');
     return saved;
@@ -604,6 +608,10 @@ export class CeoExecutiveSettingsStore {
 
     return {
       chatId: row.chat_id,
+      // Rows from before #254 keep one stable key until a new task replaces them.
+      taskKey: typeof row.task_key === 'string' && row.task_key
+        ? row.task_key
+        : `legacy-${typeof row.created_at === 'number' ? row.created_at : 0}`,
       employeeName: typeof row.employee_name === 'string' ? row.employee_name : null,
       taskSummary: row.task_summary,
       ceoChatId: row.ceo_chat_id,

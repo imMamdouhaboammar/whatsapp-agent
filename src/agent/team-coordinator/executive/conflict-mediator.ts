@@ -8,7 +8,8 @@ export interface ConflictMediatorDeps {
   store: CeoExecutiveSettingsStore;
   memoryStore: Pick<MemoryStore, 'getMessages'>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
-  sendDirectMessage: (chatId: string, text: string) => Promise<void>;
+  /** #254: logicalId names the message, so a retry of the same mediation is not sent twice. */
+  sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
 }
 
 interface MediationAnalysis {
@@ -46,7 +47,10 @@ export class ConflictMediator {
     thread: CeoFollowUpThread;
     employeeMessageText: string;
     peerNameOrRole: string;
+    /** The employee message that started this mediation; names the messages it sends. */
+    sourceMessageId: string;
   }): Promise<TeamConflict | null> {
+    const logicalBase = `${input.thread.chatId}:${input.sourceMessageId}`;
     const peer = this.deps.store.resolveRosterMember(input.peerNameOrRole);
     const peerMsgs = peer ? this.deps.memoryStore.getMessages(peer.chatId, 12) : [];
     const peerThread = peer ? this.deps.store.getFollowUpThread(peer.chatId) : undefined;
@@ -87,7 +91,7 @@ export class ConflictMediator {
     }
 
     if (analysis.outcome === 'auto_resolved' && analysis.messageToEmployee?.trim()) {
-      await this.deps.sendDirectMessage(input.thread.chatId, analysis.messageToEmployee.trim()).catch((err) => {
+      await this.deps.sendDirectMessage(input.thread.chatId, analysis.messageToEmployee.trim(), `conflict_auto:${logicalBase}`).catch((err) => {
         logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) });
       });
       return this.deps.store.createConflict({
@@ -119,7 +123,7 @@ export class ConflictMediator {
       `B) ${optionB}`,
       'رد بـ A أو B لتنفيذ القرار فوراً.',
     ].join('\n');
-    await this.deps.sendDirectMessage(input.thread.ceoChatId, ceoNotice).catch((err) => {
+    await this.deps.sendDirectMessage(input.thread.ceoChatId, ceoNotice, `conflict_ceo:${logicalBase}`).catch((err) => {
       logEvent('warn', 'executive_conflict_escalation_failed', { error: describeErrorDetail(err) });
     });
     return conflict;

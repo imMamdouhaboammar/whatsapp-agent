@@ -13,8 +13,9 @@ export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
   memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDossier' | 'saveDossier' | 'getChat' | 'saveChat'>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
-  sendDirectMessage: (chatId: string, text: string) => Promise<void>;
-  sendDirectVoiceMessage?: (chatId: string, text: string) => Promise<void>;
+  /** #254: logicalId names the message, so a retry of the same reply is not sent twice. */
+  sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
+  sendDirectVoiceMessage?: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
   conflictMediator?: Pick<ConflictMediator, 'mediate'>;
 }
@@ -96,7 +97,8 @@ export class CeoCommandHandler {
         this.deps.store.resolveConflict(openConflict.id, 'resolved', resolutionText);
         await this.deps.sendDirectMessage(
           openConflict.threadChatId,
-          `📌 تحديث قرار من الـ CEO بخصوص "${openConflict.summary}":\n${resolutionText}`
+          `📌 تحديث قرار من الـ CEO بخصوص "${openConflict.summary}":\n${resolutionText}`,
+          `conflict_decision:${openConflict.id}`
         ).catch((err: unknown) => logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) }));
         return buildReplyDecision(`✅ تم تنفيذ قرار (${choice}) وإبلاغ الفريق:\n"${resolutionText}"`, 'executive_conflict_resolution');
       }
@@ -259,9 +261,9 @@ export class CeoCommandHandler {
     try {
       const asVoice = Boolean(parsed.sendAsVoiceNote && this.deps.sendDirectVoiceMessage);
       if (asVoice && this.deps.sendDirectVoiceMessage) {
-        await this.deps.sendDirectVoiceMessage(targetChatId, messageToSend);
+        await this.deps.sendDirectVoiceMessage(targetChatId, messageToSend, `command:${message.chatId}:${message.id}`);
       } else {
-        await this.deps.sendDirectMessage(targetChatId, messageToSend);
+        await this.deps.sendDirectMessage(targetChatId, messageToSend, `command:${message.chatId}:${message.id}`);
       }
       this.deps.store.upsertFollowUpThread({
         chatId: targetChatId,
@@ -340,7 +342,7 @@ export class CeoCommandHandler {
 
     const notifyText = `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${message.text.trim()}"`;
     try {
-      await this.deps.sendDirectMessage(thread.ceoChatId, notifyText);
+      await this.deps.sendDirectMessage(thread.ceoChatId, notifyText, `reply_forward:${message.chatId}:${message.id}`);
       this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
     } catch (err) {
       logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
@@ -351,6 +353,7 @@ export class CeoCommandHandler {
         thread: updatedThread,
         employeeMessageText: message.text.trim(),
         peerNameOrRole: classified.peerNameOrRole,
+        sourceMessageId: message.id,
       }).catch((err) => {
         logEvent('warn', 'executive_mediation_failed', { error: describeErrorDetail(err) });
       });

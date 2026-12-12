@@ -12,6 +12,7 @@ import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ce
 import { CeoCommandHandler } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
+import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
@@ -220,21 +221,13 @@ export async function createFableWhatsAppAgent(options: {
   } = {};
 
   const ceoSettings = new CeoExecutiveSettingsStore(dataDir);
-  const sendExecutiveText = async (chatId: string, text: string) => {
-    if (!deferredServices.sendIntents) throw new Error('Send service not initialized');
-    const result = await deferredServices.sendIntents.sendText({
-      sourceKind: 'autopilot',
-      sourceId: `ceo_followup:${chatId}:${crypto.randomUUID()}`,
-      sourceRevision: 1,
-      actionKind: 'text',
-      chatId,
-      text,
-      policyRevision: moderatorAgent.getPolicy().version,
-    });
-    if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-      throw new Error(`Delivery state: ${result.intent.state}`);
-    }
-  };
+  // #254: executive messages carry logical IDs, so the S01 ledger sends each one once.
+  const executiveSenders = createExecutiveSenders({
+    getService: () => deferredServices.sendIntents,
+    getLedger: () => memoryStore.getSendLedger(),
+    policyRevision: () => moderatorAgent.getPolicy().version,
+  });
+  const sendExecutiveText = executiveSenders.sendText;
   const conflictMediator = new ConflictMediator({
     store: ceoSettings,
     memoryStore,
@@ -255,21 +248,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     geminiClient,
     sendDirectMessage: sendExecutiveText,
-    sendDirectVoiceMessage: async (chatId, text) => {
-      if (!deferredServices.sendIntents) throw new Error('Send service not initialized');
-      const result = await deferredServices.sendIntents.sendVoice({
-        sourceKind: 'autopilot',
-        sourceId: `ceo_followup_voice:${chatId}:${crypto.randomUUID()}`,
-        sourceRevision: 1,
-        actionKind: 'voice',
-        chatId,
-        text,
-        policyRevision: moderatorAgent.getPolicy().version,
-      });
-      if (!['accepted', 'delivered', 'read'].includes(result.intent.state)) {
-        throw new Error(`Voice delivery state: ${result.intent.state}`);
-      }
-    },
+    sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
   });

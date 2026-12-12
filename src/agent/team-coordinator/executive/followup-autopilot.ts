@@ -9,7 +9,8 @@ import { executiveMessages } from './message-templates';
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
   memoryStore: Pick<MemoryStore, 'saveDraft'>;
-  sendDirectMessage: (chatId: string, text: string) => Promise<void>;
+  /** #254: logicalId names the message, so a retry of the same nudge or digest is not sent twice. */
+  sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
   now?: () => number;
 }
@@ -98,7 +99,8 @@ export class FollowUpAutopilot {
               const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : thread.chatId;
               await this.deps.sendDirectMessage(
                 thread.ceoChatId,
-                messages.escalation({ label, count: thread.nudgeCount, task: thread.taskSummary })
+                messages.escalation({ label, count: thread.nudgeCount, task: thread.taskSummary }),
+                `escalation:${thread.chatId}:${thread.taskKey}`
               ).catch((err) => console.warn('[FollowUpAutopilot] Escalation notify failed:', err));
               escalated++;
               continue;
@@ -126,7 +128,7 @@ export class FollowUpAutopilot {
               this.deps.publishSse('new_draft', draft);
             } else {
               try {
-                await this.deps.sendDirectMessage(thread.chatId, nudgeText);
+                await this.deps.sendDirectMessage(thread.chatId, nudgeText, `nudge:${thread.chatId}:${thread.taskKey}:${nextNudgeNumber}`);
               } catch (err: unknown) {
                 // WA-AUDIT-03: an undelivered nudge keeps the thread due and never counts toward escalation.
                 const failures = thread.deliveryFailureCount + 1;
@@ -216,7 +218,7 @@ export class FollowUpAutopilot {
 
     const ceoChatId = `${settings.ceoPhone}@s.whatsapp.net`;
     try {
-      await this.deps.sendDirectMessage(ceoChatId, digestText);
+      await this.deps.sendDirectMessage(ceoChatId, digestText, `digest:${matchedSlot}:${ceoChatId}`);
     } catch (err: unknown) {
       // WA-AUDIT-02: leave lastDigestSlot unset so a later tick in the same window retries.
       const attempt = attempts + 1;
