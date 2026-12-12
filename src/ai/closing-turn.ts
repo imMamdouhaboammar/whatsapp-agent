@@ -80,7 +80,7 @@ const ARABIC_OFFER_OPENERS = new Set([
   'برجاء', 'رجاء', 'الرجاء', 'يرجي', 'فضلك', 'فضلكم', 'سمحت', 'سمحتي',
 ]);
 /** A placeholder for content the agent cannot read back, such as a template send or a photo. */
-const PLACEHOLDER = /^\s*\[[^\]]*\]\s*$/m;
+const PLACEHOLDER = /^\s*(?:\p{Extended_Pictographic}\uFE0F?\s*)?\[[^\]]*\]\s*$/mu;
 const ENGLISH_REQUESTS = new Set([
   'send', 'share', 'confirm', 'reply', 'choose', 'pick', 'transfer', 'pay', 'tell', 'let', 'please', 'try',
   'would', 'shall', 'should', 'do', 'does', 'want', 'can', 'could', 'may', 'need',
@@ -152,15 +152,13 @@ const HOLD_TEXTS = new Set(Object.values(SHORT_TEXT).map((texts) => texts.hold))
 const CLOSING_TEXTS = new Set(Object.values(SHORT_TEXT).flatMap((texts) => [texts.thanks, texts.ok, texts.emoji_only]));
 
 /**
- * Which of its own short acknowledgements the agent's last message was, signature aside: 'closed'
- * after thanks, ok or an emoji, 'hold' after "براحتك خالص", or null for anything else. Only the
- * whole last message counts: "تمام" is also a common first bubble or first line of a full reply.
+ * Which of its own short acknowledgements the agent's last message was: 'closed' after thanks, ok
+ * or an emoji, 'hold' after "براحتك خالص", or null for anything else. The caller removes the
+ * owner's disclosure line first. Only the whole last message counts: "تمام" is also a common first
+ * bubble or first line of a full reply.
  */
-export function ownAcknowledgement(agentTurn: readonly string[], signature?: string): 'closed' | 'hold' | null {
-  const mark = signature?.trim();
-  // A signature the owner adds to every text is sent as its own bubble, or after a blank line.
-  const last = agentTurn.findLast((message) => !mark || message.trim() !== mark)?.trim();
-  const text = last && mark && last.endsWith(mark) ? last.slice(0, -mark.length).trim() : last;
+export function ownAcknowledgement(agentTurn: readonly string[]): 'closed' | 'hold' | null {
+  const text = agentTurn.at(-1)?.trim();
   if (!text) return null;
   if (HOLD_TEXTS.has(text)) return 'hold';
   return CLOSING_TEXTS.has(text) ? 'closed' : null;

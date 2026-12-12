@@ -131,6 +131,8 @@ describe('detectClosingTurn (#333)', () => {
   it('leaves a reply to a template or a message it cannot read to the model', () => {
     expect(detectClosingTurn('تمام', '[Meta template: appointment_reminder]')).toBeNull();
     expect(detectClosingTurn('👍', '[image]')).toBeNull();
+    expect(detectClosingTurn('تمام', '🎵 [رسالة صوتية]')).toBeNull();
+    expect(detectClosingTurn('تمام', '📄 [ملف: invoice.pdf]')).toBeNull();
   });
 
   it('leaves an "ok" after bad news from the agent to the model', () => {
