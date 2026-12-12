@@ -59,6 +59,25 @@ export interface ReplyRoutingRecord {
   createdAt: number;
 }
 
+/** #306: the employee-reply routing log and the owner's notify policy. */
+const REPLY_ROUTING_SCHEMA = `
+  ALTER TABLE ceo_executive_settings ADD COLUMN notify_policy TEXT;
+  CREATE TABLE IF NOT EXISTS ceo_reply_routing (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    task_key TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    routing TEXT NOT NULL CHECK (routing IN ('ignore', 'digest', 'notify', 'decide')),
+    reason TEXT NOT NULL,
+    messaged_ceo INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (chat_id, message_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_task ON ceo_reply_routing(chat_id, task_key, id);
+  CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_created ON ceo_reply_routing(created_at);
+`;
+
 /** Routing records older than this are pruned as new ones arrive, except each task's newest. */
 const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
@@ -209,7 +228,10 @@ export class CeoExecutiveSettingsStore {
     this.db = new Database(dbPath);
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA busy_timeout = 5000');
-    migrateOwnedDatabase(this.db, 'executive', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+    migrateOwnedDatabase(this.db, 'executive', [
+      { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
+      { version: 2, name: 'reply_routing', up: (db) => db.exec(REPLY_ROUTING_SCHEMA) },
+    ]);
   }
 
   /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
@@ -276,20 +298,6 @@ export class CeoExecutiveSettingsStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS ceo_reply_routing (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        chat_id TEXT NOT NULL,
-        task_key TEXT NOT NULL,
-        message_id TEXT NOT NULL,
-        routing TEXT NOT NULL CHECK (routing IN ('ignore', 'digest', 'notify', 'decide')),
-        reason TEXT NOT NULL,
-        messaged_ceo INTEGER NOT NULL DEFAULT 0,
-        summary TEXT,
-        created_at INTEGER NOT NULL,
-        UNIQUE (chat_id, message_id)
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_task ON ceo_reply_routing(chat_id, task_key, id);
-      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_created ON ceo_reply_routing(created_at);
     `);
     const addIfMissing = (table: string, column: string, ddl: string) => addColumnIfMissing(this.db, table, column, ddl);
     addIfMissing('ceo_executive_settings', 'auto_follow_up_enabled', 'auto_follow_up_enabled INTEGER NOT NULL DEFAULT 0');
@@ -301,7 +309,6 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_executive_settings', 'time_zone', 'time_zone TEXT');
     addIfMissing('ceo_executive_settings', 'message_locale', 'message_locale TEXT');
     addIfMissing('ceo_executive_settings', 'message_templates_json', 'message_templates_json TEXT');
-    addIfMissing('ceo_executive_settings', 'notify_policy', 'notify_policy TEXT');
 
     addIfMissing('ceo_followup_threads', 'state', `state TEXT NOT NULL DEFAULT 'pending'`);
     addIfMissing('ceo_followup_threads', 'eta_at', 'eta_at INTEGER');

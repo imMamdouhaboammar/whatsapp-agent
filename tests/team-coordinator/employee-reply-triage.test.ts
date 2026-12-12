@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { Hono } from 'hono';
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readSchemaVersions } from '../../src/persistence/sqlite/migrations';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
 import { isAcknowledgementOnly } from '../../src/agent/team-coordinator/executive/reply-triage';
@@ -359,6 +364,33 @@ describe('notify policy setting (#306)', () => {
       expect(await ok.json()).toMatchObject({ notifyPolicy: 'all' });
     } finally {
       store.close();
+    }
+  });
+});
+
+describe('reply routing schema (#306)', () => {
+  it('adds the routing log and the policy as migration 2 on a store already at the baseline', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exec-306-'));
+    try {
+      // Build a store, then take it back to the baseline as a database from before #306 would be.
+      new CeoExecutiveSettingsStore(dir).close();
+      const db = new Database(join(dir, 'executive-ceo.sqlite'));
+      db.run('DROP TABLE ceo_reply_routing');
+      db.run('ALTER TABLE ceo_executive_settings DROP COLUMN notify_policy');
+      db.run(`DELETE FROM schema_migrations WHERE store = 'executive' AND version = 2`);
+      db.close();
+      const store = new CeoExecutiveSettingsStore(dir);
+      try {
+        expect(store.updateSettings({ notifyPolicy: 'all' }).notifyPolicy).toBe('all');
+        expect(() => store.recordReplyRouting({ chatId: EMPLOYEE, taskKey: 't', messageId: 'm', routing: 'ignore', reason: 'acknowledgement', messagedCeo: false, summary: null })).not.toThrow();
+      } finally {
+        store.close();
+      }
+      const check = new Database(join(dir, 'executive-ceo.sqlite'));
+      expect(readSchemaVersions(check)).toEqual([{ store: 'executive', version: 2 }]);
+      check.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
