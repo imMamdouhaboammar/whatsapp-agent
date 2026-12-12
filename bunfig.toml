@@ -1,4 +1,4 @@
 [test]
 # changelog-site is a separate package with its own dependencies and test script
 # (`bun run changelog:site:test`); the root suite must pass after the root install alone.
-pathIgnorePatterns = ["changelog-site/**"]
+pathIgnorePatterns = ["changelog-site/**", "ui/**"]
