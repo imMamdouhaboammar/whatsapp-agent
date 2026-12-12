@@ -135,3 +135,27 @@ describe('reply replanning: second review round', () => {
     }
   );
 });
+
+describe('reply replanning: third review round', () => {
+  it.each([['لا تكلمني بكره'], ['no need to call me later'], ['مش لازم تكلمني بكره']])('does not reschedule a refusal to be called: %s', (text) => {
+    expect(classifyReplyForPendingActions(text, NOW).kind).not.toBe('reschedule');
+  });
+
+  it('takes the time from the clause that asks', () => {
+    const disposition = classifyReplyForPendingActions("don't call me tomorrow, call me next week", NOW);
+    expect(disposition.kind === 'reschedule' && disposition.dueAt).toBe(NOW + 7 * DAY);
+    expect(classifyReplyForPendingActions("I'll call you tomorrow, text me if anything", NOW).kind).toBe('keep_cancelled');
+  });
+
+  it.each([['stop sending me ads'], ['stop sending me promotions'], ['وقفوا الرسايل دي'], ['وقفوا الرسايل بقى'], ['ما ابي رسايل منكم'], ["I'm not interested stop messaging me"], ['I dont want anything stop texting me']])(
+    'opts out on %s',
+    (text) => {
+      expect(classifyReplyForPendingActions(text, NOW).kind).toBe('opt_out');
+    }
+  );
+
+  it('does not read a message about a strange message as a resolved topic', () => {
+    expect(classifyReplyForPendingActions('وصلني رسالة غريبة منكم', NOW).kind).toBe('keep_cancelled');
+    expect(classifyReplyForPendingActions('الطلب وصلني الحمد لله', NOW)).toEqual(expect.objectContaining({ kind: 'withdraw', reason: 'resolved' }));
+  });
+});

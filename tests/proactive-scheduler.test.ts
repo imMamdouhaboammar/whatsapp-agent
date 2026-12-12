@@ -18,7 +18,7 @@ const trigger = (sourceWorkflowId: string, dueAt = due, brandId = 'brand-a', con
 });
 
 const eligible = {
-  now: due,
+  now: due, receivedAt: due,
   channel: 'meta-cloud' as const,
   optIn: true,
   templateApproved: true,
@@ -473,7 +473,7 @@ describe('A08 replanning on a customer reply (#291)', () => {
     try {
       const id = store.schedule(trigger('optout-phrase'));
       const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text, now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text, now: due, receivedAt: due });
       expect(store.get(id)?.decisionReason).toBe('opted_out');
       expect(store.optOutPhrase('brand-a', 'contact-a')).toBeTruthy();
       expect(() => store.schedule(trigger('after-optout'))).toThrow(/opted.out/i);
@@ -485,7 +485,7 @@ describe('A08 replanning on a customer reply (#291)', () => {
     try {
       const id = store.schedule(trigger('later-flow'));
       const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني الأسبوع الجاي', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني الأسبوع الجاي', now: due, receivedAt: due });
       const moved = store.get(id);
       expect(moved?.status).toBe('scheduled');
       expect(moved?.dueAt).toBe(due + 7 * 86_400_000);
@@ -504,7 +504,7 @@ describe('A08 replanning on a customer reply (#291)', () => {
         eligibility: async (item, now) => ({ ...contextFor(item.sourceWorkflowId, now), relevance: { relevant: true, sourceWorkflowId: item.sourceWorkflowId, verifiedAtMs: now - 10_000, expiresAtMs: now - 1 } }),
         sender: { submit: async () => { sends++; return { state: 'accepted', intentId: 'x', providerMessageId: 'y' }; }, lookup: async () => undefined }
       });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due, receivedAt: due });
       const later = due + 7 * 86_400_000;
       await scheduler.runOnce(later);
       expect(sends).toBe(0);
@@ -517,7 +517,7 @@ describe('A08 replanning on a customer reply (#291)', () => {
     try {
       const id = store.schedule(trigger('bought'));
       const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت من مكان تاني', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت من مكان تاني', now: due, receivedAt: due });
       expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'withdraw:purchase_completed' }));
       expect(() => store.schedule(trigger('next-flow'))).not.toThrow();
     } finally { store.close(); }
@@ -528,7 +528,7 @@ describe('A08 replanning on a customer reply (#291)', () => {
     try {
       const id = store.schedule(trigger('neutral'));
       const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender: quietSender });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'تمام', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'تمام', now: due, receivedAt: due });
       expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'customer_replied' }));
     } finally { store.close(); }
   });
@@ -563,7 +563,7 @@ describe('A08 replanning: several planned follow-ups (#291)', () => {
         store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now),
         sender: { submit: async () => ({ state: 'accepted', intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined }
       });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due, receivedAt: due });
       expect(store.get(soon)?.dueAt).toBe(due + day);
       expect(store.get(sooner)?.dueAt).toBe(due + day + hour);
       expect(store.get(later)?.dueAt).toBe(due + 20 * day);
@@ -578,7 +578,7 @@ describe('A08 replanning: several planned follow-ups (#291)', () => {
         store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now),
         sender: { submit: async () => ({ state: 'accepted', intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined }
       });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due, historical: true });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me next week', now: due, receivedAt: due, historical: true });
       expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'customer_replied' }));
     } finally { store.close(); }
   });
@@ -592,10 +592,10 @@ describe('A08 replanning: what follows a reschedule (#291)', () => {
     try {
       const id = store.schedule(trigger('asked'));
       const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due });
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'شكرا', now: due + 60_000 });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: due, receivedAt: due });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'شكرا', now: due + 60_000, receivedAt: due + 60_000 });
       expect(store.get(id)).toEqual(expect.objectContaining({ status: 'scheduled', decisionReason: 'reschedule:customer_requested_later' }));
-      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت', now: due + 120_000 });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'خلاص اشتريت', now: due + 120_000, receivedAt: due + 120_000 });
       expect(store.get(id)?.status).toBe('cancelled');
     } finally { store.close(); }
   });
@@ -608,10 +608,39 @@ describe('A08 replanning: what follows a reschedule (#291)', () => {
       const kept = store.schedule(trigger('far', due + 20 * day));
       const events: string[] = [];
       const watched = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender, onEvent: (event) => events.push(event.triggerId) });
-      watched.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me tomorrow', now: due });
+      watched.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me tomorrow', now: due, receivedAt: due });
       expect(store.get(moved)?.decisionReason).toBe('reschedule:customer_requested_later');
       expect(store.get(kept)?.decisionReason).toBeUndefined();
       expect(events).toEqual([moved]);
+    } finally { store.close(); }
+  });
+});
+
+describe('A08 replanning: late and deferred asks (#291)', () => {
+  const sender = { submit: async () => ({ state: 'accepted' as const, intentId: 'x', providerMessageId: 'y' }), lookup: async () => undefined };
+
+  test('a deferral keeps the mark of a follow-up the customer asked for', async () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('asked-quiet'));
+      const scheduler = new ProactiveEngagementScheduler({
+        store, sender,
+        eligibility: async (item, now) => ({ ...contextFor(item.sourceWorkflowId, now), quietHours: { from: 0, to: 24 } })
+      });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'call me tomorrow', now: due, receivedAt: due });
+      await scheduler.runOnce(due + 86_400_000);
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'ok', now: due + 86_400_000, receivedAt: due + 86_400_000 });
+      expect(store.get(id)?.status).toBe('scheduled');
+    } finally { store.close(); }
+  });
+
+  test('an ask whose time has already passed when it arrives cancels as a plain reply', () => {
+    const store = new FollowUpStore({ dbPath: ':memory:' });
+    try {
+      const id = store.schedule(trigger('late-ask', Date.now() + 3_600_000));
+      const scheduler = new ProactiveEngagementScheduler({ store, eligibility: async (item, now) => contextFor(item.sourceWorkflowId, now), sender });
+      scheduler.onCustomerMessage({ brandId: 'brand-a', contactId: 'contact-a', text: 'كلمني بكره', now: Date.now() - 2 * 86_400_000 });
+      expect(store.get(id)).toEqual(expect.objectContaining({ status: 'cancelled', decisionReason: 'customer_replied' }));
     } finally { store.close(); }
   });
 });

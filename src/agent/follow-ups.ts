@@ -132,7 +132,8 @@ export class FollowUpStore {
  /** Move a temporary deferral out of the due queue; revalidate eligibility later. */
  deferUntil(id:string,nextDueAt:number,reason:string):boolean {
   if(!Number.isSafeInteger(nextDueAt)||!reason)throw new Error('Invalid deferral');
-  const changed=this.db.query("UPDATE engagement_triggers SET due_at=?,decision_reason=?,updated_at=? WHERE trigger_id=? AND status='scheduled' AND due_at<?")
+  // A follow-up the customer asked for keeps that mark, so a later plain reply still leaves it alone.
+  const changed=this.db.query("UPDATE engagement_triggers SET due_at=?,decision_reason=CASE WHEN decision_reason LIKE 'reschedule:%' THEN decision_reason ELSE ? END,updated_at=? WHERE trigger_id=? AND status='scheduled' AND due_at<?")
    .run(nextDueAt,reason,Date.now(),id,nextDueAt);
   return changed.changes===1;
  }

@@ -55,8 +55,9 @@ const NOT_INTERESTED = [
   'ما عاد احتاج*', 'لا شكرا', 'not interested', 'no longer interested', 'no thanks', 'dont need it'
 ];
 const RESOLVED = [
-  'استلمت*', 'وصلني', 'وصلتني', 'وصلنا', 'اتحلت', 'اتحل', 'انحلت', 'تم الحل', 'received it', 'received the order',
-  'it arrived', 'problem solved', 'all sorted'
+  'استلمت*', 'وصلني الطلب', 'وصلني الاوردر', 'الطلب وصلني', 'الطلب وصل', 'الاوردر وصل', 'وصل الطلب', 'وصلت الشحنه',
+  'الشحنه وصلت', 'اتحلت', 'اتحل', 'انحلت', 'تم الحل', 'received it', 'received the order', 'it arrived',
+  'order arrived', 'problem solved', 'all sorted'
 ];
 /** Asking to be contacted. A time alone ("هبعتلك بكرة", the customer's own promise) is no ask. */
 const CONTACT_ASK = [
@@ -77,18 +78,20 @@ const VAGUE_LATER = ['بعدين', 'لاحقا', 'وقت تاني', 'وقت ثا
 const NEGATORS = new Set(['مش', 'مو', 'ما', 'لا', 'لم', 'لسه', 'not', 'dont', 'didnt', 'havent', 'hasnt', 'never', 'no']);
 /** Words that mark a question about the messages, not a request ("why did you stop sending?"). */
 const QUESTION_WORDS = new Set(['why', 'when', 'how', 'did', 'ليه', 'ليش', 'لماذا', 'امتى', 'متى', 'هل']);
-/** A negation anywhere earlier in the clause ("I never said stop messaging"). */
-const CLAUSE_NEGATORS = new Set(['never', 'didnt', 'not', 'dont', 'مقلتش', 'ماقلت']);
+/** Reported speech: the phrase is quoted, not asked ("I never said stop messaging"). */
+const REPORTING_VERBS = new Set(['said', 'say', 'asked', 'ask', 'told', 'tell', 'قلت', 'قولت', 'طلبت']);
+const REPORTED_NEGATIONS = new Set(['مقلتش', 'ماقلتش', 'ماقلت', 'مطلبتش']);
 /**
- * What may follow an opt-out phrase in its clause: the messages, the sender,
- * politeness. Anything else is about something else ("stop sending me the
- * wrong size", "remove my number from the invoice").
+ * Words after an opt-out phrase that show it is about something else, an
+ * order or a document ("stop sending me the wrong size", "remove my number
+ * from the invoice").
  */
-const OPT_OUT_TAIL = new Set([
-  'me', 'us', 'messages', 'message', 'msgs', 'texts', 'any', 'more', 'anymore', 'these', 'this', 'them', 'again', 'ever',
-  'from', 'your', 'the', 'list', 'contacts', 'number', 'رسايل', 'رسائل', 'رساله', 'تاني', 'ثاني', 'لي', 'ليا', 'خالص', 'ابدا',
-  'نهائي', 'نهائيا', 'من', 'عندكم', 'عندك', 'قائمتكم', 'جماعه', 'شي', 'شيء', 'اي'
+const OTHER_OBJECTS = new Set([
+  'wrong', 'size', 'order', 'orders', 'invoice', 'bill', 'receipt', 'waitlist', 'item', 'items', 'product', 'package', 'parcel',
+  'delivery', 'طلب', 'الطلب', 'اوردر', 'الاوردر', 'فاتوره', 'الفاتوره', 'مقاس', 'المقاس', 'منتج', 'المنتج', 'شحنه', 'الشحنه'
 ]);
+/** Before a contact ask these turn it down ("no need to call me", "مش لازم تكلمني"). */
+const ASK_REFUSALS = ['no need to', 'dont need to', 'مش لازم', 'مو لازم', 'مفيش داعي', 'ما في داعي', 'لا داعي'];
 /** "لا" and "no" before a phrase are usually the word "no" ("لا، وقفوا الرسايل"), not its negation. */
 const INTERJECTIONS = new Set(['لا', 'no']);
 /** Clause punctuation stays as this token, so nothing reaches across it. */
@@ -181,19 +184,42 @@ function clauseAround(normalized: string, start: number, end: number): { before:
   return { before: head, after: tail, question };
 }
 
-/** A phrase opt-out that is a request about the messages themselves, not a question or a story. */
+function isReported(before: readonly string[]): boolean {
+  return before.some((word, index) =>
+    REPORTED_NEGATIONS.has(word) || (NEGATORS.has(word) && REPORTING_VERBS.has(before[index + 1] ?? '')));
+}
+
+/** A phrase opt-out that is a request about the messages themselves, not a question, a quote or another object. */
 function phraseOptOut(normalized: string): string | undefined {
   for (const match of normalized.matchAll(OPT_OUT_RE)) {
     const phrase = match[0];
     const { before, after, question } = clauseAround(normalized, match.index, match.index + phrase.length);
-    if (question) continue;
+    if (question || isReported(before)) continue;
     const previous = before.at(-1) ?? '';
     if (!startsWithNegator(phrase) && NEGATORS.has(previous) && !INTERJECTIONS.has(previous)) continue;
-    if (before.some((word) => CLAUSE_NEGATORS.has(word))) continue;
-    if (!after.every((word) => OPT_OUT_TAIL.has(word) || POLITENESS.has(word))) continue;
+    if (after.some((word) => OTHER_OBJECTS.has(word))) continue;
     return phrase;
   }
   return undefined;
+}
+
+/** First match of `pattern` within the clause [start, end) of `normalized`. */
+function matchInClause(normalized: string, pattern: RegExp, start: number, end: number): RegExpMatchArray | undefined {
+  for (const match of normalized.matchAll(pattern)) {
+    if (match.index >= start && match.index + match[0].length <= end) return match;
+  }
+  return undefined;
+}
+
+/** The [start, end) character span of the clause holding position `index`. */
+function clauseSpan(normalized: string, index: number): { start: number; end: number } {
+  let start = 0;
+  let end = normalized.length;
+  for (const edge of normalized.matchAll(/(?<=^| )[,?](?= |$)/g)) {
+    if (edge.index < index) start = edge.index + 1;
+    else { end = edge.index; break; }
+  }
+  return { start, end };
 }
 
 /**
@@ -210,20 +236,38 @@ export function detectOptOut(text: string): { phrase: string; standalone: boolea
   return phrase ? { phrase, standalone: false } : null;
 }
 
-function requestedDays(normalized: string): { days: number; phrase: string } | undefined {
-  if (!firstMatch(normalized, CONTACT_RE)) return undefined;
-  const counted = IN_DAYS_RE.exec(normalized);
+/** The time asked for in one clause, if any. */
+function timeInClause(normalized: string, start: number, end: number): { days: number; phrase: string } | undefined {
+  const clause = normalized.slice(start, end);
+  const counted = IN_DAYS_RE.exec(clause);
   if (counted?.[1]) {
     const raw = counted[1];
     const days = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : ARABIC_NUMBERS[raw];
     if (days && days > 0) return { days, phrase: counted[0] };
   }
   for (const { pattern, days } of LATER_RES) {
-    const phrase = firstMatch(normalized, pattern);
-    if (phrase) return { days, phrase };
+    const match = matchInClause(normalized, pattern, start, end);
+    if (match) return { days, phrase: match[0] };
   }
-  const vague = firstMatch(normalized, VAGUE_RE);
-  return vague ? { days: VAGUE_LATER_DAYS, phrase: vague } : undefined;
+  const vague = matchInClause(normalized, VAGUE_RE, start, end);
+  return vague ? { days: VAGUE_LATER_DAYS, phrase: vague[0] } : undefined;
+}
+
+/**
+ * A request to be contacted at a later time: a contact ask that nothing
+ * turns down ("لا تكلمني", "no need to call me"), with a time in its own
+ * clause ("don't call me tomorrow, call me next week" asks for next week).
+ */
+function requestedDays(normalized: string): { days: number; phrase: string } | undefined {
+  for (const ask of normalized.matchAll(CONTACT_RE)) {
+    const { start, end } = clauseSpan(normalized, ask.index);
+    const before = normalized.slice(start, ask.index).trim();
+    const previous = before.split(' ').at(-1) ?? '';
+    if (NEGATORS.has(previous) || ASK_REFUSALS.some((refusal) => before.endsWith(normalize(refusal)) || before.includes(`${normalize(refusal)} `))) continue;
+    const time = timeInClause(normalized, start, end);
+    if (time) return time;
+  }
+  return undefined;
 }
 
 /**
@@ -249,7 +293,11 @@ export function classifyReplyForPendingActions(text: string, now: number): Reply
   ] as const;
   for (const [reason, pattern] of withdrawals) {
     const phrase = firstMatch(normalized, pattern);
-    if (phrase) return { kind: 'withdraw', reason, phrase };
+    if (!phrase) continue;
+    // "وصل الطلب؟" asks; it does not tell.
+    const index = normalized.indexOf(phrase);
+    if (clauseAround(normalized, index, index + phrase.length).question) continue;
+    return { kind: 'withdraw', reason, phrase };
   }
   return { kind: 'keep_cancelled', reason: 'customer_replied' };
 }

@@ -260,13 +260,22 @@ export class ProactiveEngagementScheduler {
   }
 
   /** Called by the inbound owner coordinator after brand/contact reconciliation. */
-  onCustomerMessage(input: { brandId: string; contactId: string; text: string; now?: number; historical?: boolean }): void {
+  onCustomerMessage(input: {
+    brandId: string;
+    contactId: string;
+    text: string;
+    /** When the customer sent it; a requested delay counts from here. */
+    now?: number;
+    /** When it reached us; an ask whose time has passed by then is stale. */
+    receivedAt?: number;
+    historical?: boolean;
+  }): void {
     const classified = classifyReplyForPendingActions(input.text, input.now ?? Date.now());
     // A message replayed from history still opts out or withdraws, but an old
     // "call me tomorrow" says nothing about tomorrow from now.
-    const disposition = input.historical && classified.kind === 'reschedule'
-      ? { kind: 'keep_cancelled' as const, reason: 'customer_replied' as const }
-      : classified;
+    // An ask that arrives after the time it named (a late webhook retry) is a plain reply.
+    const stale = classified.kind === 'reschedule' && (input.historical || classified.dueAt <= (input.receivedAt ?? Date.now()));
+    const disposition = stale ? { kind: 'keep_cancelled' as const, reason: 'customer_replied' as const } : classified;
     const affected = this.deps.store.applyReplyDisposition(input.brandId, input.contactId, disposition);
     for (const triggerId of affected) this.emit('engagement.replied', triggerId);
   }
