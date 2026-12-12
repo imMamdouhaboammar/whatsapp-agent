@@ -66,6 +66,8 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
       ['I have 2000, can you do 1500', 'Sure, your budget of 1500 EGP works'],
       ['معايا 2000 وممكن نخليها 1500', 'تمام ميزانيتك 1500 جنيه تكفي'],
       ['معاينة 20 دقيقة', 'ميزانيتك 20 جنيه تكفي'],
+      ['ميزانيتي 4500', 'ميزانيتك 4500 تمام نعملها'],
+      ['my budget is 4500', 'Your budget: 4500 EGP, done deal at that'],
     ];
     for (const [inbound, reply] of cases) {
       expect((await runTurn(reply, inbound)).decision.action).toBe('draft');
@@ -76,6 +78,7 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     expect((await runTurn('ميزانيتك 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5 آلاف')).decision.action).toBe('reply');
     expect((await runTurn('Your budget of 300 USD covers the basic plan', 'my budget is around 300 dollars')).decision.action).toBe('reply');
     expect((await runTurn('Your budget of 300 USD covers the basic plan', "I've got 300 dollars")).decision.action).toBe('reply');
+    expect((await runTurn('With your budget of $5000 we have three options', 'my budget is $5000')).decision.action).toBe('reply');
   });
 
   it('checks the model\'s words, not the owner\'s disclosure line', async () => {
@@ -172,6 +175,14 @@ describe('extractCommitments (#320)', () => {
     ['ده ضمن الباقة', []],
     ['نرجعلك المبلغ كامل لو مش عاجبك', ['refund']],
     ['we will reimburse you', ['refund']],
+    ['No it\'s free', ['free']],
+    ['No refunds on sale items', ['refund']],
+    ['لا، مفيش أي مصاريف إضافية', ['free']],
+    ['مش هتدفع حاجة على التركيب', ['free']],
+    ['it won\'t cost you anything', ['free']],
+    ['Yes, free!', ['free']],
+    ['بنقدم ضمانات على كل المنتجات', ['guarantee']],
+    ['البرنامج يضمنلك نتيجة', ['guarantee']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {

@@ -29,6 +29,17 @@ describe('extractCommercialClaims (#318)', () => {
     ['بـ 250 دراهم بس', ['amount:250']],
     ['الباقة بـ 3000 بس', ['amount:3000']],
     ['بخصم بنسبة 40 النهاردة', ['percent:40']],
+    ['The price is 5000', ['amount:5000']],
+    ['it costs 5000', ['amount:5000']],
+    ['That will be 300 pounds', ['amount:300']],
+    ['€50 per month', ['amount:50']],
+    ['£50 per month', ['amount:50']],
+    ['50 euros a month', ['amount:50']],
+    ['هيكلفك 3000', ['amount:3000']],
+    ['we give 20 percent off today', ['percent:20']],
+    ['20 per cent off', ['percent:20']],
+    ['the table is for 2 people', []],
+    ['ميزانيتك 4500 تكفي', ['amount:4500']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
