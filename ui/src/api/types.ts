@@ -238,6 +238,18 @@ export interface PolicyConfig {
   }>;
 }
 
+/** #319: a merged rule set waiting for the owner; the current rules stay in force until approved. */
+export interface CompactionProposal {
+  id: string;
+  createdAt: number;
+  originalRules: string[];
+  proposedRules: string[];
+  droppedRules: string[];
+}
+
+export type CompactionDecision = 'approve' | 'reject';
+export type CompactionOutcome = 'applied' | 'rejected' | 'stale' | 'blocked' | 'not_found';
+
 export interface WorkspaceStats {
   chatsCount: number;
   messagesCount: number;

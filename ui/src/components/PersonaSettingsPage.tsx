@@ -9,6 +9,7 @@ import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
 import { VoiceNotesSettings } from './VoiceNotesSettings';
 import { FablePatchPanel } from './FablePatchPanel';
+import { LearningCompactionPanel } from './LearningCompactionPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
@@ -522,6 +523,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     <button type="button" className="wa-ps-button wa-ps-button-outline" disabled={persona.rules.length>=100} onClick={()=>{setRuleKeys(keys=>[...keys,crypto.randomUUID()]);setField('rules',[...persona.rules,'']);}}>{tr('إضافة قاعدة','Add rule')}</button>
                     </div>
                   </section>
+                  <LearningCompactionPanel />
                 </>
               ) : active === 'models' ? (
                 <>

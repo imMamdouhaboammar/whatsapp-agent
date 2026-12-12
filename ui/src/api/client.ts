@@ -1,4 +1,4 @@
-import type { VoiceProfile } from './types';
+import type { CompactionDecision, CompactionOutcome, CompactionProposal, VoiceProfile } from './types';
 import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
@@ -531,6 +531,20 @@ export const api = {
       method: 'DELETE'
     });
     return handleResponse(res, 'Failed to clear chat messages', responseContracts.chatMutation);
+  },
+
+  async getPendingCompaction(): Promise<CompactionProposal | null> {
+    const res = await fetch(`${BASE_URL}/learning/state`);
+    const state = await handleResponse(res, 'Failed to load learning state', responseContracts.learningCompaction);
+    return state.pendingCompaction;
+  },
+
+  /** #319: 404, 409 and 422 still carry the outcome, so the body is read whatever the status. */
+  async resolveCompaction(proposalId: string, decision: CompactionDecision): Promise<CompactionOutcome> {
+    const res = await fetch(`${BASE_URL}/learning/compaction/${encodeURIComponent(proposalId)}/${decision}`, { method: 'POST' });
+    const body: unknown = await res.json().catch(() => null);
+    if (!responseContracts.compactionResolution(body)) throw new ApiError('Failed to save the decision on the rule merge', res.status);
+    return body.status;
   },
 
   async getWorkspaceStats(): Promise<WorkspaceStats> {
