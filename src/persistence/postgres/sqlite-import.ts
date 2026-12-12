@@ -193,7 +193,7 @@ function assertSourceTables(db: Database, filename: string): void {
 /** A store's data under its older file name, from the data file registry. */
 const REGISTERED_FILES: readonly DataFileSpec[] = Object.values(DATA_FILES);
 const SOURCE_ALIASES: Record<string, string> = Object.fromEntries(
-  REGISTERED_FILES.flatMap((spec) => spec.legacyNames?.map((name) => [spec.file, name] as const) ?? [])
+  REGISTERED_FILES.flatMap((spec) => spec.legacyName ? [[spec.file, spec.legacyName] as const] : [])
 );
 function resolveSource(dataDir: string, file: string): ImportManifest['sources'][number] {
   const alias = SOURCE_ALIASES[file];

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { DATA_DIRECTORIES, DATA_FILES, dataFilePath, registeredDataFile } from '../src/persistence/sqlite/data-files';
+import { DATA_DIRECTORIES, DATA_FILES, dataFilePath, existingDataFilePath, registeredDataFile } from '../src/persistence/sqlite/data-files';
 import { collectSchemaStatus } from '../src/persistence/sqlite/db-status';
 import { createFableWhatsAppAgent } from '../src/index';
 import { closeTestRuntime } from './helpers/close-test-runtime';
@@ -52,9 +52,19 @@ describe('the data file registry (#247)', () => {
     expect(registeredDataFile('stray.sqlite')).toBeUndefined();
   });
 
-  it('no source or script file outside the registry names a data file itself', () => {
+  it('keeps using a file under its older name when only that one exists', () => {
+    const dataDir = home();
+    expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'agent-knowledge.sqlite'));
+    writeFileSync(join(dataDir, 'brand-knowledge.sqlite'), '');
+    expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'brand-knowledge.sqlite'));
+    writeFileSync(join(dataDir, 'agent-knowledge.sqlite'), '');
+    expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'agent-knowledge.sqlite'));
+    expect(existingDataFilePath('knowledge', ':memory:')).toBe(':memory:');
+  });
+
+  it('no source or script file outside the registry names a data file or state directory itself', () => {
     const root = join(import.meta.dir, '..');
-    const NAMES_A_FILE = /['"`][\w.-]+\.(?:sqlite|sqlite3|db)['"`]/;
+    const NAMES_A_FILE = /['"`][\w.-]+\.(?:sqlite|sqlite3|db)['"`]|resolveDataPath\(\s*['"`]/;
     // The session lease is a lock inside the WhatsApp session directory, not a data file.
     const allowed = new Set([
       join('src', 'persistence', 'sqlite', 'data-files.ts'),

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolveDataPath } from '../../domain/data-dir';
 
 /**
@@ -14,14 +15,14 @@ export interface DataFileSpec {
   readonly owner: string;
   /** What the file holds, in a few words. */
   readonly holds: string;
-  /** Names the same data had in older releases or when a store was built on its own. */
-  readonly legacyNames?: readonly string[];
+  /** The name the same data had when its store was built on its own, before #247. */
+  readonly legacyName?: string;
 }
 
 export const DATA_FILES = {
   main: {
     file: 'fable_whatsapp.db',
-    owner: 'src/domain/db.ts (MemoryStore), the CRM and the Team Coordinator',
+    owner: 'src/domain/db.ts (SqliteStore, through MemoryStore), the CRM and the Team Coordinator',
     holds: 'chats, messages, drafts, contact dossiers, the send and inbound ledgers, CRM, broadcasts, memory and Team Coordinator tables',
   },
   executive: {
@@ -38,7 +39,7 @@ export const DATA_FILES = {
     file: 'agent-knowledge.sqlite',
     owner: 'src/agent/brand-knowledge.ts',
     holds: 'brand sources and knowledge chunks',
-    legacyNames: ['brand-knowledge.sqlite'],
+    legacyName: 'brand-knowledge.sqlite',
   },
   actions: {
     file: 'agent-actions.sqlite',
@@ -54,7 +55,7 @@ export const DATA_FILES = {
     file: 'agent-customer.sqlite',
     owner: 'src/agent/customer-context.ts',
     holds: 'customer facts and cases',
-    legacyNames: ['agent-customer-context.sqlite'],
+    legacyName: 'agent-customer-context.sqlite',
   },
   followups: {
     file: 'agent-followups.sqlite',
@@ -120,9 +121,23 @@ export function dataFilePath(id: DataFileId, dataDir?: string): string {
 const isDataFileId = (value: string): value is DataFileId => Object.hasOwn(DATA_FILES, value);
 const registered: Readonly<Record<DataFileId, DataFileSpec>> = DATA_FILES;
 
+/**
+ * Like `dataFilePath`, but a store that was built on its own before #247 may have written its data
+ * under its older name: while only that file exists, it stays in use.
+ */
+export function existingDataFilePath(id: DataFileId, dataDir?: string): string {
+  const path = dataFilePath(id, dataDir);
+  const legacyName = registered[id].legacyName;
+  if (path === ':memory:' || !legacyName || existsSync(path)) return path;
+  const legacy = resolveDataPath(legacyName, dataDir);
+  return existsSync(legacy) ? legacy : path;
+}
+
 const BY_NAME = new Map<string, DataFileId>(
-  Object.keys(DATA_FILES).filter(isDataFileId).flatMap((id) =>
-    [registered[id].file, ...(registered[id].legacyNames ?? [])].map((name) => [name, id] as const))
+  Object.keys(DATA_FILES).filter(isDataFileId).flatMap((id) => {
+    const { file, legacyName } = registered[id];
+    return (legacyName ? [file, legacyName] : [file]).map((name) => [name, id] as const);
+  })
 );
 
 /** The registry entry for a file given relative to the data directory, under its name or an older one. */
