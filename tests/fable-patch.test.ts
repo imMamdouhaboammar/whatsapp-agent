@@ -13,6 +13,7 @@ import { DualMemoryManager } from '../src/domain/learning-memory';
 import { MemoryStore } from '../src/domain/memory-store';
 import { SalesPipelineStore } from '../src/sales/pipeline-store';
 import { createApiServer } from '../src/server/api';
+import { FablePatchSnapshotStore } from '../src/domain/fable-patch-store';
 import { SSEBroadcaster } from '../src/server/sse';
 
 const cleanupPaths: string[] = [];
@@ -295,14 +296,14 @@ test('POST /api/fable-patch/generate returns 503 when planner absent and generat
 
 test('raw patch policy strings and model-bound context are credential scrubbed', async () => {
   const dummyKey = ['sk', 'live', '1234567890abcdefghijklmno'].join('-');
-  const rule = { id: 'rule-1', intent: 'billing ' + dummyKey, effect: 'deny' as const };
+  const rule = { id: 'billing ' + dummyKey, intent: 'financial_transaction', effect: 'deny' as const };
   const parsed = parseFablePatchDocument({
     format: 'fable-patch', schemaVersion: 1, metadata: { name: 'Raw' },
     config: { policy: { rules: [rule] } },
   });
   expect(parsed.ok).toBe(true);
   if (parsed.ok) {
-    expect(parsed.patch.config.policy?.rules?.[0]?.intent).toBe('billing [REDACTED_CREDENTIAL]');
+    expect(parsed.patch.config.policy?.rules?.[0]?.id).toBe('billing [REDACTED_CREDENTIAL]');
     expect(parsed.patch.config.policy?.rules?.[0]?.effect).toBe('deny');
   }
   let sent = '';
@@ -315,7 +316,7 @@ test('raw patch policy strings and model-bound context are credential scrubbed',
   expect(sent).not.toContain(dummyKey);
   expect(sent).toContain('Configure [REDACTED_CREDENTIAL]');
   expect(sent).toContain('billing [REDACTED_CREDENTIAL]');
-  expect(rule.intent).toContain(dummyKey);
+  expect(rule.id).toContain(dummyKey);
 });
 
 test('apply rejects an unavailable sales store before modifying persona or snapshots', async () => {
@@ -353,4 +354,32 @@ test('generated preview compares against current settings after the asynchronous
   expect(result.preview.diff).toContainEqual({
     path: 'persona.name', section: 'persona', kind: 'changed', before: 'Newer', after: 'Proposed',
   });
+});
+
+test('#317: rolling back to a snapshot saved with a retired rule intent drops that rule and restores the rest', async () => {
+  const h = createHarness();
+  new FablePatchSnapshotStore(h.dir).save({
+    label: 'Older preset',
+    config: { policy: { defaultAction: 'draft', rules: [{ id: 'consent', intent: 'consent_request', effect: 'require_approval', action: 'draft' }] } },
+  });
+  const app = createApiServer({
+    memoryStore: h.memoryStore, moderatorAgent: h.moderatorAgent, dualMemoryManager: h.dualMemoryManager,
+    dataDir: h.dir, sse: h.sse, salesPipeline: h.salesPipeline,
+  });
+
+  const rollbackRes = await app.request('/api/fable-patch/rollback', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+  });
+
+  expect(rollbackRes.status).toBe(200);
+  expect(h.moderatorAgent.getPolicy().rules).toEqual([]);
+});
+
+test('#317: an imported rule with an unknown intent names the allowed intents', () => {
+  const parsed = parseFablePatchDocument({
+    format: 'fable-patch', schemaVersion: 1, metadata: { name: 'Old' },
+    config: { policy: { rules: [{ id: 'r', intent: 'recipient_confusion', effect: 'deny' }] } },
+  });
+  expect(parsed.ok).toBe(false);
+  if (!parsed.ok) expect(parsed.errors.join(' ')).toContain('financial_transaction');
 });

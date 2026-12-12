@@ -1,0 +1,12 @@
+/** #317: the intents the moderator prompt offers; policy rules may name only these (or '*'). */
+export const MODERATOR_INTENTS = [
+  'greeting', 'general_faq', 'casual_chat', 'financial_transaction', 'sensitive_inquiry', 'spam', 'other'
+] as const;
+
+export type ModeratorIntent = typeof MODERATOR_INTENTS[number];
+
+export const isModeratorIntent = (value: unknown): value is ModeratorIntent =>
+  MODERATOR_INTENTS.some((intent) => intent === value);
+
+/** Intents a policy rule may name: every offered intent, or '*' for all of them. */
+export const POLICY_RULE_INTENTS: readonly string[] = [...MODERATOR_INTENTS, '*'];

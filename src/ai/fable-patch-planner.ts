@@ -1,6 +1,7 @@
 import type { GeminiClient } from './gemini-client';
 import { isRecord } from './response-validation';
 import { scrubCredentials } from '../domain/credential-scrubber';
+import { POLICY_RULE_INTENTS } from '../domain/moderator-intents';
 import {
   parseFablePatchDocument,
   scrubPatchConfig,
@@ -68,7 +69,7 @@ export async function planFablePatch(
                       required: ['id', 'intent', 'effect'],
                       properties: {
                         id: { type: 'STRING' },
-                        intent: { type: 'STRING' },
+                        intent: { type: 'STRING', enum: POLICY_RULE_INTENTS },
                         effect: { type: 'STRING', enum: ['allow', 'require_approval', 'deny'] },
                         action: { type: 'STRING', enum: ['reply', 'draft', 'ignore', 'human', 'act'] },
                         minConfidence: { type: 'NUMBER' },
