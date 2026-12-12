@@ -13,6 +13,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import {
   type ArabicNormalizer,
   type ArabicDialect,
@@ -711,8 +712,7 @@ export class EnterpriseMemoryStore {
     this.normalizer = normalizer ?? defaultArabicNormalizer;
     this.cache = new SemanticMemoryCache<AUDNDecision>();
     this.redisCache = redisCache ?? new RedisMemoryCache();
-    // Serialize schema probes and ALTER statements across SQLite connections.
-    this.db.transaction(() => this.initSchema()).immediate();
+    runMigrations(db, 'memory.enterprise', [{ version: 1, name: 'baseline', up: () => this.initSchema() }]);
   }
 
   private initSchema(): void {
@@ -740,14 +740,8 @@ export class EnterpriseMemoryStore {
         updated_at INTEGER NOT NULL
       );
     `);
-    const memCols = this.db.query('PRAGMA table_info(enterprise_memories)').all();
-    const colNames = new Set(memCols.filter(isRecord).map((c) => (typeof c.name === 'string' ? c.name : '')));
-    if (!colNames.has('agent_id')) {
-      this.db.run('ALTER TABLE enterprise_memories ADD COLUMN agent_id TEXT');
-    }
-    if (!colNames.has('run_id')) {
-      this.db.run('ALTER TABLE enterprise_memories ADD COLUMN run_id TEXT');
-    }
+    addColumnIfMissing(this.db, 'enterprise_memories', 'agent_id', 'agent_id TEXT');
+    addColumnIfMissing(this.db, 'enterprise_memories', 'run_id', 'run_id TEXT');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_scope ON enterprise_memories(brand_id, scope, scope_id, is_deleted);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_ent_mem_hash ON enterprise_memories(brand_id, scope, scope_id, content_hash);');
 
@@ -816,14 +810,8 @@ export class EnterpriseMemoryStore {
         created_at INTEGER NOT NULL
       );
     `);
-    const relCols = this.db.query('PRAGMA table_info(memory_relationships)').all();
-    const relColNames = new Set(relCols.filter(isRecord).map((c) => (typeof c.name === 'string' ? c.name : '')));
-    if (!relColNames.has('invalidated_at')) {
-      this.db.run('ALTER TABLE memory_relationships ADD COLUMN invalidated_at INTEGER');
-    }
-    if (!relColNames.has('superseded_by')) {
-      this.db.run('ALTER TABLE memory_relationships ADD COLUMN superseded_by TEXT');
-    }
+    addColumnIfMissing(this.db, 'memory_relationships', 'invalidated_at', 'invalidated_at INTEGER');
+    addColumnIfMissing(this.db, 'memory_relationships', 'superseded_by', 'superseded_by TEXT');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_source ON memory_relationships(brand_id, scope_id, source_entity_id, is_valid);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_target ON memory_relationships(brand_id, scope_id, target_entity_id, is_valid);');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_mem_rel_temporal ON memory_relationships(brand_id, scope_id, source_entity_id, relation, is_valid, valid_from, valid_until);');
