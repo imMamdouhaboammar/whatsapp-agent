@@ -1102,10 +1102,10 @@ export class WhatsAppSocketClient {
   /**
    * Reacts to a message with an emoji (e.g. 👍, ❤️, 🙏)
    */
-  async sendReaction(chatId: string, messageId: string, emoji: string): Promise<void> {
-    if (!this.sock) throw new Error('WhatsApp socket is not connected');
+  async sendReaction(chatId: string, messageId: string, emoji: string): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
     const targetJid = this.transportJids.get(chatId) || chatId;
-    await this.sock.sendMessage(targetJid, {
+    const sent = await socket.sendMessage(targetJid, {
       react: {
         text: emoji,
         key: {
@@ -1114,6 +1114,9 @@ export class WhatsAppSocketClient {
         }
       }
     });
+    const reactionId = sent?.key?.id;
+    if (!reactionId) throw missingMessageIdError();
+    return { messageId: reactionId };
   }
 
   /**

@@ -143,7 +143,7 @@ The MCP server exposes 115 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_compress_context_now` | `chatId: string` | Trigger immediate active context pruning and hierarchical folding for a chat to reclaim context window headroom. |
 | `whatsapp_decompress_fold` | `chatId: string`, `foldId: string`, `aroundMessageId?: string`, `offset?: number`, `limit?: number` | Inspect raw messages behind a fold; optionally inspect only a referenced message and two neighbors on each side. |
 | `whatsapp_send_message` | `chatId: string`, `text: string`, `replyToMessageId?: string`, `mutationId?: string` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. |
-| `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
+| `whatsapp_send_reaction` | `chatId: string`, `messageId: string`, `emoji: string`, `mutationId?: string` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). |
 | `whatsapp_get_status` | *(none)* | Check WhatsApp companion device connection status, authenticated account phone number, and pending moderator drafts. |
 | `whatsapp_set_chat_mode` | `chatId: string`, `mode: string` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). |
 | `whatsapp_approve_draft` | `draftId: string`, `editedText?: string` | Approve and send a pending AI moderator draft reply to the contact. |
