@@ -30,7 +30,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ParsedModeratorOutput } from './moderator-decision';
+import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -103,6 +103,12 @@ function proposedToolReply(text: string): string {
   return trimmed && !trimmed.startsWith('{') && !trimmed.startsWith('[') && !startsWithFence(trimmed)
     ? formatWhatsAppMessage(trimmed)
     : '';
+}
+
+/** Keeps the first answer's group flag on a retried answer that left it out. */
+function withGroupFlagOf(first: ModeratorOutput, retried: ParsedModeratorOutput & { ok: true }): ParsedModeratorOutput {
+  const groupIntervention = retried.value.groupIntervention ?? first.groupIntervention;
+  return { ok: true, value: { ...retried.value, groupIntervention } };
 }
 
 /** #292: asked of the model in group chats only; any flag but null holds the reply for the owner. */
@@ -699,7 +705,8 @@ ${message.text || message.transcription || `[${message.type}]`}
               const retried = parseModeratorDecision(
                 (await generate(`${prompt}\n\n[NOWGUARD AUDIT REMEDIATION]\n${initialAudit.remediation}`)).result.text
               );
-              if (retried.ok) parsed = retried;
+              // #292: a group flag on the first answer still holds the reply if the retry drops it.
+              if (retried.ok) parsed = withGroupFlagOf(parsed.value, retried);
             } catch {
               // Keep the first decision if the retry fails; the final audit below fails safe to draft.
             }
@@ -780,7 +787,7 @@ ${message.text || message.transcription || `[${message.type}]`}
     // and the flag means nothing outside a group.
     const groupIntervention = isGroup ? parsedDecision.groupIntervention : undefined;
     let finalAction: AutonomyAction = evalResult.action;
-    if (groupIntervention && (finalAction === 'reply' || finalAction === 'act')) {
+    if (groupIntervention && parsedDecision.replyText && (finalAction === 'reply' || finalAction === 'act')) {
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
     }
@@ -788,8 +795,8 @@ ${message.text || message.transcription || `[${message.type}]`}
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).
-    // A member's personal matter is not kept as a fact about the group, where later replies could repeat it.
-    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && groupIntervention !== 'personal') {
+    // A flagged group turn saves nothing about the group, where later replies could repeat it.
+    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && !groupIntervention) {
       await this.persistDossierExtracts(message, parsedDecision);
     }
 

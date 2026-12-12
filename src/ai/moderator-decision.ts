@@ -21,7 +21,7 @@ export interface ModeratorOutput {
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
-  /** #292: set when the model flags a group reply as sensitive; null, false, '' and 'none' read as no flag. */
+  /** #292: set when the model flags a group reply as sensitive; see NOT_FLAGGED for what reads as no flag. */
   groupIntervention?: GroupIntervention;
 }
 
@@ -47,7 +47,8 @@ function reasoningOf(reasoning: unknown, intent: unknown): string {
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
 const GROUP_INTERVENTIONS: readonly GroupIntervention[] = ['correction', 'dispute', 'personal'];
-const NOT_FLAGGED: ReadonlySet<unknown> = new Set([undefined, null, false, '', 'none']);
+/** Ways a model writes "no flag"; the prompt shows the field as null, which some models echo as text. */
+const NOT_FLAGGED: ReadonlySet<unknown> = new Set([undefined, null, false, '', 'none', 'null', 'false', 'no', 'n/a']);
 const FENCE_TAG = /^[\w-]*/;
 
 function reactionOf(value: unknown): ReactionProposal | undefined {

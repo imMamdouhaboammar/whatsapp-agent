@@ -25,14 +25,15 @@ afterEach(() => {
   for (const memory of memories.splice(0)) memory.close();
 });
 
-async function runTurn(chatId: string, response: string, policy?: PolicyConfig) {
+async function runTurn(chatId: string, response: string | string[], policy?: PolicyConfig) {
+  const responses = Array.isArray(response) ? response : [response];
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const prompts: ChatContent[][] = [];
   const gemini: Pick<GeminiClient, 'generateContent'> = {
     generateContent: async (sent) => {
       prompts.push(sent);
-      return { text: response };
+      return { text: responses[Math.min(prompts.length, responses.length) - 1] ?? '' };
     },
   };
   const moderator = new ModeratorAgent(gemini, memory, policy ? { policy } : {});
@@ -90,19 +91,34 @@ describe('sensitive group interventions go to the owner as a draft (#292)', () =
     expect(replyByDefault.result.shouldSendImmediately).toBe(false);
   });
 
-  it('keeps a member\'s personal matter out of the group\'s saved facts', async () => {
-    const { memory } = await runTurn(GROUP, decision({ groupIntervention: 'personal', extractedFacts: ['أحمد في المستشفى'] }));
+  it.each(['personal', 'شخصي'])('saves no facts to the group from a held turn flagged %s', async (flag) => {
+    const { memory } = await runTurn(GROUP, decision({ groupIntervention: flag, extractedFacts: ['أحمد في المستشفى'] }));
     expect(memory.getDossier(GROUP)?.facts ?? []).not.toContain('أحمد في المستشفى');
   });
 
+  it('saves no empty draft when a flagged turn has nothing to say', async () => {
+    const { result, memory } = await runTurn(GROUP, decision({ replyText: null, groupIntervention: 'dispute' }));
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.draftCreated).toBeUndefined();
+    expect(memory.getPendingDrafts()).toEqual([]);
+  });
+
+  it('keeps the first answer\'s flag when a date check makes the model answer again', async () => {
+    const stale = decision({ replyText: 'We are currently in 2019, so the old schedule holds.', groupIntervention: 'correction' });
+    const { result, promptText } = await runTurn(GROUP, [stale, decision()]);
+    expect(promptText).toContain('NOWGUARD AUDIT REMEDIATION');
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+  });
+
   it('reads any flag the model gives as held, so an odd spelling never posts the reply', () => {
-    const kinds = ['correction', ' Dispute ', 'personal', 'تصحيح', 7, ['dispute'], true, 'none', '', false, null, undefined].map((value) => {
+    const kinds = ['correction', ' Dispute ', 'personal', 'تصحيح', 7, ['dispute'], true, 'none', ' NULL ', 'no', 'false', 'n/a', '', false, null, undefined].map((value) => {
       const parsed = parseModeratorDecision(decision({ groupIntervention: value }));
       return parsed.ok ? parsed.value.groupIntervention : 'unparsed';
     });
     expect(kinds).toEqual([
       'correction', 'dispute', 'personal', 'unspecified', 'unspecified', 'unspecified', 'unspecified',
-      undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     ]);
   });
 });
