@@ -1,5 +1,60 @@
 # Changelog
 
+## [1.8.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.7.0...v1.8.0) (2026-12-12)
+
+
+### Features
+
+* **agent:** localize executive nudges, escalation and digest with owner overrides ([#268](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/268)) ([#343](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/343)) ([9b57aa1](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/9b57aa14845b194710a41e671b618630878fbf39))
+* **ai:** neutral persona defaults, dialect presets and a saved persona before autopilot ([#252](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/252)) ([#311](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/311)) ([6593277](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/65932775e72f7375335825a623b9a3f17dcf342c))
+* **ai:** owner-controlled AI disclosure with a fixed never-claim-human guardrail ([#251](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/251)) ([#339](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/339)) ([d82977b](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d82977bd3f2e27a05b8e6da5ecd1cfa82fdde768))
+* **domain:** add bilingual and bitemporal memory retrieval ([#236](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/236)) ([a1eeab2](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a1eeab2ed1c7303d571a136dc302e723733e936d))
+* **mcp:** attach read-only clients to the authorized runtime ([#234](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/234)) ([c04f9e0](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c04f9e02bd6b11ce0d4ea7a4876419b31a2d479d))
+* **server:** add Fable Patch preview, apply and rollback ([#238](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/238)) ([8637909](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/8637909ba7081bb0bc554cb3cf7e56ed2ffcb4c5))
+* **server:** add private authenticated runtime attach gateway ([03939c1](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/03939c15168195fa3177258deb4b837d087cb648))
+* **server:** add private authenticated runtime attach gateway ([461bb3a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/461bb3aa45990e75c3a487b08c561928312b8b3e))
+* **server:** download and transcribe Meta Cloud inbound voice notes ([#259](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/259)) ([#338](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/338)) ([e9c870d](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/e9c870de00d71c659358016ba7fc31beb8062e2c))
+* **server:** send voice replies and reactions through Meta Cloud ([#259](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/259)) ([#342](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/342)) ([6df2249](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/6df2249050d65ca6779cdc304f860c3788bf918d))
+
+
+### Bug Fixes
+
+* **agent:** count only delivered executive nudges toward escalation ([#326](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/326)) ([b0640f6](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/b0640f62167743b3904b0b0c2131c15f33603070)), closes [#243](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/243)
+* **agent:** give executive sends a logical ID so a retry never sends twice ([#254](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/254)) ([#344](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/344)) ([d9e9e67](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d9e9e67aa00893d51fbffc540903eeafd19638e8))
+* **agent:** keep a failed executive digest send from crashing the server ([#298](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/298)) ([0c65521](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/0c65521e3490c0b3cecda88fb4fa16d7e637878a)), closes [#242](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/242)
+* **agent:** schedule executive follow-ups in the workspace time zone ([#244](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/244)) ([#341](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/341)) ([2760ce5](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/2760ce50a15efb0f5daaf3184626a4ba0d3acc8a))
+* **ai:** resolve the Gemini credential provider from configuration ([#241](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/241)) ([#273](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/273)) ([b3fee3f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/b3fee3f07cae2ec8872eb8dc795bae02ac376d64))
+* **ci:** enforce frozen installs in all dependency workflows ([e56cbe3](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/e56cbe39061fadac27c1c9262636238dffaaec68))
+* **ci:** enforce frozen installs in all dependency workflows ([ad6d5d1](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/ad6d5d1bd981f39a43d3af6bea85e4539844ad70))
+* **ci:** keep changelog-site tests out of the root bun test run ([#267](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/267)) ([#310](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/310)) ([2170921](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/21709217e342f55f641bfdf351dc1f79ed5b1124))
+* **config:** install cwebp so Sticker Studio works in the Docker image ([#269](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/269)) ([#314](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/314)) ([bf658f0](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/bf658f0ca3b5d855901e853e1110af8a795af76a))
+* **config:** preserve markdown formatting during policy confirmation ([0c00e4a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/0c00e4a5d6df122abccc0a211840ef9072b819bd))
+* **domain:** enforce exclusive WhatsApp session ownership ([2d8d5ac](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/2d8d5ac5748d1d4f55607cdcd22f252b1399ba88))
+* **domain:** enforce exclusive WhatsApp session ownership ([4ca7aea](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4ca7aeac3ec08588da1d988b0af8a8f60d352e37))
+* **domain:** enforce the per-chat send cap and duplicate guard on every ledger send ([#309](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/309)) ([a2f7278](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a2f727834f3a6664754535e44134c151d5f1051c)), closes [#245](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/245)
+* **security:** fence uncertain WhatsApp session ownership ([2aa7ff4](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/2aa7ff412c23a75ff53b049bd8895af6a99cfaea))
+* **security:** make session guard regression portable ([c6c5d31](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c6c5d31d5fff3d33131e2f5fdff0548829df98e7))
+* **security:** redact credential-shaped documentation examples ([98efb02](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/98efb02b70cfed800897b4227da359b8fa51fbc8))
+* **security:** redact credential-shaped documentation examples ([50da805](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/50da805d6839315900d2b6f1b92d4250419795c5))
+* **security:** remove empty guard test directory portably ([386bfb7](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/386bfb70594e5426f54736b9e0214406cf3e7aef))
+* **server:** enforce browser security headers and rate-limit dashboard login failures ([#283](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/283)) ([1842df9](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/1842df99e09a05d61e6f183ef4eeefdbb5203070))
+
+
+### Code Refactoring
+
+* **agent:** remove the scheduleRecurringBriefing stub and its false-positive test ([#313](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/313)) ([10a4e30](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/10a4e30f20148a56beb853a884480aa11433c017)), closes [#253](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/253)
+* **server:** move the last runtime console calls to the structured logger ([#264](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/264)) ([#346](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/346)) ([fba4541](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/fba45412762d2c8eb0a392cbad11b9a527d7bba5))
+* **server:** route runtime logs through the structured safe logger ([#340](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/340)) ([11af872](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/11af872cf1f3665a98c8b8fd3964c8c8a9a72b30)), closes [#264](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/264)
+
+
+### Documentation
+
+* **config:** clarify agent handoff and icon guidance ([#274](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/274)) ([43bf85c](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/43bf85c73e53a924933b476845a01bc5fb027f10))
+* **deps:** require frozen dependency installs ([1919202](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/19192025484910ff46ded605e100d6acb1fc506f))
+* **readme:** document v1.8.0 capabilities, harden gitignore, and split radix chunk ([#345](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/345)) ([c970af0](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c970af0b30736f843a13936086256fa150edad2a))
+* refresh the implementation status page against main a2f7278 ([#336](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/336)) ([bdd51bd](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/bdd51bdc50c723052418a3c643da30beae88b949)), closes [#266](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/266)
+* **security:** clarify per-write idempotency key placeholder ([3b1c3c2](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/3b1c3c2ede22b1e36f8441bd45ae1be596e3c71a))
+
 ## [1.7.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.6.0...v1.7.0) (2026-12-08)
 
 
