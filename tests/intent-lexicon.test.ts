@@ -156,3 +156,49 @@ describe('intent lexicon: classification and calibration', () => {
     expect(() => parseFixture('{"text":"hi","label":"maybe"}', 'bad.jsonl')).toThrow('bad.jsonl:1');
   });
 });
+
+describe('intent lexicon: review findings', () => {
+  it.each([
+    ['I am so frustrated with you'],
+    ['عندي مشكلة في الطلب'],
+    ['انا زعلان جدا'],
+    ['فين الرد يا جماعة'],
+    ['وين الرد؟'],
+    ['أنا منزعج من التأخر']
+  ])('keeps the old frustration words as complaints: %s', (text) => {
+    expect(cues(text)).toContain('complaint');
+  });
+
+  it('does not count "no problem" as a complaint', () => {
+    expect(cues('no problem')).not.toContain('complaint');
+  });
+
+  it.each([['الاكل وصل بارد'], ['هو شخص بالغ'], ['وارد جدا اني اطلب']])(
+    'does not glue a particle onto a short stem: %s',
+    (text) => {
+      expect(cues(text)).not.toContain('deferral');
+      expect(cues(text)).not.toContain('cancellation');
+    }
+  );
+
+  it.each([['No problem, I want to order two'], ['not today, i want to order tomorrow'], ['لا خلاص عايز اطلب'], ['no problem I want to order two']])(
+    'stops a negation at the clause or at an interjection: %s',
+    (text) => {
+      expect(cues(text)).toContain('purchase_intent');
+      expect(cues(text)).not.toContain('soft_exit');
+    }
+  );
+
+  it('matches MSA "ارغب ب" with the particle attached', () => {
+    expect(cues('ارغب بشراء الباقه')).toContain('purchase_intent');
+    expect(cues('أرغب بالحجز')).toContain('purchase_intent');
+  });
+
+  it('does not read "deal" in a question as an order', () => {
+    expect(cues('what is the deal with shipping')).not.toContain('purchase_intent');
+  });
+
+  it('does not treat a statement opening with "في" as a question', () => {
+    expect(cues('في الضمان مكتوب انه سنتين')).not.toContain('assurance');
+  });
+});

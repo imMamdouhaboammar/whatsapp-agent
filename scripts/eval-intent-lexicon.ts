@@ -15,6 +15,8 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { INTENT_THRESHOLDS } from '../src/sales/lexicon';
 import {
+  GRID_MAX,
+  GRID_MIN,
   HOLDOUT_MACRO_F1_FLOOR,
   INTENT_LABELS,
   MACRO_F1_FLOOR,
@@ -82,7 +84,13 @@ function main(): number {
 
   console.log(`Intent lexicon on ${Object.keys(datasets).length} dialect fixture sets`);
   console.log(`Thresholds in use: buy ${thresholds.buy}, churn ${thresholds.churn}`);
-  console.log(`Calibrated: buy ${calibrated.thresholds.buy}, churn ${calibrated.thresholds.churn} (worst macro F1 ${calibrated.worstMacroF1}, mean ${calibrated.meanMacroF1})\n`);
+  console.log(`Calibrated: buy ${calibrated.thresholds.buy}, churn ${calibrated.thresholds.churn} (worst macro F1 ${calibrated.worstMacroF1}, mean ${calibrated.meanMacroF1})`);
+  for (const [label, value] of Object.entries(calibrated.thresholds)) {
+    if (value === GRID_MIN || value === GRID_MAX) {
+      console.log(`Note: the ${label} threshold sits at the edge of the grid (${GRID_MIN} to ${GRID_MAX}); any evidence at all decides.`);
+    }
+  }
+  console.log('');
 
   for (const [dialect, rows] of Object.entries(datasets)) {
     const report = evaluateDialect(rows, thresholds);

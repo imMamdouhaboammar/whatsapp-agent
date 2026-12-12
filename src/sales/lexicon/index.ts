@@ -57,8 +57,18 @@ const CONCERN_CUES: ReadonlySet<IntentCue> = new Set(['complaint', 'trust_concer
 const NEGATORS: ReadonlySet<string> = new Set([
   'مش', 'مو', 'مب', 'ما', 'لا', 'لم', 'لن', 'ليس', 'مافي', 'not', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'never', 'no'
 ]);
+/**
+ * Negations that sit before a modal and its verb ("مش عايز اطلب", "ما ابي
+ * اطلب") reach two words ahead; the rest ("لا", "no", "dont") only negate the
+ * word right after them, so "لا خلاص عايز اطلب" stays an order.
+ */
+const WIDE_NEGATORS: ReadonlySet<string> = new Set(['مش', 'مو', 'مب', 'ما', 'لم', 'لن', 'ليس']);
+/** "no problem", "no worries": the "no" negates nothing that follows. */
+const SET_PHRASES_AFTER_NO: ReadonlySet<string> = new Set(['problem', 'problems', 'worries', 'prob']);
+/** Clause punctuation is kept as this token so a negation never reaches across it. */
+const BOUNDARY = ',';
 const QUESTION_OPENERS: ReadonlySet<string> = new Set([
-  'هل', 'فيه', 'في', 'عليه', 'عندكم', 'ممكن', 'ينفع', 'يمديني', 'يصير', 'does', 'do', 'is', 'are', 'can', 'any'
+  'هل', 'فيه', 'عليه', 'عندكم', 'ممكن', 'ينفع', 'يمديني', 'يصير', 'does', 'do', 'is', 'are', 'can', 'any'
 ]);
 
 /**
@@ -71,7 +81,8 @@ export function normalizeIntentText(text: string): string {
     .normalizeForSearch(text)
     .replace(/['’]/g, '')
     .replace(/(\p{L})\1{2,}/gu, '$1')
-    .replace(/[^\p{L}\p{N}?]+/gu, ' ')
+    .replace(/[.,!;:\n]+/g, ` ${BOUNDARY} `)
+    .replace(/[^\p{L}\p{N}?,]+/gu, ' ')
     .replace(/\?/g, ' ? ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -94,11 +105,13 @@ function tokenPattern(token: string, position: number, negationFirst: boolean): 
   const bare = exact ? token.slice(1) : token;
   const open = bare.endsWith('*');
   const stem = normalizeIntentText(open ? bare.slice(0, -1) : bare);
-  const body = open ? `${escapeRegExp(stem)}[^\\s?]*` : escapeRegExp(stem);
+  const body = open ? `${escapeRegExp(stem)}[^\\s?,]*` : escapeRegExp(stem);
   if (exact || !ARABIC_LETTER.test(stem)) return body;
   const article = stem.startsWith('ال') ? '' : '(?:ال)?';
   if (position > 0) return `${article}${body}`;
   if (negationFirst) return `[وف]?${body}`;
+  // A short stem with a bare "with/for" glued on is usually another word (ارد -> بارد).
+  if (stem.length <= 3) return `[وف]?(?:بال|لل|ال)?${body}`;
   return `[وف]?(?:بال|لل|ب|ل)?${article}${body}`;
 }
 
@@ -137,19 +150,25 @@ const MA_CONJUNCTIONS: ReadonlySet<string> = new Set(['قبل', 'بعد', 'لح�
 function isNegator(tokens: readonly string[], position: number, question: boolean): boolean {
   const token = tokens[position] ?? '';
   if (!NEGATORS.has(token)) return false;
+  if (token === 'no' && position + 1 < tokens.length && SET_PHRASES_AFTER_NO.has(tokens[position + 1] ?? '')) return false;
   if (token !== 'ما') return true;
   // "ما" opening a question asks "what" ("ما رقم الحساب؟").
   if (position === 0 && question) return false;
   return !MA_CONJUNCTIONS.has(tokens[position - 1] ?? '');
 }
 
-function negatedBefore(normalized: string, index: number, window: number): boolean {
-  const before = normalized.slice(0, index).trim().split(' ').filter((token) => token && token !== '?');
+/** The negation word that governs the match at `index`, if any. */
+function negationBefore(normalized: string, index: number, window: number): string | undefined {
+  const tokens = normalized.slice(0, index).trim().split(' ').filter(Boolean);
+  const clauseStart = Math.max(tokens.lastIndexOf(BOUNDARY), tokens.lastIndexOf('?')) + 1;
+  const clause = tokens.slice(clauseStart);
   const question = isQuestion(normalized);
-  for (let position = Math.max(0, before.length - window); position < before.length; position += 1) {
-    if (isNegator(before, position, question)) return true;
+  for (let position = Math.max(0, clause.length - window); position < clause.length; position += 1) {
+    const reach = clause.length - position;
+    if (reach > 1 && !WIDE_NEGATORS.has(clause[position] ?? '')) continue;
+    if (isNegator(clause, position, question)) return clause[position];
   }
-  return false;
+  return undefined;
 }
 
 function startsWithNegator(phrase: string): boolean {
@@ -192,11 +211,12 @@ export function extractIntentEvidence(text: string): IntentEvidence[] {
       const phrase = match[0];
       const index = match.index;
       const ownNegation = startsWithNegator(phrase);
-      if (!ownNegation && FLIP_ON_NEGATION.has(cue) && negatedBefore(normalized, index, 2)) {
-        record({ cue: 'soft_exit', dialect, phrase: `${normalized.slice(0, index).trim().split(' ').slice(-2).join(' ')} ${phrase}` });
+      const negation = ownNegation ? undefined : negationBefore(normalized, index, FLIP_ON_NEGATION.has(cue) ? 2 : 1);
+      if (negation && FLIP_ON_NEGATION.has(cue)) {
+        record({ cue: 'soft_exit', dialect, phrase: `${negation} ${phrase}` });
         continue;
       }
-      if (!ownNegation && DROP_ON_NEGATION.has(cue) && negatedBefore(normalized, index, 1)) continue;
+      if (negation && DROP_ON_NEGATION.has(cue)) continue;
       record({ cue, dialect, phrase });
     }
   }

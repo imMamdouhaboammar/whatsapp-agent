@@ -1,5 +1,6 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
-import { computePredictiveScore } from '../src/sales/predictive-scorer';
+import { PredictiveScoreStore, computePredictiveScore } from '../src/sales/predictive-scorer';
 import type { ChatMessage } from '../src/domain/types';
 
 const NOW = 1_700_000_000_000;
@@ -70,5 +71,41 @@ describe('predictive scorer: signed evidence from the #293 reproduction cases', 
 
     expect(score.factors).not.toContain('awaiting_followup');
     expect(score.buyProbability).toBeLessThanOrEqual(0.15);
+  });
+
+  it('stores the evidence so a later read explains the score the same way', () => {
+    const db = new Database(':memory:');
+    const store = new PredictiveScoreStore(db);
+    const score = scoreOne('بكام الشحن؟ عايز اطلب النهارده');
+    store.upsert(score);
+
+    expect(store.get('default', CHAT_ID)?.evidence).toEqual(score.evidence);
+    expect(store.list('default')[0]?.evidence).toEqual(score.evidence);
+    db.close();
+  });
+
+  it('adds the evidence column to a database written before it existed', () => {
+    const db = new Database(':memory:');
+    new PredictiveScoreStore(db).upsert(scoreOne('بكام؟'));
+    db.run('ALTER TABLE predictive_scores DROP COLUMN evidence_json');
+    db.run("DELETE FROM schema_migrations WHERE store = 'sales.predictive' AND version = 2");
+
+    const reopened = new PredictiveScoreStore(db);
+    expect(reopened.get('default', CHAT_ID)?.evidence).toEqual([]);
+    reopened.upsert(scoreOne('بكام؟'));
+    expect(reopened.get('default', CHAT_ID)?.evidence.map((entry) => entry.cue)).toEqual(['price_inquiry']);
+    db.close();
+  });
+
+  it('skips stored evidence entries it does not recognise', () => {
+    const db = new Database(':memory:');
+    const store = new PredictiveScoreStore(db);
+    store.upsert(scoreOne('بكام؟'));
+    db.run(
+      `UPDATE predictive_scores SET evidence_json = ?`,
+      [JSON.stringify([{ label: 'buy', sign: 1, weight: 0.25, phrase: 'بكام', cue: 'price_inquiry', dialect: 'eg' }, { label: 'maybe', cue: 'x' }, 'text'])]
+    );
+    expect(store.get('default', CHAT_ID)?.evidence).toHaveLength(1);
+    db.close();
   });
 });

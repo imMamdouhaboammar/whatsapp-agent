@@ -14,7 +14,7 @@ export const ENGLISH_PACK: DialectPack = {
       ...combine(NEED, COUNT),
       'i want three', 'i want the', 'ill take', 'take it', 'need it', 'i need one', 'sign me up',
       'put me down', 'confirm my order', 'go ahead', 'same order', 'add one more', 'reserve', 'book it',
-      'lets book', 'payment link', 'send me the invoice', 'account number', 'checkout', 'deal', 'works for me',
+      'lets book', 'payment link', 'send me the invoice', 'account number', 'checkout', 'its a deal', 'works for me',
       'pay online', 'pay cash', 'order now', 'set up an order', 'go with', 'hold it', 'hold one', 'deposit',
       'ill transfer', 'get a spot'
     ],
@@ -32,7 +32,7 @@ export const ENGLISH_PACK: DialectPack = {
       'isnt for me', 'cant go on', 'wont help', 'dont need'
     ],
     deferral: [
-      'think about it', 'get back to you', 'maybe later', 'later', 'another time', 'next month', 'busy',
+      'think about it', 'get back to you', 'maybe later', 'later', 'another time', 'next month', 'im busy', 'busy these days', 'busy right now',
       'postpone', 'let me think', 'ill see', 'let you know', 'not the right time', 'cant right now',
       'days to think', 'after eid', 'after the holidays', 'if i need', 'ping you'
     ],
@@ -41,7 +41,7 @@ export const ENGLISH_PACK: DialectPack = {
     complaint: [
       'terrible', 'worst', 'week late', 'delays', 'no one responds', 'nobody answering', 'nobody replied',
       'no reply', 'no response', 'broken', 'fed up', 'disappointed', 'incomplete', 'third time', 'didnt like',
-      'expected better', 'kept me waiting', 'doesnt look like', 'waiting for to answer', 'is zero'
+      'expected better', 'kept me waiting', 'doesnt look like', 'frustrat*', 'problem*', 'upset', 'annoyed'
     ],
     trust_concern: ['scam', 'fraud', 'not legit'],
     cancellation: ['cancel*', 'refund', 'money back', 'never dealing', 'stop messaging', 'remove my number', 'unsubscribe'],

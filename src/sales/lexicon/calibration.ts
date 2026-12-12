@@ -6,11 +6,11 @@ export const INTENT_LABELS: readonly IntentLabel[] = ['buy', 'churn', 'neutral']
 /** Lowest macro F1 any dialect may report on the calibration set before CI fails. */
 export const MACRO_F1_FLOOR = 0.85;
 /**
- * Lowest macro F1 on the held-out set. It sits under today's numbers (0.43 to
- * 0.53 when the packs were frozen) and only catches a collapse; the packs are
- * never tuned against this set.
+ * Lowest macro F1 on the held-out set: just under today's worst dialect
+ * (English, 0.429 when the packs were frozen), so a change that loses held-out
+ * cases fails CI. The packs are never tuned against this set.
  */
-export const HOLDOUT_MACRO_F1_FLOOR = 0.35;
+export const HOLDOUT_MACRO_F1_FLOOR = 0.42;
 
 export interface LabeledUtterance {
   readonly text: string;
@@ -32,7 +32,11 @@ export interface DialectReport {
 }
 
 /** Thresholds tried, in hundredths, from 0.05 to 0.60. */
-const GRID = Array.from({ length: 12 }, (_, index) => (index + 1) * 5);
+const GRID_STEP = 5;
+const GRID_STEPS = 12;
+const GRID = Array.from({ length: GRID_STEPS }, (_, index) => (index + 1) * GRID_STEP);
+export const GRID_MIN = GRID_STEP / 100;
+export const GRID_MAX = (GRID_STEP * GRID_STEPS) / 100;
 
 function isIntentLabel(value: unknown): value is IntentLabel {
   return value === 'buy' || value === 'churn' || value === 'neutral';

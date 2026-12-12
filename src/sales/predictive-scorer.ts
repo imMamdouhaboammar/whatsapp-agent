@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
-import { extractIntentEvidence, sumEvidence, type IntentCue, type IntentEvidence } from './lexicon';
+import { INTENT_CUES, extractIntentEvidence, sumEvidence, type IntentCue, type IntentEvidence, type LexiconDialect } from './lexicon';
 import type { ChatMessage, ChatSummary, ContactDossier } from '../domain/types';
 import { isRecord } from '../domain/sqlite-values';
-import { runMigrations } from '../persistence/sqlite/migrations';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 
 function parseJsonSafe(raw: string): unknown {
   try {
@@ -22,11 +22,8 @@ export interface PredictiveChatScore {
   churnRisk: number;
   classification: PredictiveClassification;
   factors: string[];
-  /**
-   * Signed evidence from the last five customer messages, for explaining the
-   * score. Computed fresh; not stored, so rows read back from the store have none.
-   */
-  evidence?: IntentEvidence[];
+  /** Signed evidence from the last five customer messages, for explaining the score. */
+  evidence: IntentEvidence[];
   suggestedFollowUp?: string;
   lastMessageAt: number;
   computedAt: number;
@@ -174,6 +171,31 @@ export function computePredictiveScore(input: {
   };
 }
 
+const LEXICON_DIALECTS: readonly LexiconDialect[] = ['eg', 'gulf', 'msa', 'en'];
+
+function decodeEvidence(raw: unknown): IntentEvidence[] {
+  if (typeof raw !== 'string') return [];
+  const parsed = parseJsonSafe(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item: unknown): IntentEvidence[] => {
+    if (!isRecord(item)) return [];
+    const { label, sign, weight, phrase, cue, dialect } = item;
+    const knownCue = INTENT_CUES.find((value) => value === cue);
+    const knownDialect = LEXICON_DIALECTS.find((value) => value === dialect);
+    if (
+      (label !== 'buy' && label !== 'churn') ||
+      (sign !== 1 && sign !== -1) ||
+      typeof weight !== 'number' ||
+      typeof phrase !== 'string' ||
+      !knownCue ||
+      !knownDialect
+    ) {
+      return [];
+    }
+    return [{ label, sign, weight, phrase, cue: knownCue, dialect: knownDialect }];
+  });
+}
+
 function rowToPredictiveScore(row: unknown): PredictiveChatScore | undefined {
   if (!isRecord(row)) return undefined;
   const cls = row.classification;
@@ -201,6 +223,7 @@ function rowToPredictiveScore(row: unknown): PredictiveChatScore | undefined {
     churnRisk: row.churn_risk,
     classification: cls,
     factors,
+    evidence: decodeEvidence(row.evidence_json),
     suggestedFollowUp: typeof row.suggested_followup === 'string' ? row.suggested_followup : undefined,
     lastMessageAt: row.last_message_at,
     computedAt: row.computed_at
@@ -228,20 +251,23 @@ export class PredictiveScoreStore {
       db.run(
         'CREATE INDEX IF NOT EXISTS idx_predictive_scores_rank ON predictive_scores(brand_id, classification, buy_probability DESC, churn_risk DESC);'
       );
+    } }, { version: 2, name: 'evidence', up: () => {
+      addColumnIfMissing(db, 'predictive_scores', 'evidence_json', "evidence_json TEXT NOT NULL DEFAULT '[]'");
     } }]);
   }
 
   upsert(score: PredictiveChatScore): void {
     this.db.run(
       `INSERT INTO predictive_scores
-        (brand_id, chat_id, chat_name, buy_probability, churn_risk, classification, factors_json, suggested_followup, last_message_at, computed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (brand_id, chat_id, chat_name, buy_probability, churn_risk, classification, factors_json, evidence_json, suggested_followup, last_message_at, computed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(brand_id, chat_id) DO UPDATE SET
          chat_name = excluded.chat_name,
          buy_probability = excluded.buy_probability,
          churn_risk = excluded.churn_risk,
          classification = excluded.classification,
          factors_json = excluded.factors_json,
+         evidence_json = excluded.evidence_json,
          suggested_followup = excluded.suggested_followup,
          last_message_at = excluded.last_message_at,
          computed_at = excluded.computed_at;`,
@@ -253,6 +279,7 @@ export class PredictiveScoreStore {
         score.churnRisk,
         score.classification,
         JSON.stringify(score.factors),
+        JSON.stringify(score.evidence),
         score.suggestedFollowUp ?? null,
         score.lastMessageAt,
         score.computedAt
