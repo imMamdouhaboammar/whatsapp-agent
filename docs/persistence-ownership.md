@@ -95,7 +95,8 @@ its directory contact ids. Rows found and rows read come from one snapshot per f
 
 `bun run cli contact delete <phone> --yes` erases the contact. Stop the agent first, the dashboard
 and the MCP server included: every runtime shares `.wa-runtime-use.lock` in the data directory for
-its whole life, connected to WhatsApp or not, and the command refuses while any of them does. A number needs its country code, and
+its whole life, connected to WhatsApp or not, and the command refuses while any of them does. A
+backup and an export share the lock the same way, so they wait for an erasure or a restore. A number needs its country code, and
 a number with no data is refused rather than recorded as erased. It deletes the contact's chats,
 messages, drafts, dossier, memory, folds, CRM tags, sales deals, follow-ups, workflows, facts,
 directory entries, order and ticket entities only that contact links to (one another contact also
@@ -103,10 +104,12 @@ links to stays, with its summary cleared; the export includes that summary), its
 notebook (on disk and in the database copy, every line of a summary) and its WhatsApp session key
 files (session, device list, LID mapping and sender keys; pre-keys and app state are the account's
 own and stay). Deletes overwrite the freed pages and empty the write-ahead log, so erased text cannot
-be read back from the files. Send ledger rows
+be read back from the files; while a reader keeps the log open the erasure stops short of done and
+asks to be run again. With the Postgres learning mirror on, the command edits the notebook there too. Send ledger rows
 stay so counts and delivery state hold, with the message text taken out and the chat and source ids
 replaced by an erasure marker; a send still waiting is marked failed. Opt-outs stay on purpose, so
-the contact is not messaged again. The command finds everything first, records the erasure as
+the contact is not messaged again; for a contact who opted out of follow-ups the directory entry
+stays as well, because that opt-out names the directory contact id a returning number resolves to. The command finds everything first, records the erasure as
 started, then changes each file, the notebook and the session files, with the contact directory
 last, so a run that stops halfway can be run again and finishes the same audit row, which keeps the
 counts of every run. A number with
