@@ -398,7 +398,7 @@ describe('AI response validation', () => {
       isFromMe: false,
       type: 'text'
     });
-    expect(result.decision.intent).toBe('error_fallback');
+    expect(result.decision.intent).toBe('unparseable_model_output');
     expect(result.decision.replyText).toBeUndefined();
     expect(result.shouldSendImmediately).toBe(false);
   });
