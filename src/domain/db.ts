@@ -22,8 +22,10 @@ import type {
   ChatMessage,
   ChatSummary,
   ContactDossier,
-  ContactStage
+  ContactStage,
+  GroupPolicy
 } from './types';
+import { GROUP_POLICIES } from './types';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
@@ -138,7 +140,11 @@ function decodeChat(value: unknown): ChatSummary {
     lastTimestamp: optionalNumber(row, 'last_timestamp'),
     isGroup: Boolean(optionalNumber(row, 'is_group')),
     agentMode: row.agent_mode === null ? 'autopilot' : enumColumn(row, 'agent_mode', 'autopilot', 'copilot', 'human'),
-    avatarUrl: optionalText(row, 'avatar_url')
+    avatarUrl: optionalText(row, 'avatar_url'),
+    // An unreadable stored value falls back to the quietest default rather than to every message.
+    groupPolicy: row.group_policy === null || row.group_policy === undefined
+      ? undefined
+      : GROUP_POLICIES.find((policy) => policy === row.group_policy) ?? 'mentions_only'
   };
 }
 
@@ -265,6 +271,11 @@ export class SqliteStore {
         avatar_url TEXT
       );
     `);
+    try {
+      this.db.run(`ALTER TABLE chats ADD COLUMN group_policy TEXT;`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_chats_last_timestamp ON chats(last_timestamp DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_chats_last_timestamp_coalesce ON chats(COALESCE(last_timestamp, 0) DESC);`);
 
@@ -414,8 +425,9 @@ export class SqliteStore {
   // --- Chats ---
   saveChat(chat: ChatSummary) {
     const stmt = this.db.prepare(`
-      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url)
-      VALUES ($id, $name, $phone_number, $unread_count, $last_message, $last_timestamp, $is_group, $agent_mode, $avatar_url)
+      INSERT INTO chats (id, name, phone_number, unread_count, last_message, last_timestamp, is_group, agent_mode, avatar_url, group_policy)
+      VALUES ($id, $name, $phone_number, $unread_count, $last_message, $last_timestamp, $is_group, $agent_mode, $avatar_url,
+        COALESCE($group_policy, CASE WHEN $is_group = 1 THEN 'mentions_only' END))
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         phone_number = COALESCE(excluded.phone_number, chats.phone_number),
@@ -424,7 +436,8 @@ export class SqliteStore {
         last_timestamp = excluded.last_timestamp,
         is_group = excluded.is_group,
         agent_mode = excluded.agent_mode,
-        avatar_url = excluded.avatar_url;
+        avatar_url = excluded.avatar_url,
+        group_policy = COALESCE($group_policy, chats.group_policy);
     `);
 
     stmt.run({
@@ -436,8 +449,13 @@ export class SqliteStore {
       $last_timestamp: chat.lastTimestamp ?? null,
       $is_group: chat.isGroup ? 1 : 0,
       $agent_mode: chat.agentMode ?? 'autopilot',
-      $avatar_url: chat.avatarUrl ?? null
+      $avatar_url: chat.avatarUrl ?? null,
+      $group_policy: chat.groupPolicy ?? null
     });
+  }
+
+  setGroupPolicy(id: string, policy: GroupPolicy) {
+    this.db.run('UPDATE chats SET group_policy = ? WHERE id = ?;', [policy, id]);
   }
 
   getChat(id: string): ChatSummary | undefined {
@@ -451,8 +469,8 @@ export class SqliteStore {
 
   setChatMode(id: string, mode: AgentMode) {
     this.db.run(`
-      INSERT INTO chats (id, name, unread_count, is_group, agent_mode)
-      VALUES (?, ?, 0, 0, ?)
+      INSERT INTO chats (id, name, unread_count, is_group, agent_mode, group_policy)
+      VALUES (?, ?, 0, 0, ?, CASE WHEN ?1 LIKE '%@g.us' THEN 'mentions_only' END)
       ON CONFLICT(id) DO UPDATE SET agent_mode = excluded.agent_mode;
     `, [id, id.split('@')[0] ?? id, mode]);
   }

@@ -17,6 +17,7 @@ import { isValidReaction } from '../domain/send-ledger';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatMessage } from '../domain/types';
+import { GROUP_POLICIES } from '../domain/types';
 import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
@@ -794,6 +795,21 @@ export function createApiServer(deps: ApiDependencies): Hono {
     deps.memoryStore.setChatMode(chatId, mode);
     deps.sse.broadcast('chat_updated', { chatId, agentMode: mode });
     return c.json({ success: true, chatId, mode });
+  });
+
+  // #292: when the assistant may speak in a group.
+  app.post('/api/chats/:chatId/group-policy', async (c) => {
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) {
+      chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    }
+    const body: unknown = await c.req.json().catch(() => null);
+    const policy = isRecord(body) ? GROUP_POLICIES.find((value) => value === body.policy) : undefined;
+    if (!policy) return c.json({ error: `policy must be one of ${GROUP_POLICIES.join(', ')}` }, 400);
+    if (!deps.memoryStore.getChat(chatId)?.isGroup) return c.json({ error: 'Not a known group chat' }, 400);
+    deps.memoryStore.setGroupPolicy(chatId, policy);
+    deps.sse.broadcast('chat_updated', { chatId, groupPolicy: policy });
+    return c.json({ success: true, chatId, policy });
   });
 
   app.post('/api/chats/:chatId/reaction', async (c) => {
