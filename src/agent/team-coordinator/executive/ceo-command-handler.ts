@@ -5,7 +5,9 @@ import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
 import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
-import { classifyEmployeeReply } from './reply-classifier';
+import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
+import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
+import { EXECUTIVE_LOCALE_LANGUAGE, executiveMessages } from './message-templates';
 import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
@@ -334,17 +336,64 @@ export class CeoCommandHandler {
     return isStaff ? staffTurn('executive_staff_message') : null;
   }
 
+  /** Returns whether the CEO's copy went out. */
+  private async forwardToCeo(thread: CeoFollowUpThread, message: ChatMessage, text: string): Promise<boolean> {
+    try {
+      await this.deps.sendDirectMessage(thread.ceoChatId, text, `reply_forward:${message.chatId}:${message.id}`);
+      this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
+      return true;
+    } catch (err) {
+      logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
+      return false;
+    }
+  }
+
   private async handleEmployeeReply(message: ChatMessage, thread: CeoFollowUpThread): Promise<void> {
     const now = Date.now();
     const phone = thread.chatId.replace(/@.*/, '');
     const label = thread.employeeName ? `${thread.employeeName} (+${phone})` : `+${phone}`;
-    const rosterNames = this.deps.store.listRoster(true).map((m) => `${m.name} (${m.role})`);
-    const classified = await classifyEmployeeReply(this.deps.geminiClient, {
-      employeeLabel: label,
-      taskSummary: thread.taskSummary,
-      messageText: message.text.trim(),
-      rosterNames,
-    });
+    const settings = this.deps.store.getSettings();
+    const replyText = message.text.trim();
+    // #306: an acknowledgement needs no model call and never reaches the CEO under the default policy.
+    // A file's caption is never one: the file itself may be the finished work.
+    const acknowledgement = message.type === 'text' && isAcknowledgementOnly(replyText);
+    const classified: ClassifiedEmployeeReply = acknowledgement
+      ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }
+      : await classifyEmployeeReply(this.deps.geminiClient, {
+        employeeLabel: label,
+        taskSummary: thread.taskSummary,
+        messageText: replyText,
+        rosterNames: this.deps.store.listRoster(true).map((m) => `${m.name} (${m.role})`),
+        ceoLanguage: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
+      });
+    const route: { routing: ReplyRouting; reason: ReplyRoutingReason } = acknowledgement
+      ? { routing: 'ignore', reason: 'acknowledgement' }
+      : routeEmployeeReply(classified.intent, classified.unreadable === true);
+    const summary = classified.intent === 'sick_leave' ? null : classified.ceoSummary;
+    const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({
+      chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, messagedCeo, summary,
+    }, now);
+
+    const firstInterval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+    const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
+    const verbatim = (badge: string) => `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`;
+
+    if (acknowledgement || classified.unreadable) {
+      // An acknowledgement or a reply nobody could read says nothing new about the task, so an agreed time,
+      // a blocker or a snooze stays as it is. It still answers an open check-in the way #303 handles any
+      // answer, and a plain reminder the way any reply did before.
+      const answered = thread.checkInSentAt !== null
+        ? { state: 'replied' as const, etaAt: null, checkInSentAt: null, nextNudgeAt: now + firstInterval }
+        : thread.state === 'pending' || thread.state === 'replied' ? { state: 'replied' as const, nextNudgeAt: null } : {};
+      this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now, ...answered }, now);
+      const text = settings.notifyPolicy === 'all'
+        ? verbatim('📩 رد جديد')
+        : executiveMessages(settings.messageLocale).employeeReply({
+          label, task: thread.taskSummary, kind: 'unreadable', summary: null, blocker: null, decisionNeeded: false,
+        });
+      record(messageCeo && await this.forwardToCeo(thread, message, text));
+      return;
+    }
 
     let nextState: FollowUpThreadState = 'replied';
     let nextStatus: 'active' | 'completed' = 'active';
@@ -377,9 +426,10 @@ export class CeoCommandHandler {
       const peer = match?.chatId === message.chatId ? undefined : match;
       waitingOnMemberId = peer?.id ?? null;
       badge = `🔗 منتظر زميل (${peer?.name ?? classified.peerNameOrRole ?? 'غير محدد'})`;
-    } else if (thread.checkInSentAt !== null) {
+    } else if (thread.checkInSentAt !== null || (route.routing === 'digest' && settings.notifyPolicy !== 'all')) {
       // #303: an answer to the check-in that names no new time keeps the missed task followed up.
-      nextNudgeAt = now + (this.deps.store.getSettings().nudgeIntervalsMinutes[0] ?? 180) * 60_000;
+      // #306: so does a reply kept for the digest, since the CEO was not told about it right away.
+      nextNudgeAt = now + firstInterval;
     }
 
     const updatedThread = this.deps.store.updateFollowUpThreadState(thread.chatId, {
@@ -388,24 +438,31 @@ export class CeoCommandHandler {
       etaAt,
       snoozedUntil,
       nextNudgeAt,
-      blockerReason: classified.blockerReason,
+      // #306: the reason for an absence is the employee's own business; the digest shows only the state.
+      blockerReason: classified.intent === 'sick_leave' ? null : classified.blockerReason,
       waitingOnMemberId,
       lastEmployeeReplyAt: now,
       checkInSentAt: null,
     }, now);
 
-    const notifyText = `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${message.text.trim()}"`;
-    try {
-      await this.deps.sendDirectMessage(thread.ceoChatId, notifyText, `reply_forward:${message.chatId}:${message.id}`);
-      this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
-    } catch (err) {
-      logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
-    }
+    // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
+    const notifyText = settings.notifyPolicy === 'all'
+      ? verbatim(badge)
+      : executiveMessages(settings.messageLocale).employeeReply({
+        label,
+        task: thread.taskSummary,
+        kind: classified.intent === 'sick_leave' ? 'absence'
+          : classified.intent === 'done' || classified.intent === 'waiting_on_peer' ? classified.intent : 'other',
+        summary,
+        blocker: classified.intent === 'sick_leave' ? null : classified.blockerReason,
+        decisionNeeded: route.routing === 'decide',
+      });
+    record(messageCeo && await this.forwardToCeo(thread, message, notifyText));
 
     if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
       await this.deps.conflictMediator.mediate({
         thread: updatedThread,
-        employeeMessageText: message.text.trim(),
+        employeeMessageText: replyText,
         peerNameOrRole: classified.peerNameOrRole,
         sourceMessageId: message.id,
       }).catch((err) => {

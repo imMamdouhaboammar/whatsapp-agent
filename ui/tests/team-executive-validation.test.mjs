@@ -29,3 +29,8 @@ void test('message template validation allows only each template variables (#268
  assert.equal(panel.isMessageLocale('ar-SA'),true);
  assert.equal(panel.isMessageLocale('fr'),false);
 });
+void test('notify policy validation matches the server choices (#306)',()=>{
+ assert.deepEqual([...panel.NOTIFY_POLICIES],['important','all','digest_only']);
+ for(const policy of ['important','all','digest_only'])assert.equal(panel.isNotifyPolicy(policy),true);
+ for(const policy of ['','sometimes',null,undefined])assert.equal(panel.isNotifyPolicy(policy),false);
+});
