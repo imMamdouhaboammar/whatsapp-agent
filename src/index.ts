@@ -41,6 +41,8 @@ import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
+import { metaInboundMediaMessage } from './transport/meta-inbound-media';
+import { sharedMediaLimiter } from './agent/media-bounds';
 import { registerMetaCloudWebhookRoutes } from './server/meta-cloud-routes';
 import { ContactIdentityDirectory } from './identity/contact-directory';
 import { createDefaultFunnelEngine } from './funnel/default-engine';
@@ -603,6 +605,35 @@ export async function createFableWhatsAppAgent(options: {
       });
       sse.broadcast('unsupported_content', {
         chatId: event.chatId, messageId: event.nativeMessageId, messageType: event.messageType
+      });
+      return;
+    }
+    if (event.kind === 'inbound_media') {
+      // #259: Meta media joins the Baileys pipeline: voice notes are downloaded and
+      // transcribed, other media carries its caption or a label.
+      const client = metaClient;
+      if (!client) throw new Error('Meta Cloud transport is not initialized');
+      const { message, audio } = await metaInboundMediaMessage(event, {
+        download: (mediaId, capBytes) => client.downloadMedia(mediaId, capBytes),
+        transcriber: audioTranscriber,
+        limiter: sharedMediaLimiter,
+        alreadyStored: !!memoryStore.getMessage(event.chatId, event.nativeMessageId)
+      });
+      if (audio) {
+        logEvent(audio === 'transcribed' || audio === 'skipped_duplicate' ? 'info' : 'warn', 'meta_inbound_audio', {
+          chat: hashChatId(event.chatId), outcome: audio
+        });
+      }
+      await handleInboundMessage(message, {
+        historical: false,
+        // This callback is reached only after signature, WABA and phone-number checks.
+        replyContext: event.replyContext ?? 'standalone',
+        provenance: brandId ? {
+          provider: 'meta-cloud',
+          providerMessageId: event.nativeMessageId,
+          transportAccountId: metaConfig.phoneNumberId,
+          brandId
+        } : undefined
       });
       return;
     }

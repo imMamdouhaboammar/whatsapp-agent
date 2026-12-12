@@ -37,7 +37,7 @@ const META_CLOUD_FEATURES: TransportFeatureRow[] = [
   { feature: 'templates', supported: true, reason: 'approved Cloud API template messages' },
   { feature: 'reactions', supported: false, reason: 'not exposed by the Meta Cloud transport' },
   { feature: 'voice-notes', supported: false, reason: 'the voice pipeline is Baileys-only' },
-  { feature: 'inbound-media', supported: false, reason: 'media webhooks surface as explicit unsupported content, never downloaded' },
+  { feature: 'inbound-media', supported: true, reason: 'voice notes are downloaded by media ID and transcribed; image, video and document arrive with their caption, as on Baileys' },
   { feature: 'group-messaging', supported: false, reason: 'Meta transport addresses verified direct phone numbers only' }
 ];
 
