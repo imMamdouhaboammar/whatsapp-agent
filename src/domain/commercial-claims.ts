@@ -63,9 +63,16 @@ function numberValue(whole: string, fraction: string | undefined): number {
   return Number(`${whole.replace(/[,٬]/g, '')}${fraction ? `.${fraction}` : ''}`);
 }
 
+type PlacedClaim = CommercialClaim & { start: number };
+
 export function extractCommercialClaims(text: string): CommercialClaim[] {
+  return placedClaims(text).map(({ start: _start, ...claim }) => claim);
+}
+
+/** The claims with where each one's number starts in the text. */
+function placedClaims(text: string): PlacedClaim[] {
   const normalized = asciiDigits(text);
-  const claims: CommercialClaim[] = [];
+  const claims: PlacedClaim[] = [];
   for (const match of normalized.matchAll(NUMBER)) {
     const start = match.index;
     let end = start + match[0].length;
@@ -80,28 +87,28 @@ export function extractCommercialClaims(text: string): CommercialClaim[] {
 
     const percent = PERCENT_AFTER.exec(normalized.slice(end));
     if (percent) {
-      claims.push({ kind: 'percent', value, text: text.slice(start, end + percent[0].length).trim() });
+      claims.push({ kind: 'percent', value, start, text: text.slice(start, end + percent[0].length).trim() });
       continue;
     }
     const currency = currencyAfter(normalized.slice(end));
     if (currency) {
-      claims.push({ kind: 'amount', value, currency: currency.code, text: text.slice(start, end + currency.length).trim() });
+      claims.push({ kind: 'amount', value, start, currency: currency.code, text: text.slice(start, end + currency.length).trim() });
       continue;
     }
     const currencyBefore = CURRENCY_BEFORE.exec(before);
     if (currencyBefore?.[1]) {
       claims.push({
-        kind: 'amount', value, currency: currencyCode(currencyBefore[1]),
+        kind: 'amount', value, start, currency: currencyCode(currencyBefore[1]),
         text: text.slice(start - currencyBefore[0].length, end).trim(),
       });
       continue;
     }
     if (DISCOUNT_WORD_BEFORE.test(before) && value <= 100) {
-      claims.push({ kind: 'percent', value, text: text.slice(start, end).trim() });
+      claims.push({ kind: 'percent', value, start, text: text.slice(start, end).trim() });
       continue;
     }
     if (PRICE_WORD_BEFORE.test(before)) {
-      claims.push({ kind: 'amount', value, text: text.slice(start, end).trim() });
+      claims.push({ kind: 'amount', value, start, text: text.slice(start, end).trim() });
     }
   }
   return claims;
@@ -124,17 +131,21 @@ export function verifyCommercialClaims(claims: CommercialClaim[], evidence: Clai
 export type Commitment = 'free' | 'guarantee' | 'refund' | 'same_day';
 
 const COMMITMENTS: Array<[Commitment, RegExp]> = [
-  // English "free" counts only next to what is given away, so "feel free" and "sugar-free" do not.
-  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?:بدون|من\s+غير)\s+(?:أي\s+|اي\s+)?(?:مصاريف|تكلف[ةه]|رسوم)\s+(?:[إا]ضافي[ةه]|زياد[ةه])|(?<![\p{L}-])free\s+(?:shipping|delivery|trial|gift|installation|consultation|session|returns?|exchanges?|of\s+charge)|for\s+free|(?:at\s+)?no\s+(?:extra|additional)\s+(?:cost|charge)s?/giu],
-  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان"; up to two prefix letters
-  // ("للضمان", "وبالضمان"). Only the first-person verb counts: "الباقة تضمن" means "includes".
-  ['guarantee', /(?<![\p{L}])[وفبل]{0,2}(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])مضمون(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])(?:ب|ه)?[اأن]ضمن(?:لك|لكم|لكو|ك)?(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/giu],
-  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت|ه)?ت?رجع|(?:هن|ن|هت|ت)رجع(?:لك|لكم|ك)\s+(?:ال)?فلوس/giu],
+  // English "free" counts next to what is given away or as "X is free", so "feel free", "free to choose"
+  // and "sugar-free" do not.
+  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?:بدون|من\s+غير)\s+(?:مقابل|فلوس)|(?:بدون|من\s+غير)\s+(?:أي\s+|اي\s+)?(?:مصاريف|تكلف[ةه]|رسوم)\s+(?:[إا]ضافي[ةه]|زياد[ةه])|(?<![\p{L}-])free\s+(?:shipping|delivery|trial|gift|installation|consultation|session|returns?|exchanges?|of\s+charge|for\s+you)|for\s+free|(?<![\p{L}])(?:is|are|it's|it\s+is)\s+(?:totally\s+|completely\s+)?free(?![\p{L}-])(?!\s+to\s)|(?<![\p{L}])complimentary(?![\p{L}])|(?:at\s+)?no\s+(?:extra\s+|additional\s+)?(?:cost|charge)s?(?![\p{L}])/giu],
+  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان" or "ضمانة"; up to two prefix
+  // letters ("للضمان", "وبالضمان"). A bare "ضمن" means "within" or "includes", so the verb needs a prefix.
+  ['guarantee', /(?<![\p{L}])[وفبل]{0,2}(?:ال)?ضمان[ةه]?(?![\p{L}])|(?<![\p{L}])مضمون(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])ضامن(?:ين|ة|ه)?(?![\p{L}])|(?<![\p{L}])(?:ب[اأن]|ه[اأن]?|[اأن])ضمن(?:لك|لكم|لكو|ك)?(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/giu],
+  ['refund', /استرجاع|استرداد|(?<![\p{L}])(?:refund(?:s|ed)?|reimburse(?:s|d|ment)?)(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت|ه)?ت?رجع|(?:هن|ن|هت|ت)رجع(?:لك|لكم|ك)\s+(?:ال)?(?:فلوس|مبلغ)/giu],
   // "النهاردة" and "اليوم" alone are too common; each counts with a delivery word next to it.
-  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|هن|ت|ي|ن)وصل\S*\s+(?:\S+\s+)?(?:النهارد[هة]|اليوم(?![\p{L}]))|توصيل\s+(?:النهارد[هة]|اليوم(?![\p{L}]))|(?<![\p{L}])(?:delivered|arrives?|ships?)\s+today(?![\p{L}])/giu],
+  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|هن|ت|ي|ن)وصل\S*\s+(?:\S+\s+)?(?:ا?لنهارد[هةا]|انهارد[هةا]|اليوم(?![\p{L}]))|توصيل\s+(?:ا?لنهارد[هةا]|انهارد[هةا]|اليوم(?![\p{L}]))|(?<![\p{L}])(?:deliver(?:ed|s|y)?|ship(?:ped|s)?|arrives?|get)\s+(?:it\s+|them\s+|your\s+order\s+)?today(?![\p{L}])/giu],
 ];
-/** A promise right after one of these words is denied ("التوصيل مش مجاني", "no refunds"). */
-const NEGATION_BEFORE = /(?:^|[\s،,.])(?:مش|مفيش|مافيش|ما\s*في|لا|بدون|ليس|مو|no|not|non|without|isn't|aren't)\s+$/iu;
+/**
+ * A promise right after one of these words is denied ("التوصيل مش مجاني", "no refunds"). "لا" denies only
+ * inside a sentence: opening a reply it answers the customer ("لا مجاني" is "no, it's free").
+ */
+const NEGATION_BEFORE = /(?:(?:^|[\s،,.])(?:مش|مفيش|مافيش|ما\s*في|بدون|ليس|مو|no|not|non|without|isn't|aren't|can't|cannot|won't|don't|doesn't)|[\p{L}\p{N}]\s+لا)\s+$/iu;
 const NEGATION_WINDOW = 12;
 
 /**
@@ -142,19 +153,26 @@ const NEGATION_WINDOW = 12;
  * of its mentions is not denied: "الشحن مش مجاني بس التركيب مجاني" still promises something free.
  */
 export function extractCommitments(text: string): Array<{ commitment: Commitment; text: string }> {
+  // "مجانى" is the same word as "مجاني"; the swap keeps every position the same.
+  const normalized = text.replace(/ى/g, 'ي');
   return COMMITMENTS.flatMap(([commitment, pattern]) => {
-    for (const match of text.matchAll(pattern)) {
-      if (!NEGATION_BEFORE.test(text.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index))) {
-        return [{ commitment, text: match[0] }];
+    for (const match of normalized.matchAll(pattern)) {
+      if (!NEGATION_BEFORE.test(normalized.slice(Math.max(0, match.index - NEGATION_WINDOW), match.index))) {
+        return [{ commitment, text: text.slice(match.index, match.index + match[0].length) }];
       }
     }
     return [];
   });
 }
 
-/** Words with which a customer states an amount about themselves: a budget or what they have. */
-const SELF_STATEMENT_BEFORE = /(?:ميزاني(?:ت|ة|ه)|معاي(?:ا)?|معانا|(?<![\p{L}])budget|(?<![\p{L}])i\s+(?:have|'ve\s+got))[^؟?]*$/iu;
-const SELF_STATEMENT_WINDOW = 24;
+/** Words that may sit between a budget word and its number ("ميزانيتي حوالي 5000", "budget is around 300"). */
+const BUDGET_FILLER = String.raw`(?:\s*(?:[:：]|is|of|around|about|roughly|حوالي|تقريب(?:ا|اً|ًا)|في\s+حدود|يعني))*\s*$`;
+const BUDGET_WORD = String.raw`(?:ميزاني(?:ت(?:ي|ى|ك|كم|نا)|ة|ه)|(?<![\p{L}])budget)(?![\p{L}])`;
+/** A customer's budget or what they have, with the number right after it. */
+const CUSTOMER_BUDGET_BEFORE = new RegExp(`(?:${BUDGET_WORD}|(?<![\\p{L}])(?:معاي(?:ا)?|معانا)(?![\\p{L}])|(?<![\\p{L}])i(?:\\s+have|'ve\\s+got)(?![\\p{L}]))${BUDGET_FILLER}`, 'iu');
+/** A reply that names the number as the customer's budget ("ميزانيتك 5000 جنيه تكفي"). */
+const REPLY_BUDGET_BEFORE = new RegExp(`${BUDGET_WORD}${BUDGET_FILLER}`, 'iu');
+const BUDGET_WINDOW = 24;
 
 /**
  * Amounts the customer stated as facts about themselves, such as a budget, with the multiplier and any
@@ -175,7 +193,7 @@ function customerAmounts(customerText: string): ClaimEvidence['amounts'] {
       end += multiplier[0].length;
     }
     if (PERCENT_AFTER.test(normalized.slice(end)) || PRICE_WORD_BEFORE.test(before) || DISCOUNT_WORD_BEFORE.test(before)) continue;
-    if (!SELF_STATEMENT_BEFORE.test(normalized.slice(Math.max(0, start - SELF_STATEMENT_WINDOW), start))) continue;
+    if (!CUSTOMER_BUDGET_BEFORE.test(normalized.slice(Math.max(0, start - BUDGET_WINDOW), start))) continue;
     const currency = currencyAfter(normalized.slice(end))?.code ?? CURRENCY_BEFORE.exec(before)?.[1];
     amounts.push(currency ? { value, currency: currencyCode(currency) } : { value });
   }
@@ -184,14 +202,21 @@ function customerAmounts(customerText: string): ClaimEvidence['amounts'] {
 
 /**
  * #320: what a reply states commercially that nothing in the turn backs up. Today the only evidence
- * on the moderator path is an amount the customer stated about themselves: repeating it is not a
- * promise. Every percentage and every promise (free, guarantee, refund, same-day) needs the owner
- * until owner-approved values exist.
+ * on the moderator path is a budget the customer stated, and it backs only a reply that names the
+ * number as their budget: a price equal to the budget is still a price the owner never set. Every
+ * percentage and every promise (free, guarantee, refund, same-day) needs the owner until
+ * owner-approved values exist.
  */
 export function unbackedCommercialClaims(replyText: string, customerText: string): string[] {
-  const evidence: ClaimEvidence = { amounts: customerAmounts(customerText), percents: [] };
+  const budgets: ClaimEvidence = { amounts: customerAmounts(customerText), percents: [] };
+  const none: ClaimEvidence = { amounts: [], percents: [] };
+  const reply = asciiDigits(replyText);
+  const unbacked = placedClaims(replyText).filter((claim) => {
+    const namesBudget = REPLY_BUDGET_BEFORE.test(reply.slice(Math.max(0, claim.start - BUDGET_WINDOW), claim.start));
+    return verifyCommercialClaims([claim], namesBudget ? budgets : none).length > 0;
+  });
   return [
-    ...verifyCommercialClaims(extractCommercialClaims(replyText), evidence).map((claim) => claim.text),
+    ...unbacked.map((claim) => claim.text),
     ...extractCommitments(replyText).map((promise) => promise.text),
   ];
 }

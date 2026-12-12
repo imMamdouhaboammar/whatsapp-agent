@@ -60,6 +60,12 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
       ['can you do it for 300?', 'Sure, 300 EGP'],
       ['شفته على الموقع 2000 جنيه', 'السعر 2000 جنيه'],
       ['عايزه يوم 15', 'التوصيل 15 جنيه'],
+      ['ميزانيتي 2000', 'تمام الباقة بـ 2000 جنيه'],
+      ['ميزانيتي 5000', 'السعر 5000 دولار'],
+      ['ميزانيتي 5 آلاف', 'الباقة بـ 5000 جنيه تمام'],
+      ['I have 2000, can you do 1500', 'Sure, your budget of 1500 EGP works'],
+      ['معايا 2000 وممكن نخليها 1500', 'تمام ميزانيتك 1500 جنيه تكفي'],
+      ['معاينة 20 دقيقة', 'ميزانيتك 20 جنيه تكفي'],
     ];
     for (const [inbound, reply] of cases) {
       expect((await runTurn(reply, inbound)).decision.action).toBe('draft');
@@ -67,7 +73,9 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
   });
 
   it('sends a reply that repeats a budget the customer wrote with a multiplier', async () => {
-    expect((await runTurn('الباقة بـ 5000 جنيه تمام', 'ميزانيتي 5 آلاف')).decision.action).toBe('reply');
+    expect((await runTurn('ميزانيتك 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5 آلاف')).decision.action).toBe('reply');
+    expect((await runTurn('Your budget of 300 USD covers the basic plan', 'my budget is around 300 dollars')).decision.action).toBe('reply');
+    expect((await runTurn('Your budget of 300 USD covers the basic plan', "I've got 300 dollars")).decision.action).toBe('reply');
   });
 
   it('checks the model\'s words, not the owner\'s disclosure line', async () => {
@@ -142,6 +150,28 @@ describe('extractCommitments (#320)', () => {
     ['installed at no extra cost', ['free']],
     ['it will be delivered today', ['same_day']],
     ['التوصيل اليوم', ['same_day']],
+    ['التوصيل مجانى', ['free']],
+    ['هنركبهالك بدون مقابل', ['free']],
+    ['Delivery is free for you', ['free']],
+    ['Shipping is free', ['free']],
+    ['setup is complimentary', ['free']],
+    ['there is no charge for setup', ['free']],
+    ['you are free to choose any color', []],
+    ['Shipping is not free', []],
+    ['We will deliver it today', ['same_day']],
+    ['we deliver today', ['same_day']],
+    ['you can get it today', ['same_day']],
+    ['we can\'t deliver today', []],
+    ['هيوصلك انهارده', ['same_day']],
+    ['لا مجاني تماماً', ['free']],
+    ['لا، مجاني', ['free']],
+    ['التوصيل لا مجاني ولا حاجة', []],
+    ['بضمانة سنتين', ['guarantee']],
+    ['هضمنلك الجودة', ['guarantee']],
+    ['احنا ضامنين الجودة', ['guarantee']],
+    ['ده ضمن الباقة', []],
+    ['نرجعلك المبلغ كامل لو مش عاجبك', ['refund']],
+    ['we will reimburse you', ['refund']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
