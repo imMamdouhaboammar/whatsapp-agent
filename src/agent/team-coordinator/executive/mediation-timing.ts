@@ -11,8 +11,10 @@ export type WhenDecision =
 
 export interface WhenContext {
   now: number;
-  /** When the employee first reported waiting on this colleague. */
+  /** When the minimum wait started counting for this colleague. */
   waitingSince: number;
+  /** When the employee's current task started; a colleague's task done before it is not this one. */
+  taskStartedAt: number;
   /** The owner's minimum wait before the mediator steps in; 0 steps in at once. */
   minWaitMinutes: number;
   /** The colleague is in turn waiting on this employee. */
@@ -28,8 +30,11 @@ export function decideWhen(context: WhenContext): WhenDecision {
   // Two people waiting on each other never clears up by itself.
   if (context.circular) return { kind: 'intervene_now', reason: 'circular_wait' };
   // The colleague's own task is done: their messages may show the delivery, which the model checks.
-  if (peerThread?.status === 'completed') return { kind: 'intervene_now', reason: 'peer_done' };
-  if (peerThread?.snoozedUntil && peerThread.snoozedUntil > now) {
+  if (peerThread?.status === 'completed' && peerThread.updatedAt >= context.taskStartedAt) {
+    return { kind: 'intervene_now', reason: 'peer_done' };
+  }
+  // Only a real absence counts; a snooze the owner put on the colleague's reminders does not.
+  if (peerThread?.state === 'sick_snoozed' && peerThread.snoozedUntil && peerThread.snoozedUntil > now) {
     return { kind: 'wait', until: peerThread.snoozedUntil, reason: 'peer_away' };
   }
   const clock = context.peerClock;

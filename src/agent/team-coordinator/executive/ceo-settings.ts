@@ -1017,6 +1017,8 @@ export class CeoExecutiveSettingsStore {
     `).run(input.threadChatId, input.peer.chatId, input.peer.name, mediationPeerKey(input.peer), input.sourceMessageId,
       input.originMessageId ?? input.sourceMessageId, input.decision, input.reason, input.waitUntil, input.conflictId,
       input.clockStart ?? now, now);
+    // Closed decisions are kept 30 days, for the record of how a wait was handled.
+    this.db.query('DELETE FROM team_mediation_decisions WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 30 * 24 * 60 * 60_000);
   }
 
   getMediationDecision(threadChatId: string, sourceMessageId: string): MediationDecision | undefined {
@@ -1054,6 +1056,11 @@ export class CeoExecutiveSettingsStore {
     } else {
       this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND closed_at IS NULL').run(now, threadChatId);
     }
+  }
+
+  /** #295: moves a wait's due time, after a run that failed before deciding. */
+  deferMediationWait(id: number, until: number): void {
+    this.db.query('UPDATE team_mediation_decisions SET wait_until = ? WHERE id = ? AND closed_at IS NULL').run(until, id);
   }
 
   /** #295: ends one wait, by its row. */

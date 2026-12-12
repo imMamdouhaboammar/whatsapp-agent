@@ -44,6 +44,9 @@ function parseAnalysis(raw: string): MediationAnalysis | null {
   }
 }
 
+/** #295: how long a resumed wait whose run failed before deciding waits before the next try. */
+export const MEDIATION_RETRY_MINUTES = 15;
+
 export class ConflictMediator {
   /** #295: waits being mediated right now, so a resumed wait and a live message never both escalate. */
   private readonly inFlight = new Set<string>();
@@ -75,6 +78,7 @@ export class ConflictMediator {
     return decideWhen({
       now,
       waitingSince,
+      taskStartedAt: thread.createdAt,
       minWaitMinutes: settings.mediationMinWaitMinutes,
       circular: !!employee && peerThread?.status === 'active' && peerThread.waitingOnMemberId === employee.id,
       peerThread,
@@ -187,7 +191,7 @@ export class ConflictMediator {
 
     // The employee may have reported something else while the model answered; then this wait is over.
     const current = this.deps.store.getFollowUpThread(input.thread.chatId);
-    if (current?.status !== 'active' || (before && current.updatedAt !== before.updatedAt)) return null;
+    if (current?.status !== 'active' || (before && current.lastEmployeeReplyAt !== before.lastEmployeeReplyAt)) return null;
 
     if (!analysis) {
       analysis = {
@@ -272,6 +276,8 @@ export class ConflictMediator {
         this.deps.store.closeMediationWait(wait.id, now);
         continue;
       }
+      // The owner snoozed this employee's follow-up: the wait keeps until the snooze ends.
+      if (thread.snoozedUntil !== null && thread.snoozedUntil > now) continue;
       const sourceMessageId = `${wait.originMessageId}:after-wait:${wait.id}`;
       try {
         const source = this.deps.memoryStore.getMessage?.(thread.chatId, wait.originMessageId);
@@ -287,10 +293,12 @@ export class ConflictMediator {
         logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
       }
       // Done once the run recorded its own decision (a new wait or a conflict); a run that failed before
-      // deciding leaves the wait open for the next tick.
+      // deciding leaves the wait open, to be tried again after a pause.
       if (this.deps.store.getMediationDecision(thread.chatId, sourceMessageId)) {
         this.deps.store.closeMediationWait(wait.id, now);
         resumed++;
+      } else {
+        this.deps.store.deferMediationWait(wait.id, now + MEDIATION_RETRY_MINUTES * 60_000);
       }
     }
     return resumed;

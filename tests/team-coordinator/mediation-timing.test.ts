@@ -24,7 +24,7 @@ function peerThread(patch: Partial<CeoFollowUpThread> = {}): CeoFollowUpThread {
 }
 
 describe('decideWhen (#295)', () => {
-  const base = { now: NOW, waitingSince: NOW, minWaitMinutes: 0, circular: false };
+  const base = { now: NOW, waitingSince: NOW, taskStartedAt: NOW - 60 * MINUTE, minWaitMinutes: 0, circular: false };
 
   it('intervenes now when nothing says the colleague is on it', () => {
     expect(decideWhen({ ...base, peerThread: undefined })).toEqual({ kind: 'intervene_now', reason: 'no_peer_commitment' });
@@ -47,8 +47,18 @@ describe('decideWhen (#295)', () => {
   });
 
   it('steps in when the colleague\'s own task is done, so their messages can show what they delivered', () => {
-    expect(decideWhen({ ...base, minWaitMinutes: 60, peerThread: peerThread({ status: 'completed', state: 'completed' }) }))
+    expect(decideWhen({ ...base, minWaitMinutes: 60, peerThread: peerThread({ status: 'completed', state: 'completed', updatedAt: NOW - MINUTE }) }))
       .toEqual({ kind: 'intervene_now', reason: 'peer_done' });
+  });
+
+  it('ignores a colleague\'s task that was done before this one started', () => {
+    expect(decideWhen({ ...base, minWaitMinutes: 60, peerThread: peerThread({ status: 'completed', state: 'completed', updatedAt: NOW - 7 * 24 * 60 * MINUTE }) }))
+      .toEqual({ kind: 'wait', until: NOW + 60 * MINUTE, reason: 'too_recent' });
+  });
+
+  it('treats only a sick or away colleague as away, never a snoozed reminder', () => {
+    expect(decideWhen({ ...base, peerThread: peerThread({ state: 'pending', snoozedUntil: NOW + 72 * 60 * MINUTE }) }))
+      .toEqual({ kind: 'intervene_now', reason: 'no_peer_commitment' });
   });
 
   it('waits out the minimum wait the owner set', () => {
@@ -395,10 +405,10 @@ describe('resuming recorded waits safely (#295)', () => {
       await f.mediator.mediate({ thread: second, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 's2' });
       clock.now = NOW + 31 * MINUTE;
       f.failNext();
-      // The failed one stays due for the next tick; the other one runs.
+      // The failed one is tried again after a pause; the other one runs.
       expect(await f.mediator.resumeDueWaits()).toBe(1);
       expect(f.sent.map((m) => m.chatId)).toEqual([CEO]);
-      expect(f.store.listDueMediationWaits(clock.now)).toHaveLength(1);
+      expect(f.store.listDueMediationWaits(clock.now + 15 * MINUTE)).toHaveLength(1);
     } finally {
       f.store.close();
     }
@@ -533,6 +543,7 @@ describe('the minimum wait clock (#295)', () => {
         return broken(input);
       };
       await f.mediator.resumeDueWaits();
+      clock.now += 15 * MINUTE;
       expect(f.store.listDueMediationWaits(clock.now)).toHaveLength(1);
       await f.mediator.resumeDueWaits();
       expect(f.sent).toEqual([CEO]);
@@ -584,6 +595,52 @@ describe('waits and replies that cross (#295)', () => {
       clock.now = at(10);
       const conflict = await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'لسه مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'b' });
       expect(conflict?.status).toBe('escalated_to_ceo');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps a run when only the owner touched the employee\'s follow-up meanwhile', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.hold();
+      const run = f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      await Promise.resolve();
+      f.store.updateFollowUpThreadState(EMPLOYEE, { snoozedUntil: at(9) }, at(8) + MINUTE);
+      f.release();
+      expect((await run)?.status).toBe('escalated_to_ceo');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('holds a due wait while the owner has snoozed the employee\'s follow-up', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.store.updateSettings({ mediationMinWaitMinutes: 30 });
+      await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      f.store.updateFollowUpThreadState(EMPLOYEE, { snoozedUntil: at(12) }, at(8));
+      clock.now = at(9);
+      expect(await f.mediator.resumeDueWaits()).toBe(0);
+      expect(f.store.listDueMediationWaits(at(9))).toHaveLength(1);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('tries a failing wait again later rather than on every tick', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.store.updateSettings({ mediationMinWaitMinutes: 30 });
+      await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      f.store.createConflict = () => { throw new Error('database is locked'); };
+      clock.now = at(9);
+      await f.mediator.resumeDueWaits();
+      expect(f.store.listDueMediationWaits(at(9) + MINUTE)).toEqual([]);
+      expect(f.store.listDueMediationWaits(at(9) + 15 * MINUTE)).toHaveLength(1);
     } finally {
       f.store.close();
     }
