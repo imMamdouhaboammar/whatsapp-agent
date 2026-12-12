@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.10.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.2...v1.10.0) (2026-12-12)
+
+
+### Features
+
+* **persistence:** record a schema version for every runtime store and add db status ([#379](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/379)) ([987535a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/987535a573bbff9749d5e887e951346d190bd10c))
+* **persistence:** record a schema version for stores that change shape ([#374](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/374)) ([bf4a751](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/bf4a751886df6eaacb1f7d3ed719bf7f0d1041f3)), closes [#248](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/248)
+
+
+### Bug Fixes
+
+* **agent:** apply the owner's typing delay settings to the replies that go out ([#375](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/375)) ([f2147de](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/f2147de22e93f2d7eb08f72d60d5d619492e93b1)), closes [#330](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/330)
+* **agent:** gate group replies with a per-group rule before any model runs ([#370](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/370)) ([10d8729](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/10d87290b120d3b475d8eaf9a103546a089cfbd5)), closes [#292](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/292)
+* **agent:** hold sensitive group replies for the owner as a draft ([#376](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/376)) ([8b90396](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/8b903962c4a210658957e1fb0ca54289aceb8a71))
+* **agent:** judge an approval-mode command by the newest send of its draft ([#371](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/371)) ([e6a9c79](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/e6a9c79227b64cff50b5c0347438c60ddba738f4)), closes [#300](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/300)
+* **agent:** triage employee replies before they reach the CEO ([#378](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/378)) ([9515855](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/9515855f0f3ac795aeff9d9f27329bdf802dbd99))
+* **security:** keep the policy default from sending a reply the moderator held ([#377](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/377)) ([c43f361](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/c43f361917654f3faf983255415b64f756e8baab))
+
 ## [1.9.2](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.1...v1.9.2) (2026-12-12)
 
 
