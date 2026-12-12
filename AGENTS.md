@@ -75,6 +75,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 - **Full Failure Lessons**: [`failure-lessons/`](./failure-lessons/README.md) | [`docs/session-learnings/AGENTS.md`](./docs/session-learnings/AGENTS.md)
 
 ## Verification Checklist
+
 - [x] `bun test --parallel` (backend test pyramid across all CPU cores)
 - [x] `cd ui && bun test:ui` (UI SSR suite with full thread concurrency)
 - [x] `bun run test:all` (unified multi-core parallel test orchestrator)
@@ -85,6 +86,7 @@ Autonomous engineering agent constitution for `whatsapp-agent`: a production Wha
 
 <!-- gate0-preflight:start -->
 ## Gate 0 Preflight & Engineering Invariants
+
 1. **GitHub-First Remote Diff (GitHub >> Local >> GitHub)**: Run `git fetch && git diff HEAD..@{u} -- <file>` and `git pull --rebase` before blind edits. Details in `Failure-lessons/remote-diff-guard.md`.
 2. **Deterministic PreToolUse & Budget Placement**: Enforce `decision: deny` hooks and keep `AGENTS.md` `< 24 KB` ([FL-054](./failure-lessons/054-agents-md-rule-truncation-and-scoped-splitting.md)). Details in `Failure-lessons/passive-hook-weakness.md`.
 3. **Autonomous Capability Routing**: Infer domain and invoke native MCPs/skills without waiting for `@mentions`. Details in `Failure-lessons/autonomous-routing-discipline.md`.
