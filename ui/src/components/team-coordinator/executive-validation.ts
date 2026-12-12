@@ -37,3 +37,28 @@ export function browserTimeZone() {
     return '';
   }
 }
+
+/** #268: the message languages the Executive Assistant ships, matching the server catalog. */
+export const EXECUTIVE_MESSAGE_LOCALES = ['ar-EG', 'ar-SA', 'ar', 'en'] as const;
+export type ExecutiveMessageLocale = (typeof EXECUTIVE_MESSAGE_LOCALES)[number];
+export const TEMPLATE_KEYS = ['nudge1', 'nudge2', 'nudge3', 'escalation'] as const;
+export type ExecutiveTemplateKey = (typeof TEMPLATE_KEYS)[number];
+export const TEMPLATE_VARIABLES: Record<ExecutiveTemplateKey, readonly string[]> = {
+  nudge1: ['name', 'task'],
+  nudge2: ['name', 'task'],
+  nudge3: ['name', 'task'],
+  escalation: ['label', 'count', 'task'],
+};
+
+export function isMessageLocale(value: unknown): value is ExecutiveMessageLocale {
+  return typeof value === 'string' && EXECUTIVE_MESSAGE_LOCALES.some((locale) => locale === value);
+}
+
+/** Empty keeps the language default; otherwise up to 500 characters and only the allowed {variables}. */
+export function validTemplateText(key: ExecutiveTemplateKey, value: string) {
+  const text = value.trim();
+  if (!text) return true;
+  if (text.length > 500) return false;
+  const allowed = TEMPLATE_VARIABLES[key];
+  return [...text.matchAll(/\{([^{}]*)\}/g)].every((match) => allowed.includes(match[1] ?? ''));
+}

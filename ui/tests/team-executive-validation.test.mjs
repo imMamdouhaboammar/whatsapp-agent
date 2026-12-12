@@ -19,3 +19,13 @@ void test('time zone validation accepts IANA zones or empty, and rejects unknown
  for(const zone of ['','Africa/Cairo','Asia/Riyadh',' UTC '])assert.equal(panel.validTimeZone(zone),true);
  for(const zone of ['Cairo','Mars/Base','not a zone'])assert.equal(panel.validTimeZone(zone),false);
 });
+void test('message template validation allows only each template variables (#268)',()=>{
+ assert.equal(panel.validTemplateText('nudge1',''),true);
+ assert.equal(panel.validTemplateText('nudge1','Hi {name}, any news on "{task}"?'),true);
+ assert.equal(panel.validTemplateText('escalation','{label} silent after {count} reminders on {task}'),true);
+ assert.equal(panel.validTemplateText('nudge1','{label} is late'),false);
+ assert.equal(panel.validTemplateText('nudge2','Hi {nmae}'),false);
+ assert.equal(panel.validTemplateText('nudge3','x'.repeat(501)),false);
+ assert.equal(panel.isMessageLocale('ar-SA'),true);
+ assert.equal(panel.isMessageLocale('fr'),false);
+});

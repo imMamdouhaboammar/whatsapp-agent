@@ -1,5 +1,8 @@
 import type { Context, Hono } from 'hono';
 import { isValidTimeZone } from '../domain/zoned-time';
+import {
+  isExecutiveLocale, validateTemplateOverrides, type ExecutiveTemplateOverrides
+} from '../agent/team-coordinator/executive/message-templates';
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
@@ -142,6 +145,17 @@ export function registerCeoExecutiveSettingsRoutes(
       return c.json({ error: 'invalid_time_zone' }, 400);
     }
     const timeZone = body.timeZone === null || typeof body.timeZone === 'string' ? body.timeZone : undefined;
+    // #268: message locale and owner template overrides.
+    if (body.messageLocale !== undefined && !isExecutiveLocale(body.messageLocale)) {
+      return c.json({ error: 'invalid_message_locale' }, 400);
+    }
+    const messageLocale = isExecutiveLocale(body.messageLocale) ? body.messageLocale : undefined;
+    let messageTemplates: ExecutiveTemplateOverrides | undefined;
+    if (body.messageTemplates !== undefined) {
+      const checked = validateTemplateOverrides(body.messageTemplates);
+      if (!checked.ok) return c.json({ error: 'invalid_message_template', detail: checked.error }, 400);
+      messageTemplates = checked.overrides;
+    }
     const autoFollowUpEnabled = typeof body.autoFollowUpEnabled === 'boolean' ? body.autoFollowUpEnabled : undefined;
     const quietStartHour = typeof body.quietStartHour === 'number' ? body.quietStartHour : undefined;
     const quietEndHour = typeof body.quietEndHour === 'number' ? body.quietEndHour : undefined;
@@ -162,6 +176,8 @@ export function registerCeoExecutiveSettingsRoutes(
         nudgeIntervalsMinutes,
         digestTimes,
         timeZone,
+        messageLocale,
+        messageTemplates,
       });
       return c.json({
         ...updated,

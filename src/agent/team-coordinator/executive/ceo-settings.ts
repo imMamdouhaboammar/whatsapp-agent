@@ -3,6 +3,10 @@ import { isValidTimeZone } from '../../../domain/zoned-time';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isRecord } from '../../../domain/sqlite-values';
+import {
+  DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
+  type ExecutiveLocale, type ExecutiveTemplateOverrides
+} from './message-templates';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 export type FollowUpThreadState =
@@ -27,6 +31,10 @@ export interface CeoExecutiveSettings {
   lastDigestSlot: string | null;
   /** IANA zone for quiet hours, working hours and digest times; null keeps the server's local clock. */
   timeZone: string | null;
+  /** #268: language and dialect of nudges, escalations and the digest. */
+  messageLocale: ExecutiveLocale;
+  /** #268: owner rewrites of the nudges and the escalation notice. */
+  messageTemplates: ExecutiveTemplateOverrides;
   updatedAt: number;
 }
 
@@ -113,6 +121,17 @@ export function sanitizeDigestTimes(input: unknown): string[] {
     if (!valid.includes(formatted)) valid.push(formatted);
   }
   return valid.length > 0 ? valid.slice(0, 6) : [...DEFAULT_DIGEST_TIMES];
+}
+
+/** Stored overrides are re-validated on read, so a hand-edited row cannot inject bad templates. */
+function parseStoredTemplates(raw: unknown): ExecutiveTemplateOverrides {
+  if (typeof raw !== 'string' || !raw) return {};
+  try {
+    const checked = validateTemplateOverrides(JSON.parse(raw));
+    return checked.ok ? checked.overrides : {};
+  } catch {
+    return {};
+  }
 }
 
 function parseJsonArrayRaw(raw: unknown): unknown[] | null {
@@ -230,6 +249,8 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_executive_settings', 'digest_times_json', `digest_times_json TEXT NOT NULL DEFAULT '["10:00","18:00"]'`);
     addIfMissing('ceo_executive_settings', 'last_digest_slot', 'last_digest_slot TEXT');
     addIfMissing('ceo_executive_settings', 'time_zone', 'time_zone TEXT');
+    addIfMissing('ceo_executive_settings', 'message_locale', 'message_locale TEXT');
+    addIfMissing('ceo_executive_settings', 'message_templates_json', 'message_templates_json TEXT');
 
     addIfMissing('ceo_followup_threads', 'state', `state TEXT NOT NULL DEFAULT 'pending'`);
     addIfMissing('ceo_followup_threads', 'eta_at', 'eta_at INTEGER');
@@ -247,7 +268,8 @@ export class CeoExecutiveSettingsStore {
     const row = this.db
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-                nudge_intervals_json, digest_times_json, last_digest_slot, time_zone, updated_at
+                nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
+                message_locale, message_templates_json, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -262,6 +284,8 @@ export class CeoExecutiveSettingsStore {
         digestTimes: [...DEFAULT_DIGEST_TIMES],
         lastDigestSlot: null,
         timeZone: null,
+        messageLocale: DEFAULT_EXECUTIVE_LOCALE,
+        messageTemplates: {},
         updatedAt: 0,
       };
     }
@@ -275,6 +299,8 @@ export class CeoExecutiveSettingsStore {
       digestTimes: sanitizeDigestTimes(parseJsonArrayRaw(row.digest_times_json) ?? DEFAULT_DIGEST_TIMES),
       lastDigestSlot: typeof row.last_digest_slot === 'string' ? row.last_digest_slot : null,
       timeZone: typeof row.time_zone === 'string' && isValidTimeZone(row.time_zone) ? row.time_zone : null,
+      messageLocale: isExecutiveLocale(row.message_locale) ? row.message_locale : DEFAULT_EXECUTIVE_LOCALE,
+      messageTemplates: parseStoredTemplates(row.message_templates_json),
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -289,6 +315,8 @@ export class CeoExecutiveSettingsStore {
     digestTimes?: string[];
     lastDigestSlot?: string | null;
     timeZone?: string | null;
+    messageLocale?: string;
+    messageTemplates?: unknown;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -320,14 +348,28 @@ export class CeoExecutiveSettingsStore {
       if (zone && !isValidTimeZone(zone)) throw new Error('Invalid time zone (expected an IANA zone such as Africa/Cairo)');
       nextTimeZone = zone || null;
     }
+    let nextLocale = current.messageLocale;
+    if (input.messageLocale !== undefined) {
+      if (!isExecutiveLocale(input.messageLocale)) {
+        throw new Error(`Invalid message locale (expected one of ${EXECUTIVE_LOCALES.join(', ')})`);
+      }
+      nextLocale = input.messageLocale;
+    }
+    let nextTemplates = current.messageTemplates;
+    if (input.messageTemplates !== undefined) {
+      const checked = validateTemplateOverrides(input.messageTemplates);
+      if (!checked.ok) throw new Error(checked.error);
+      nextTemplates = checked.overrides;
+    }
 
     this.db
       .prepare(`
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
-          nudge_intervals_json, digest_times_json, last_digest_slot, time_zone, updated_at
+          nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
+          message_locale, message_templates_json, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -338,6 +380,8 @@ export class CeoExecutiveSettingsStore {
           digest_times_json = excluded.digest_times_json,
           last_digest_slot = excluded.last_digest_slot,
           time_zone = excluded.time_zone,
+          message_locale = excluded.message_locale,
+          message_templates_json = excluded.message_templates_json,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -350,6 +394,8 @@ export class CeoExecutiveSettingsStore {
         JSON.stringify(nextDigestTimes),
         nextDigestSlot,
         nextTimeZone,
+        nextLocale,
+        JSON.stringify(nextTemplates),
         now
       );
     return this.getSettings();

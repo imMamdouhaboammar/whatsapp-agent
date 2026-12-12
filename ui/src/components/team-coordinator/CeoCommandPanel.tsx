@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../../locale-context';
-import { browserTimeZone, parseSchedule, validExecutivePhone, validTimeZone } from './executive-validation';
+import {
+  browserTimeZone, EXECUTIVE_MESSAGE_LOCALES, isMessageLocale, parseSchedule, TEMPLATE_KEYS, TEMPLATE_VARIABLES,
+  validExecutivePhone, validTemplateText, validTimeZone, type ExecutiveMessageLocale, type ExecutiveTemplateKey
+} from './executive-validation';
 
 type ExecutionMode = 'approval' | 'direct';
 
@@ -122,6 +125,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [cadenceInput, setCadenceInput] = useState('180, 360, 60');
   const [digestInput, setDigestInput] = useState('10:00, 18:00');
   const [timeZoneInput, setTimeZoneInput] = useState('');
+  const [messageLocale, setMessageLocale] = useState<ExecutiveMessageLocale>('ar-EG');
+  const [templateInputs, setTemplateInputs] = useState<Record<ExecutiveTemplateKey, string>>(
+    { nudge1: '', nudge2: '', nudge3: '', escalation: '' }
+  );
   const [threads, setThreads] = useState<FollowUpThread[]>([]);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [conflicts, setConflicts] = useState<TeamConflict[]>([]);
@@ -230,6 +237,17 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     // browser's zone. After a save, the field shows what was stored, so a cleared zone stays blank.
     if (!patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : browserTimeZone());
     else if ('timeZone' in patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : '');
+    // #268: message language and the owner's rewritten nudges.
+    if ((!patch || 'messageLocale' in patch) && isMessageLocale(data.messageLocale)) setMessageLocale(data.messageLocale);
+    if (!patch || 'messageTemplates' in patch) {
+      const stored = isRecord(data.messageTemplates) ? data.messageTemplates : {};
+      setTemplateInputs({
+        nudge1: typeof stored.nudge1 === 'string' ? stored.nudge1 : '',
+        nudge2: typeof stored.nudge2 === 'string' ? stored.nudge2 : '',
+        nudge3: typeof stored.nudge3 === 'string' ? stored.nudge3 : '',
+        escalation: typeof stored.escalation === 'string' ? stored.escalation : '',
+      });
+    }
     if ('activeThreads' in data) setThreads(parseThreads(data.activeThreads));
     if ('roster' in data) setRoster(parseRoster(data.roster));
     if ('conflicts' in data) setConflicts(parseConflicts(data.conflicts));
@@ -290,6 +308,25 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
       lock.current = false;
       setSaving(false);
     }
+  };
+
+  const templatesValid = TEMPLATE_KEYS.every((key) => validTemplateText(key, templateInputs[key]));
+  const handleMessagesSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!templatesValid) return;
+    void persistSettings({ messageLocale, messageTemplates: templateInputs });
+  };
+  const templateLabels: Record<ExecutiveTemplateKey, string> = {
+    nudge1: tr('التذكير الأول', 'First reminder'),
+    nudge2: tr('التذكير الثاني', 'Second reminder'),
+    nudge3: tr('التذكير الأخير', 'Final reminder'),
+    escalation: tr('رسالة التصعيد للـ CEO', 'Escalation to the CEO'),
+  };
+  const localeLabels: Record<ExecutiveMessageLocale, string> = {
+    'ar-EG': tr('عربي مصري', 'Egyptian Arabic'),
+    'ar-SA': tr('عربي خليجي (سعودي)', 'Gulf Arabic (Saudi)'),
+    ar: tr('عربي فصحى', 'Modern Standard Arabic'),
+    en: tr('إنجليزي', 'English'),
   };
 
   const handleAutopilotSave = (e: React.FormEvent) => {
@@ -529,6 +566,26 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
         {!schedule && <output className="tc-danger block text-sm">{tr('أدخل 1–5 فواصل صحيحة (5–10080 دقيقة)، و1–6 مواعيد صالحة، وساعات بين 0 و23، ومنطقة زمنية صالحة مثل Africa/Cairo.', 'Enter 1–5 whole intervals (5–10080 minutes), 1–6 valid times, hours from 0 to 23, and a valid time zone such as Africa/Cairo.')}</output>}
         <button type="submit" disabled={saving || !schedule} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
           {tr('حفظ الجدولة', 'Save Schedule')}
+        </button>
+      </form>
+
+      <form onSubmit={handleMessagesSave} className="tc-schedule">
+        <div className="tc-schedule-heading"><h3>{tr('لغة الرسائل وصياغتها', 'Message language and wording')}</h3><p>{tr('اختر لغة التذكيرات والتصعيد والملخص. اترك الحقل فارغًا لاستخدام الصياغة الافتراضية.', 'Pick the language of reminders, escalations and the digest. Leave a field empty to use the default wording.')}</p></div>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('اللغة', 'Language')}</span>
+          <select value={messageLocale} onChange={(e) => { if (isMessageLocale(e.target.value)) setMessageLocale(e.target.value); }} disabled={saving} className="min-h-10 w-56 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+            {EXECUTIVE_MESSAGE_LOCALES.map((locale) => <option key={locale} value={locale}>{localeLabels[locale]}</option>)}
+          </select>
+        </label>
+        {TEMPLATE_KEYS.map((key) => (
+          <label key={key} className="flex flex-col gap-1 text-sm">
+            <span>{templateLabels[key]} <span dir="ltr" className="text-[var(--wa-text-muted)]">{TEMPLATE_VARIABLES[key].map((v) => `{${v}}`).join(' ')}</span></span>
+            <textarea value={templateInputs[key]} onChange={(e) => { const value = e.target.value; setTemplateInputs((prev) => ({ ...prev, [key]: value })); }} aria-invalid={!validTemplateText(key, templateInputs[key]) || undefined} maxLength={500} rows={2} disabled={saving} className="w-full max-w-xl rounded-md border border-[var(--wa-border)] bg-transparent px-3 py-2 text-sm" />
+          </label>
+        ))}
+        {!templatesValid && <output className="tc-danger block text-sm">{tr('كل رسالة حتى 500 حرف، وتستخدم فقط المتغيرات المكتوبة بجانبها.', 'Each message can be up to 500 characters and use only the variables shown next to it.')}</output>}
+        <button type="submit" disabled={saving || !templatesValid} className="min-h-10 rounded-md border border-[var(--wa-border)] px-4 text-sm font-medium">
+          {tr('حفظ الرسائل', 'Save Messages')}
         </button>
       </form>
 

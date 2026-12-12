@@ -2,8 +2,9 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { AgentDraft } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
-import type { CeoExecutiveSettingsStore, CeoFollowUpThread } from './ceo-settings';
+import type { CeoExecutiveSettingsStore } from './ceo-settings';
 import { zonedSlot } from '../../../domain/zoned-time';
+import { executiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
@@ -30,17 +31,6 @@ function isInsideWorkingHours(hour: number, workStart: number, workEnd: number):
   if (workStart === workEnd) return true;
   if (workStart < workEnd) return hour >= workStart && hour < workEnd;
   return hour >= workStart || hour < workEnd;
-}
-
-function buildNudgeMessage(thread: CeoFollowUpThread, nextNudgeNumber: number): string {
-  const name = thread.employeeName || 'يا بطل';
-  if (nextNudgeNumber === 1) {
-    return `أهلاً ${name}، طمني وصلت لإيه في "${thread.taskSummary}"؟`;
-  }
-  if (nextNudgeNumber === 2) {
-    return `مساء الخير ${name}، محتاجين تحديث سريع على "${thread.taskSummary}" عشان ميعاد التسليم — فيه حاجة معطلاك؟`;
-  }
-  return `تنبيه أخير ${name}: لو مفيش تحديث على "${thread.taskSummary}" خلال الساعة الجاية، هضطر أرفع الحالة للـ CEO عشان نرتب بديل.`;
 }
 
 export class FollowUpAutopilot {
@@ -76,6 +66,7 @@ export class FollowUpAutopilot {
     try {
       const nowMs = this.now();
       const settings = this.deps.store.getSettings();
+      const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
       let nudged = 0;
       let escalated = 0;
 
@@ -107,14 +98,16 @@ export class FollowUpAutopilot {
               const label = thread.employeeName ? `${thread.employeeName} (+${thread.chatId.replace(/@.*/, '')})` : thread.chatId;
               await this.deps.sendDirectMessage(
                 thread.ceoChatId,
-                `🚨 تصعيد متابعة: ${label} ماردش بعد ${thread.nudgeCount} محاولات بخصوص "${thread.taskSummary}".`
+                messages.escalation({ label, count: thread.nudgeCount, task: thread.taskSummary })
               ).catch((err) => console.warn('[FollowUpAutopilot] Escalation notify failed:', err));
               escalated++;
               continue;
             }
 
             const nextNudgeNumber = thread.nudgeCount + 1;
-            const nudgeText = buildNudgeMessage(thread, nextNudgeNumber);
+            const nudgeText = messages.nudge({
+              nudgeNumber: nextNudgeNumber, employeeName: thread.employeeName, task: thread.taskSummary
+            });
             const nextIntervalMin = intervals[nextNudgeNumber] ?? intervals[intervals.length - 1] ?? 180;
 
             if (settings.executionMode === 'approval') {
@@ -205,27 +198,17 @@ export class FollowUpAutopilot {
       if (t.status === 'completed' || t.state === 'done' as string) {
         done.push(`• ${label}: ${t.taskSummary}`);
       } else if (t.state === 'blocked' || t.state === 'sick_snoozed' || t.state === 'escalated') {
-        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${t.blockerReason ? ` — ${t.blockerReason}` : ''}`);
+        blocked.push(`• ${label} (${t.state}): ${t.taskSummary}${t.blockerReason ? ` · ${t.blockerReason}` : ''}`);
       } else {
         waiting.push(`• ${label}: ${t.taskSummary}`);
       }
     }
+    const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
     for (const c of conflicts) {
-      blocked.push(`• ⚖️ تعارض (${c.id}): ${c.summary}`);
+      blocked.push(`• ⚖️ ${messages.conflictLabel} (${c.id}): ${c.summary}`);
     }
 
-    const digestText = [
-      `📊 ملخص المتابعة اليومي (${matchedSlot.slice(11)}):`,
-      '',
-      `✅ تم إنجازه (${done.length}):`,
-      done.length ? done.slice(0, 5).join('\n') : '• لا يوجد',
-      '',
-      `⚠️ متأخر / محتاج قرارك (${blocked.length}):`,
-      blocked.length ? blocked.slice(0, 5).join('\n') : '• لا يوجد',
-      '',
-      `⏳ في الانتظار (${waiting.length}):`,
-      waiting.length ? waiting.slice(0, 5).join('\n') : '• لا يوجد',
-    ].join('\n');
+    const digestText = messages.digest({ time: matchedSlot.slice(11), done, blocked, waiting });
 
     const attempts = this.digestAttempts?.slot === matchedSlot ? this.digestAttempts.count : 0;
     if (attempts >= MAX_DIGEST_ATTEMPTS_PER_SLOT) return false;
