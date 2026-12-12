@@ -224,6 +224,8 @@ export function createBackup(options: {
   if (!premade && !existsSync(dirname(outDir))) {
     throw new Error(`The parent folder of ${outDir} does not exist; create it first`);
   }
+  // Shared like a runtime: an erasure or a restore cannot change the files during the copy.
+  const use = DataDirectoryUse.share(dataDir);
   try {
     return writeBackup(options);
   } catch (error) {
@@ -235,6 +237,8 @@ export function createBackup(options: {
       rmSync(outDir, { recursive: true, force: true });
     }
     throw error;
+  } finally {
+    use.release();
   }
 }
 

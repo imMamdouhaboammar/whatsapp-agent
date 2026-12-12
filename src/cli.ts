@@ -12,7 +12,8 @@ import { collectSchemaStatus, formatSchemaStatus } from './persistence/sqlite/db
 import { DATA_DIRECTORIES } from './persistence/sqlite/data-files';
 import { createBackup, restoreBackup } from './persistence/backup';
 import { supportedSchemaVersions } from './persistence/supported-versions';
-import { eraseContact, exportContact } from './persistence/data-subject/data-subject';
+import { eraseContact, exportContact, scrubLearningMirror } from './persistence/data-subject/data-subject';
+import { resolveLearningMirror } from './persistence/learning-mirror-config';
 
 resolveRuntimeDatastore();
 
@@ -252,8 +253,14 @@ function plural(n: number, word: string): string {
 const CONTACT_USAGE = 'Usage: bun run cli contact export <phone> [--out <file>] | contact delete <phone> --yes';
 
 /** #249: one contact's data, exported to a private JSON file or erased with an audit row. */
-function contact(options: string[]) {
-  const [action, phone] = options;
+/** The first word after the action that is neither a flag nor the value of --out. */
+function contactPhone(options: string[]): string | undefined {
+  return options.slice(1).find((word, index, rest) => !word.startsWith('--') && rest[index - 1] !== '--out');
+}
+
+async function contact(options: string[]) {
+  const [action] = options;
+  const phone = contactPhone(options);
   if (!phone || (action !== 'export' && action !== 'delete')) {
     console.log(CONTACT_USAGE);
     process.exitCode = 1;
@@ -289,12 +296,19 @@ function contact(options: string[]) {
   );
   console.log(`Audit: erasure of contact ${result.contactHash.slice(0, 16)}... recorded.`);
   if (result.unclassified.length > 0) console.log(`Not checked (unknown tables): ${result.unclassified.join(', ')}`);
+  const mirror = resolveLearningMirror();
+  if (mirror.mode === 'mirror' && mirror.databaseUrl) {
+    const { PostgresLearningStore } = await import('./persistence/postgres/learning-store');
+    const brandId = process.env.AGENT_AUTOPILOT_BRAND_ID ?? 'default';
+    const edited = await scrubLearningMirror(new PostgresLearningStore({ databaseUrl: mirror.databaseUrl }), [brandId], result.keys);
+    console.log(`Edited ${plural(edited, 'notebook')} in the Postgres learning mirror.`);
+  }
 }
 
 switch (command) {
   case 'contact':
     try {
-      contact(args);
+      await contact(args);
     } catch (error) {
       console.error(`contact ${args[0] ?? ''} failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;

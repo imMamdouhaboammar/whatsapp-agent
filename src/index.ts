@@ -93,8 +93,6 @@ export async function createFableWhatsAppAgent(options: {
   resolveRuntimeDatastore();
   const port = options.port ?? Number(process.env.PORT || 3000);
   const dataDir = resolveDataDir(options.dataDir);
-  // #249: held for the runtime's life, so a restore or a contact erasure waits for it to stop.
-  const dataDirectoryUse = DataDirectoryUse.share(dataDir);
   const transportMode = options.transport ?? process.env.WHATSAPP_TRANSPORT ?? 'baileys';
   if (transportMode !== 'baileys' && transportMode !== 'meta-cloud') {
     throw new Error('Unsupported WhatsApp transport mode');
@@ -124,6 +122,9 @@ export async function createFableWhatsAppAgent(options: {
   logEvent('info', 'runtime_initializing');
 
   const sse = new SSEBroadcaster();
+  // #249: held from the first store open for the runtime's life, so a restore or a contact erasure
+  // waits for it to stop.
+  const dataDirectoryUse = DataDirectoryUse.share(dataDir);
   const memoryStore = new MemoryStore({ dataDir, brandId });
   const diagnostics = new DiagnosticsCore();
   // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.

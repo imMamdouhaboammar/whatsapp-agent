@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { probeEnvironment } from '../src/persistence/supported-versions';
 import { ContactIdentityDirectory } from '../src/identity/contact-directory';
 import { CONTACT_DATA_INVENTORY, inventoryEntry } from '../src/persistence/data-subject/inventory';
-import { eraseContact, exportContact, resolveContactKeys } from '../src/persistence/data-subject/data-subject';
+import { eraseContact, exportContact, resolveContactKeys, scrubLearningMirror } from '../src/persistence/data-subject/data-subject';
 import { SessionOwnership } from '../src/transport/session-ownership';
 import { DataDirectoryUse } from '../src/persistence/data-directory-use';
 
@@ -186,7 +186,8 @@ describe('contact export and erasure (#249)', () => {
     const keys = [A, A_JID, A_LID, A_CONTACT];
     for (const [table, entry] of Object.entries(CONTACT_DATA_INVENTORY)) {
       if (entry.kind !== 'contact' || !entry.columns) continue;
-      for (const file of ['fable_whatsapp.db', 'agent-followups.sqlite', 'agent-actions.sqlite', 'contact-identity.sqlite']) {
+      // The directory entry stays for a contact who opted out; the fourth-review tests cover it.
+      for (const file of ['fable_whatsapp.db', 'agent-followups.sqlite', 'agent-actions.sqlite']) {
         const db = new Database(join(dir, file), { readonly: true });
         const exists = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null;
         db.close();
@@ -553,7 +554,7 @@ describe('contact erasure: third review (#249)', () => {
     expect(audit.map((row) => row.status)).toEqual(['done']);
     const rows: unknown = JSON.parse(audit[0]?.rows_json ?? '{}');
     const removed: unknown = typeof rows === 'object' && rows !== null ? Reflect.get(rows, 'removed') : undefined;
-    expect(removed).toMatchObject({ 'fable_whatsapp.db/messages': 2, 'contact-identity.sqlite/identity_aliases': 2 });
+    expect(removed).toMatchObject({ 'fable_whatsapp.db/messages': 2, 'agent-actions.sqlite/agent_workflows': 1 });
   });
 
   it('finishes the audit row of a run that stopped after the directory, instead of saying nothing was found', () => {
@@ -620,6 +621,81 @@ describe('contact erasure: third review (#249)', () => {
       `app-state-sync-key-${short}.json`,
       `pre-key-${short}.json`,
     ]);
+  });
+});
+
+describe('contact erasure: fourth review (#249)', () => {
+  it('keeps the directory entry of a contact who opted out, so the opt-out still finds them when they write again', () => {
+    const dir = freshDataDir();
+    eraseContact({ dataDir: dir, phone: A, now: 9 });
+    expect(countWhere(dir, 'agent-followups.sqlite', 'engagement_optouts', 'contact_id', [A_CONTACT])).toBe(1);
+    expect(countWhere(dir, 'contact-identity.sqlite', 'identity_contacts', 'id', [A_CONTACT])).toBe(1);
+    expect(countWhere(dir, 'contact-identity.sqlite', 'identity_aliases', 'jid', [A_JID, A_LID])).toBe(2);
+    // B never opted out of follow-ups through the directory, so B's entry goes.
+    withDb(join(dir, 'agent-followups.sqlite'), (db) => db.query('DELETE FROM engagement_optouts WHERE contact_id = ?').run(B_CONTACT));
+    eraseContact({ dataDir: dir, phone: B, now: 10 });
+    expect(countWhere(dir, 'contact-identity.sqlite', 'identity_contacts', 'id', [B_CONTACT])).toBe(0);
+  });
+
+  it('refuses to call an erasure done while a reader keeps the old rows in the write-ahead log', () => {
+    const dir = freshDataDir();
+    const reader = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    reader.run('BEGIN');
+    reader.query('SELECT count(*) FROM messages').get();
+    try {
+      expect(() => eraseContact({ dataDir: dir, phone: A, now: 9 })).toThrow(/write-ahead log/);
+    } finally {
+      reader.run('COMMIT');
+      reader.close();
+    }
+    eraseContact({ dataDir: dir, phone: A, now: 10 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const audit = db.query<{ status: string }, []>('SELECT status FROM data_subject_erasures').all();
+    db.close();
+    expect(audit).toEqual([{ status: 'done' }]);
+  });
+
+  it('refuses to export while an erasure or a restore has the directory', () => {
+    const dir = freshDataDir();
+    const maintenance = DataDirectoryUse.takeOver(dir);
+    try {
+      expect(() => exportContact({ dataDir: dir, phone: A, now: 1 })).toThrow(/maintenance/);
+    } finally {
+      maintenance.release();
+    }
+  });
+
+  it('closes an attempt that was in flight when the send is failed', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'send_intents', { id: 'flying', chat_id: A_JID, payload_json: '{}', state: 'attempting' });
+      insertRow(db, 'send_attempts', { id: 'attempt-1', intent_id: 'flying', outcome: 'attempting' });
+    });
+    eraseContact({ dataDir: dir, phone: A, now: 77 });
+    const db = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const attempt = db.query<{ finished_at: number | null; failure_code: string | null }, [string]>('SELECT finished_at, failure_code FROM send_attempts WHERE id = ?').get('attempt-1');
+    db.close();
+    expect(attempt).toEqual({ finished_at: 77, failure_code: 'contact_erased' });
+  });
+
+  it('takes the contact out of the notebook in the Postgres learning mirror', async () => {
+    const saved: { brandId: string; content: string }[] = [];
+    const mirror = {
+      getLearningState: async (brandId: string) => (brandId === 'default'
+        ? { content: `## [Customer Profiles & Ephemeral Facts]\n### ${A_JID}\n* remote fact\n`, version: 3, updatedAt: 1 }
+        : undefined),
+      saveLearningState: async (brandId: string, _type: 'workbook' | 'notebook', content: string) => { saved.push({ brandId, content }); },
+    };
+    const edited = await scrubLearningMirror(mirror, ['default', 'other'], [A_JID]);
+    expect(edited).toBe(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.content).not.toContain('remote fact');
+  });
+
+  it('takes the number wherever it stands among the flags', () => {
+    const dir = freshDataDir();
+    expect(cli(dir, 'contact', 'delete', '--yes', A).code).toBe(0);
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [A_JID])).toBe(0);
   });
 });
 

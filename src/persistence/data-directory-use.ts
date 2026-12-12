@@ -11,6 +11,7 @@ import { openLockDatabase } from './sqlite/datastore';
  * drops both when a process dies, so there is nothing stale to clean up.
  */
 const LOCK_FILE = '.wa-runtime-use.lock';
+const IN_MEMORY = ':memory:';
 
 function busy(error: unknown): boolean {
   return error instanceof Error && 'code' in error && (error.code === 'SQLITE_BUSY' || error.code === 'SQLITE_LOCKED');
@@ -19,7 +20,8 @@ function busy(error: unknown): boolean {
 export class DataDirectoryUse {
   private released = false;
 
-  private constructor(private readonly database: Database) {}
+  /** No database for an in-memory runtime: it has no directory to share. */
+  private constructor(private readonly database: Database | undefined) {}
 
   private static open(dataDir: string): Database {
     mkdirSync(dataDir, { recursive: true });
@@ -28,6 +30,7 @@ export class DataDirectoryUse {
 
   /** For a runtime: many can share, none while maintenance runs. */
   static share(dataDir: string): DataDirectoryUse {
+    if (dataDir === IN_MEMORY) return new DataDirectoryUse(undefined);
     const database = DataDirectoryUse.open(dataDir);
     try {
       database.run('BEGIN');
@@ -42,6 +45,7 @@ export class DataDirectoryUse {
 
   /** For maintenance that rewrites the stores: refused while any runtime shares the directory. */
   static takeOver(dataDir: string): DataDirectoryUse {
+    if (dataDir === IN_MEMORY) return new DataDirectoryUse(undefined);
     const database = DataDirectoryUse.open(dataDir);
     try {
       database.run('BEGIN EXCLUSIVE');
@@ -56,6 +60,6 @@ export class DataDirectoryUse {
   release(): void {
     if (this.released) return;
     this.released = true;
-    this.database.close();
+    this.database?.close();
   }
 }

@@ -39,6 +39,8 @@ export interface OpenSends {
   readonly states: readonly string[];
   readonly failedState: string;
   readonly events: string;
+  /** Attempts still open on a failed send are closed, so nothing counts them as in flight. */
+  readonly attempts: string;
 }
 
 export type TableEntry =
@@ -48,6 +50,11 @@ export type TableEntry =
       readonly columns?: readonly ContactColumn[];
       readonly via?: readonly ParentLink[];
       readonly neighbors?: ExclusiveNeighbors;
+      /**
+       * Directory rows kept when the contact opted out of follow-ups: the opt-out is keyed by the
+       * directory contact id, so the entry must stay for a returning number to find it.
+       */
+      readonly keepWhenOptedOut?: readonly string[];
     }
   /**
    * The send ledger: rows stay so counts and delivery state hold, but the text goes and the chat
@@ -102,7 +109,13 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
     keyColumn: 'chat_id',
     sourceColumn: 'source_id',
     textColumns: ['payload_json'],
-    open: { stateColumn: 'state', states: ['queued', 'attempting', 'uncertain'], failedState: 'failed', events: 'send_intent_events' },
+    open: {
+      stateColumn: 'state',
+      states: ['queued', 'attempting', 'uncertain'],
+      failedState: 'failed',
+      events: 'send_intent_events',
+      attempts: 'send_attempts',
+    },
   },
   send_attempts: none('timing and outcome of a send; the text lives on the send intent'),
   send_intent_events: none('state changes of a send; the text lives on the send intent'),
@@ -179,10 +192,14 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   knowledge_chunks: none('brand knowledge text'),
   knowledge_fts: none('the search index over brand knowledge'),
   // contact-identity.sqlite
-  identity_contacts: { kind: 'contact', columns: cols('id') },
-  identity_aliases: { kind: 'contact', columns: cols('jid', 'contact_id') },
+  identity_contacts: { kind: 'contact', columns: cols('id'), keepWhenOptedOut: ['id'] },
+  identity_aliases: { kind: 'contact', columns: cols('jid', 'contact_id'), keepWhenOptedOut: ['contact_id'] },
   identity_direct_evidence: { kind: 'contact', columns: cols('jid') },
-  identity_merges: { kind: 'contact', columns: cols('primary_jid', 'related_jid', 'primary_contact_id', 'related_contact_id') },
+  identity_merges: {
+    kind: 'contact',
+    columns: cols('primary_jid', 'related_jid', 'primary_contact_id', 'related_contact_id'),
+    keepWhenOptedOut: ['primary_contact_id', 'related_contact_id'],
+  },
   identity_reviews: { kind: 'contact', columns: cols('first_jid', 'second_jid') },
   // executive-ceo.sqlite and team-consensus.sqlite
   ceo_executive_settings: team('the owner’s assistant settings'),

@@ -26,6 +26,7 @@ const ERASED_TEXT = '{"erased":true}';
 const AUDIT_STORE = 'privacy.erasures';
 const MAIN_FILE: DataFileId = 'main';
 const DIRECTORY_FILE: DataFileId = 'contactIdentity';
+const FOLLOWUPS_FILE: DataFileId = 'followups';
 const DIRECTORY_NAME = dataFileSpec(DIRECTORY_FILE).file;
 /** SQLite's limit on bound values is far above this; chunks keep each statement small. */
 const ROWS_PER_STATEMENT = 500;
@@ -37,6 +38,8 @@ export interface ContactKeys {
   readonly digits: string;
   /** Every value a store may use to point at the contact. */
   readonly keys: readonly string[];
+  /** The directory contact ids among the keys. */
+  readonly contactIds: readonly string[];
 }
 
 export type ExportedRow = Record<string, unknown>;
@@ -77,6 +80,8 @@ export interface ErasureResult {
   /** WhatsApp session key files removed. */
   readonly sessionFiles: number;
   readonly unclassified: string[];
+  /** The keys the erasure looked for, for copies outside the data directory (the learning mirror). */
+  readonly keys: readonly string[];
 }
 
 /** Digits of a phone number typed with spaces, dashes, brackets, a + or a leading 00. */
@@ -127,24 +132,30 @@ function mergedContacts(db: Database, start: readonly string[]): string[] {
   return [...found];
 }
 
+interface DirectoryKeys {
+  readonly contactIds: string[];
+  readonly aliases: string[];
+}
+
 /** Directory aliases and contact ids linked to any of the number's own JIDs, across verified merges. */
-function directoryKeys(dataDir: string, jids: readonly string[]): string[] {
+function directoryKeys(dataDir: string, jids: readonly string[]): DirectoryKeys {
+  const none: DirectoryKeys = { contactIds: [], aliases: [] };
   const path = existingDataFilePath(DIRECTORY_FILE, dataDir);
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return none;
   const db = openReadOnlyDatabase(path);
   try {
-    if (!tableNames(db).includes('identity_aliases')) return [];
+    if (!tableNames(db).includes('identity_aliases')) return none;
     const contactIds = db
       .query<{ contact_id: string }, string[]>(`SELECT DISTINCT contact_id FROM identity_aliases WHERE jid IN (${placeholders(jids)})`)
       .all(...jids)
       .map((row) => row.contact_id);
-    if (contactIds.length === 0) return [];
+    if (contactIds.length === 0) return none;
     const component = tableNames(db).includes('identity_merges') ? mergedContacts(db, contactIds) : contactIds;
     const aliases = db
       .query<{ jid: string }, string[]>(`SELECT DISTINCT jid FROM identity_aliases WHERE contact_id IN (${placeholders(component)})`)
       .all(...component)
       .map((row) => row.jid);
-    return [...component, ...aliases];
+    return { contactIds: component, aliases };
   } finally {
     db.close();
   }
@@ -153,8 +164,9 @@ function directoryKeys(dataDir: string, jids: readonly string[]): string[] {
 export function resolveContactKeys(dataDir: string, phone: string): ContactKeys {
   const digits = phoneDigits(phone);
   const jids = [`${digits}@s.whatsapp.net`, `${digits}@c.us`];
-  const keys = new Set([digits, `+${digits}`, ...jids, ...directoryKeys(dataDir, jids)]);
-  return { digits, keys: [...keys] };
+  const directory = directoryKeys(dataDir, jids);
+  const keys = new Set([digits, `+${digits}`, ...jids, ...directory.contactIds, ...directory.aliases]);
+  return { digits, keys: [...keys], contactIds: directory.contactIds };
 }
 
 /** A SQL condition and its values for the rows of one table that point at the contact. */
@@ -226,7 +238,7 @@ function neighborMatches(db: Database, table: string, neighbors: ExclusiveNeighb
   };
 }
 
-function tableMatch(db: Database, table: string, entry: TableEntry, tables: Set<string>, contact: ContactKeys): Match | undefined {
+function tableMatch(db: Database, table: string, entry: TableEntry, tables: Set<string>, contact: ContactKeys, keep: readonly string[]): Match | undefined {
   if (entry.kind === 'team' || entry.kind === 'none' || entry.kind === 'notebook') return undefined;
   const present = columnNames(db, table);
   const parts = [...columnMatch(entry.columns ?? [], present, contact)];
@@ -235,7 +247,11 @@ function tableMatch(db: Database, table: string, entry: TableEntry, tables: Set<
     const neighbors = entry.neighbors ? neighborMatches(db, table, entry.neighbors, tables, contact) : undefined;
     if (neighbors) parts.push(neighbors.exclusive);
   }
-  return joinMatches(parts);
+  const match = joinMatches(parts);
+  const kept = entry.kind === 'contact' ? (entry.keepWhenOptedOut ?? []).filter((column) => present.has(column)) : [];
+  if (!match || keep.length === 0 || kept.length === 0) return match;
+  const spared = kept.map((column) => `"${column}" IN (${placeholders(keep)})`).join(' OR ');
+  return { sql: `(${match.sql}) AND NOT (${spared})`, values: [...match.values, ...kept.flatMap(() => keep)] };
 }
 
 interface DataFileHandle {
@@ -327,7 +343,7 @@ function selectRowids(db: Database, table: string, match: Match): number[] {
 }
 
 /** Finds what one data file holds about the contact, on a connection the caller opened. */
-function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>): FilePlan {
+function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>, keep: readonly string[] = []): FilePlan {
   const names = tableNames(db);
   const present = new Set(names);
   const plan: FilePlan = { file, unclassified: [], tables: [], notebooks: [], cleared: [] };
@@ -342,7 +358,7 @@ function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keyS
       if (rows.length > 0) plan.notebooks.push({ table, entry, rows });
       continue;
     }
-    const match = tableMatch(db, table, entry, present, contact);
+    const match = tableMatch(db, table, entry, present, contact, keep);
     if (!match) continue;
     const rowids = selectRowids(db, table, match);
     if (rowids.length > 0) plan.tables.push({ table, entry, rowids });
@@ -356,10 +372,10 @@ function planFile(db: Database, file: DataFileHandle, contact: ContactKeys, keyS
 }
 
 /** Plans a file on its own read-only connection. */
-function planDataFile(file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>): FilePlan {
+function planDataFile(file: DataFileHandle, contact: ContactKeys, keySet: ReadonlySet<string>, keep: readonly string[]): FilePlan {
   const db = openReadOnlyDatabase(file.path);
   try {
-    return planFile(db, file, contact, keySet);
+    return planFile(db, file, contact, keySet, keep);
   } finally {
     db.close();
   }
@@ -385,6 +401,16 @@ function columnsByRowid(db: Database, table: string, columns: readonly string[],
 }
 
 export function exportContact(options: { dataDir: string; phone: string; now?: number }): ContactExport {
+  // Shared like a runtime: an erasure or a restore cannot change the files halfway through.
+  const use = DataDirectoryUse.share(options.dataDir);
+  try {
+    return exportShared(options);
+  } finally {
+    use.release();
+  }
+}
+
+function exportShared(options: { dataDir: string; phone: string; now?: number }): ContactExport {
   const { dataDir } = options;
   const contact = resolveContactKeys(dataDir, options.phone);
   const keySet = new Set(contact.keys);
@@ -538,9 +564,15 @@ function failOpenSend(db: Database, table: string, entry: LedgerEntry, row: { ro
   } else {
     db.query(`UPDATE "${table}" SET "${open.stateColumn}" = ? WHERE rowid = ?`).run(open.failedState, row.rowid);
   }
-  if (tableNames(db).includes(open.events)) {
+  const tables = tableNames(db);
+  if (tables.includes(open.events)) {
     db.query(`INSERT INTO "${open.events}" (id, intent_id, from_state, to_state, reason, created_at) VALUES (?, ?, ?, ?, 'contact_erased', ?)`)
       .run(randomUUID(), row.id, row.state, open.failedState, now);
+  }
+  if (tables.includes(open.attempts)) {
+    // An attempt left open may have reached WhatsApp: it closes as uncertain, never as sent.
+    db.query(`UPDATE "${open.attempts}" SET outcome = 'uncertain', failure_code = 'contact_erased', finished_at = ? WHERE intent_id = ? AND finished_at IS NULL`)
+      .run(now, row.id);
   }
 }
 
@@ -597,10 +629,37 @@ function applyPlan(plan: FilePlan, keySet: ReadonlySet<string>, marker: string, 
         tally.notebooks += rows.length;
       }
     }).immediate();
-    // Copy the changes into the file and empty the write-ahead log, which still holds the old rows.
-    db.run('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     db.close();
+  }
+}
+
+const CHECKPOINT_TRIES = 5;
+const CHECKPOINT_PAUSE_MS = 100;
+
+/**
+ * Copies every change into the data files and empties their write-ahead logs, which still hold the
+ * old rows. A reader (a backup, an export) can keep the log in use; the erasure is not done then.
+ */
+function checkpointAll(files: readonly DataFileHandle[]): void {
+  for (const file of files) {
+    const db = openDatabase(file.path);
+    try {
+      // A short wait per try: a reader holding the log is reported, not waited out.
+      db.run(`PRAGMA busy_timeout = ${CHECKPOINT_PAUSE_MS}`);
+      for (let attempt = 1; ; attempt += 1) {
+        const result = db.query<{ busy: number; log: number; checkpointed: number }, []>('PRAGMA wal_checkpoint(TRUNCATE)').get();
+        if (!result || (result.busy === 0 && result.log === result.checkpointed)) break;
+        if (attempt === CHECKPOINT_TRIES) {
+          throw new Error(
+            `Could not empty the write-ahead log of ${file.name}: a backup, an export or another reader has it open. Run the erasure again once it finishes`
+          );
+        }
+        Bun.sleepSync(CHECKPOINT_PAUSE_MS);
+      }
+    } finally {
+      db.close();
+    }
   }
 }
 
@@ -631,12 +690,49 @@ export function eraseContact(options: {
   }
 }
 
+/** Whether the contact opted out of follow-ups: the opt-out names a directory contact id. */
+function optedOut(dataDir: string, contact: ContactKeys): boolean {
+  const path = existingDataFilePath(FOLLOWUPS_FILE, dataDir);
+  if (contact.contactIds.length === 0 || !existsSync(path)) return false;
+  const db = openReadOnlyDatabase(path);
+  try {
+    if (!tableNames(db).includes('engagement_optouts')) return false;
+    const ids = contact.contactIds;
+    return db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM engagement_optouts WHERE contact_id IN (${placeholders(ids)})`).get(...ids)?.n !== 0;
+  } finally {
+    db.close();
+  }
+}
+
+/** The learning notebook copies outside the data directory: the optional Postgres mirror. */
+export interface LearningMirror {
+  getLearningState(brandId: string, stateType: 'workbook' | 'notebook'): Promise<{ content: string } | undefined>;
+  saveLearningState(brandId: string, stateType: 'workbook' | 'notebook', content: string): Promise<void>;
+}
+
+/** Takes the contact out of each brand's notebook in the mirror; returns how many it edited. */
+export async function scrubLearningMirror(mirror: LearningMirror, brandIds: readonly string[], keys: readonly string[]): Promise<number> {
+  const keySet = new Set(keys);
+  let edited = 0;
+  for (const brandId of brandIds) {
+    const state = await mirror.getLearningState(brandId, 'notebook');
+    if (!state) continue;
+    const scrub = scrubNotebook(state.content, keySet);
+    if (scrub.removed.length === 0) continue;
+    await mirror.saveLearningState(brandId, 'notebook', scrub.text);
+    edited += 1;
+  }
+  return edited;
+}
+
 function erase(dataDir: string, phone: string, now: number, hooks: { beforeFile?: (name: string) => void; afterApply?: () => void }): ErasureResult {
   const contact = resolveContactKeys(dataDir, phone);
   const keySet = new Set(contact.keys);
   const contactHash = createHash('sha256').update(contact.digits).digest('hex');
   const marker = `erased:${contactHash.slice(0, 16)}`;
-  const plans = existingDataFiles(dataDir).map((file) => planDataFile(file, contact, keySet));
+  const keep = optedOut(dataDir, contact) ? contact.contactIds : [];
+  const files = existingDataFiles(dataDir);
+  const plans = files.map((file) => planDataFile(file, contact, keySet, keep));
   const notebooks = notebookPaths(dataDir).flatMap((path) => {
     const scrub = scrubNotebook(readFileSync(path, 'utf8'), keySet);
     return scrub.removed.length > 0 ? [{ path, text: scrub.text }] : [];
@@ -649,8 +745,9 @@ function erase(dataDir: string, phone: string, now: number, hooks: { beforeFile?
   if (!erasable && notebooks.length === 0 && sessionFiles.length === 0) {
     if (!resumed) throw new Error(`No data found for +${contact.digits}; nothing was erased`);
     // A run stopped after its last change and before its audit row said so.
+    checkpointAll(files);
     auditProgress(dataDir, resumed.id, resumed.tally, 'done');
-    return { contactHash, ...resumed.tally, unclassified };
+    return { contactHash, ...resumed.tally, unclassified, keys: contact.keys };
   }
 
   const audit = resumed ?? auditStarted(dataDir, contactHash, now);
@@ -671,9 +768,11 @@ function erase(dataDir: string, phone: string, now: number, hooks: { beforeFile?
     hooks.beforeFile?.(plan.file.name);
     applyPlan(plan, keySet, marker, now, tally);
   }
+  auditProgress(dataDir, audit.id, tally, 'started');
+  checkpointAll(files);
   hooks.afterApply?.();
   auditProgress(dataDir, audit.id, tally, 'done');
-  return { contactHash, ...tally, unclassified };
+  return { contactHash, ...tally, unclassified, keys: contact.keys };
 }
 
 /** Written beside the target and renamed over it, so a crash never leaves a half-written notebook. */

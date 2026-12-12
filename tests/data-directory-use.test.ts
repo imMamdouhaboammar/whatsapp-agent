@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DataDirectoryUse } from '../src/persistence/data-directory-use';
@@ -38,5 +38,12 @@ describe('who is using a data directory (#249)', () => {
     expect(() => DataDirectoryUse.share(dir)).toThrow(/maintenance/);
     maintenance.release();
     DataDirectoryUse.share(dir).release();
+  });
+
+  it('takes no lock and makes no folder for an in-memory data directory', () => {
+    const before = existsSync(join(process.cwd(), ':memory:'));
+    DataDirectoryUse.share(':memory:').release();
+    DataDirectoryUse.takeOver(':memory:').release();
+    expect(existsSync(join(process.cwd(), ':memory:'))).toBe(before);
   });
 });
