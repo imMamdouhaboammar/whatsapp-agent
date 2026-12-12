@@ -1,5 +1,5 @@
 import type { VoiceProfile } from './types';
-import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter } from './types';
+import type { ChatMessage, ChatSummary, ModeratorPersona, PolicyConfig, SystemStatus, AgentDraft, AgentDecision, ContactDossier, WorkspaceStats, WorkspaceCleanResult, ContextBudgetStatus, ConversationFold, BroadcastCampaignSummary, BroadcastRecipient, EligibleBroadcastContact, BroadcastTransport, BroadcastApprovalMode, BroadcastRichContent, BroadcastAudienceFilter, FablePatchDocumentDto, FablePatchPreviewResponse, FablePatchApplyResponse, FablePatchSnapshotSummary, FablePatchSchemaResponse, FablePatchGenerateResponse, FablePatchMode } from './types';
 import { record, responseContracts, type ResponseContract } from './response-contracts';
 
 const BASE_URL = '/api';
@@ -658,5 +658,94 @@ export const api = {
   async cancelBroadcast(id: string): Promise<{ campaign: BroadcastCampaignSummary }> {
     const res = await fetch(`${BASE_URL}/broadcasts/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     return handleResponse(res, 'Failed to cancel broadcast', responseContracts.broadcastCampaign);
-  }
+  },
+
+  async exportFablePatch(params?: { name?: string; description?: string; tags?: string[] }): Promise<FablePatchDocumentDto> {
+    const query = new URLSearchParams();
+    if (params?.name?.trim()) query.set('name', params.name.trim());
+    if (params?.description?.trim()) query.set('description', params.description.trim());
+    if (params?.tags?.length) query.set('tags', params.tags.join(','));
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await fetch(`${BASE_URL}/fable-patch/export${qs}`, { credentials: 'include', cache: 'no-store' });
+    return handleResponse(
+      res,
+      'Failed to export Fable-Patch',
+      (v): v is FablePatchDocumentDto => isRecordObj(v) && v.format === 'fable-patch' && v.schemaVersion === 1 && isRecordObj(v.config),
+    );
+  },
+
+  async getFablePatchSchema(): Promise<FablePatchSchemaResponse> {
+    const res = await fetch(`${BASE_URL}/fable-patch/schema`, { credentials: 'include', cache: 'no-store' });
+    return handleResponse(
+      res,
+      'Failed to load Fable-Patch schema',
+      (v): v is FablePatchSchemaResponse => isRecordObj(v) && typeof v.aiPromptTemplate === 'string' && isRecordObj(v.jsonSchema),
+    );
+  },
+
+  async previewFablePatch(patch: unknown, mode: FablePatchMode): Promise<FablePatchPreviewResponse> {
+    const res = await fetch(`${BASE_URL}/fable-patch/preview`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch, mode }),
+    });
+    return handleResponse(
+      res,
+      'Invalid Fable-Patch payload',
+      (v): v is FablePatchPreviewResponse => isRecordObj(v) && typeof v.valid === 'boolean' && Array.isArray(v.diff),
+    );
+  },
+
+  async applyFablePatch(patch: unknown, mode: FablePatchMode): Promise<FablePatchApplyResponse> {
+    const res = await fetch(`${BASE_URL}/fable-patch/apply`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch, mode }),
+    });
+    return handleResponse(
+      res,
+      'Failed to apply Fable-Patch',
+      (v): v is FablePatchApplyResponse => isRecordObj(v) && v.success === true && isRecordObj(v.persona),
+    );
+  },
+
+  async listFablePatchSnapshots(): Promise<{ snapshots: FablePatchSnapshotSummary[] }> {
+    const res = await fetch(`${BASE_URL}/fable-patch/snapshots`, { credentials: 'include', cache: 'no-store' });
+    return handleResponse(
+      res,
+      'Failed to load Fable-Patch snapshots',
+      (v): v is { snapshots: FablePatchSnapshotSummary[] } => isRecordObj(v) && Array.isArray(v.snapshots),
+    );
+  },
+
+  async rollbackFablePatch(snapshotId?: string): Promise<{ success: boolean; restoredSnapshotId: string; persona: ModeratorPersona; policy: PolicyConfig }> {
+    const res = await fetch(`${BASE_URL}/fable-patch/rollback`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snapshotId ? { snapshotId } : {}),
+    });
+    return handleResponse(
+      res,
+      'Failed to rollback Fable-Patch',
+      (v): v is { success: boolean; restoredSnapshotId: string; persona: ModeratorPersona; policy: PolicyConfig } =>
+        isRecordObj(v) && v.success === true && isRecordObj(v.persona),
+    );
+  },
+
+  async generateFablePatch(prompt: string, includeCurrentContext = true): Promise<FablePatchGenerateResponse> {
+    const res = await fetch(`${BASE_URL}/fable-patch/generate`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, includeCurrentContext }),
+    });
+    return handleResponse(
+      res,
+      'Failed to generate AI Fable-Patch',
+      (v): v is FablePatchGenerateResponse => isRecordObj(v) && isRecordObj(v.patch) && isRecordObj(v.preview),
+    );
+  },
 };
