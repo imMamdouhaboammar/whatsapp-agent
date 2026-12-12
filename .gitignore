@@ -46,6 +46,9 @@ service-accounts.json
 
 # Databases & Runtime SQLite Persistence
 /data/
+data/
+.data/
+**/.data/
 *.db
 *.db-wal
 *.db-shm
@@ -163,9 +166,13 @@ Thumbs.db
 .fable/run-attestation.json
 .fable/reflex/
 .fable/incidents/
+.fable/anti-churn/
 .fable/watchdog-heartbeat.json
 .fable/state.json
+.antigravity/
 docs/session-learnings/
+docs/superpowers/
+whatsapp-agent-runtime-spec-*/
 
 # Zero-Slop & Environment Hygiene
 agent-kernel/env-vault/
