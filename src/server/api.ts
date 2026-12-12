@@ -32,7 +32,8 @@ import { registerTeamCoordinatorMemberRoutes } from './team-coordinator-member-r
 import { registerTeamCoordinatorMutationRoutes, type TeamCoordinatorMutationConfig } from './team-coordinator-mutation-routes';
 import { registerTeamCoordinatorMetadataRoutes } from './team-coordinator-metadata-routes';
 import type { CapabilityEngine } from '../agent/capabilities-api';
-import { registerMcpHttpRoute } from '../mcp/http-endpoint';
+import { createMcpHttpHandler, registerMcpHttpRoute, type McpHttpRouteDeps } from '../mcp/http-endpoint';
+import type { RuntimeReadMcpHandler } from './runtime-attach';
 import { registerTeamCoordinatorProjectRoutes, type TeamCoordinatorProjectRoutes } from './team-coordinator-project-routes';
 import { registerTeamCoordinatorRoutes, type TeamCoordinatorDigestRoutes } from './team-coordinator-routes';
 import { registerCeoExecutiveSettingsRoutes } from './team-coordinator-executive-routes';
@@ -75,6 +76,7 @@ function getEffectiveRequestOrigin(c: Context): string {
 export const SSE_KEEP_ALIVE_MS = 5000;
 
 export interface ApiDependencies {
+  registerRuntimeReadMcp?: (handler: RuntimeReadMcpHandler) => void;
   memoryStore: MemoryStore;
   whatsappClient?: WhatsAppSocketClient;
   /** WA-023: explicit profile state for capability reporting and disabled responses. */
@@ -1631,7 +1633,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   });
   registerFounderRoutes(app);
 
-  registerMcpHttpRoute(app, {
+  const mcpDeps: Omit<McpHttpRouteDeps, 'isAuthorized'> = {
     memoryStore: deps.memoryStore,
     whatsappClient: deps.whatsappClient,
     moderatorAgent: deps.moderatorAgent,
@@ -1658,8 +1660,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),
-    isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
-  });
+  };
+  registerMcpHttpRoute(app, { ...mcpDeps, isAuthorized: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c) });
+  // The attach credential grants only core owner reads. Existing read-only annotations
+  // also cover model calls, arbitrary SQL and administrative data; they are not grants.
+  deps.registerRuntimeReadMcp?.(createMcpHttpHandler({
+    ...mcpDeps,
+    readOnly: true,
+    allowedTools: new Set(['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory']),
+  }));
 
   return app;
 }

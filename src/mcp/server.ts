@@ -34,12 +34,16 @@ const READ_ONLY_TOOLS = new Set([
 
 export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery'> & {
   sendIntents?: SendIntentService;
+  /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
+  allowedTools?: ReadonlySet<string>;
 };
 
 const isReadOnlyTool = (name: string): boolean =>
   READ_ONLY_TOOLS.has(name) || extendedMcpToolMap.get(name)?.readOnly === true;
 
 export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
+  const permitsTool = (name: string) => (!deps.readOnly || isReadOnlyTool(name)) &&
+    (!deps.allowedTools || deps.allowedTools.has(name));
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
@@ -522,14 +526,20 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         })
       ]
     };
-    return deps.readOnly ? { tools: all.tools.filter((t) => isReadOnlyTool(t.name)) } : all;
+    return { tools: all.tools.filter((t) => permitsTool(t.name)) };
   });
 
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    if (deps.readOnly && !isReadOnlyTool(name)) {
-      return { isError: true, content: [{ type: 'text', text: `Tool ${name} is unavailable in read-only mode (MCP_WHATSAPP_CHANNEL=none).` }] };
+    if (!permitsTool(name)) {
+      return { isError: true, content: [{ type: 'text', text: `Tool ${name} is unavailable in read-only mode${deps.allowedTools ? '' : ' (MCP_WHATSAPP_CHANNEL=none)'}.` }] };
+    }
+    if (deps.allowedTools && (name === 'whatsapp_list_chats' || name === 'whatsapp_get_messages')) {
+      const limit = args?.limit;
+      if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)) {
+        return { isError: true, content: [{ type: 'text', text: 'limit must be an integer from 1 to 100' }] };
+      }
     }
 
     switch (name) {

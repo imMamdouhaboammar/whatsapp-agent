@@ -18,29 +18,33 @@ export interface McpHttpRouteDeps extends Omit<WhatsAppMcpServerDeps, 'whatsappC
   isAuthorized: (c: Context) => boolean | Promise<boolean>;
 }
 
-export function registerMcpHttpRoute(app: Hono, deps: McpHttpRouteDeps): void {
-  app.all('/mcp', async (c) => {
-    if (!(await deps.isAuthorized(c))) {
-      return c.json({ error: 'Unauthorized' }, 401);
-    }
-
+export function createMcpHttpHandler(deps: Omit<McpHttpRouteDeps, 'isAuthorized'>) {
+  return async (request: Request): Promise<Response> => {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
-
     const server = createWhatsAppMcpServer({
       ...deps,
       whatsappClient: deps.whatsappClient ?? FALLBACK_TRANSPORT,
     });
-
     await server.connect(transport);
     try {
-      return await transport.handleRequest(c.req.raw);
+      return await transport.handleRequest(request);
     } finally {
       await server.close().catch((err: unknown) => {
         console.warn('[MCP HTTP] server.close() failed:', err instanceof Error ? err.message : String(err));
       });
     }
+  };
+}
+
+export function registerMcpHttpRoute(app: Hono, deps: McpHttpRouteDeps): void {
+  const handle = createMcpHttpHandler(deps);
+  app.all('/mcp', async (c) => {
+    if (!(await deps.isAuthorized(c))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    return handle(c.req.raw);
   });
 }
