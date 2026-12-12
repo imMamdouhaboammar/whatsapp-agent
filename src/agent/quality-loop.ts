@@ -1,9 +1,10 @@
-import {Database} from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 import {resolveDataPath} from '../domain/data-dir';
 import {migrateOwnedDatabase} from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export interface EvaluationRecord {
  brandId:string;
@@ -19,8 +20,7 @@ export class QualityLoop {
  private db:Database;
  constructor({dbPath=resolveDataPath('agent-quality.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
-  this.db=new Database(dbPath);
-  this.db.run('PRAGMA journal_mode=WAL');
+  this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'agent.quality',[{version:1,name:'baseline',up:(db)=>{
    db.run('CREATE TABLE IF NOT EXISTS agent_evaluations(brand_id TEXT NOT NULL,scenario_id TEXT NOT NULL,intent TEXT NOT NULL,resolved INTEGER NOT NULL,supported INTEGER NOT NULL,missing_source TEXT,question_hash TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,scenario_id))');
    db.run('CREATE INDEX IF NOT EXISTS idx_evaluation_gaps ON agent_evaluations(brand_id,intent,missing_source)');

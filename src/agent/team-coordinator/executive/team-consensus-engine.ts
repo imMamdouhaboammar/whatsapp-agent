@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -7,6 +7,7 @@ import { isRecord } from '../../../domain/sqlite-values';
 import type { TaskClaimRecord } from '../../task-switch-engine';
 import type { CeoFollowUpThread, TeamRosterMember } from './ceo-settings';
 import { migrateOwnedDatabase } from '../../../persistence/sqlite/migrations';
+import { openDatabase } from '../../../persistence/sqlite/datastore';
 
 export type ProposalStatus = 'open' | 'consensus_reached' | 'escalated_to_ceo';
 
@@ -132,9 +133,7 @@ export class TeamConsensusEngine {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'executive.consensus', [{ version: 1, name: 'baseline', up: (db) => {
       db.run(`
         CREATE TABLE IF NOT EXISTS team_consensus_proposals (

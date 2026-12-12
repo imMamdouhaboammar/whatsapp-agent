@@ -1,9 +1,10 @@
-import {Database} from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import {createHash} from 'node:crypto';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
 import {resolveDataPath} from '../domain/data-dir';
 import {addColumnIfMissing,migrateOwnedDatabase} from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export interface FollowUpInput {
  brandId:string;contactId:string;reason:string;dueAt:number;sourceWorkflowId:string;consentRef?:string;templateRef?:string;
@@ -26,9 +27,7 @@ export class FollowUpStore {
  private db:Database;
  constructor({dbPath=resolveDataPath('agent-followups.sqlite')}:{dbPath?:string}={}) {
   if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
-  this.db=new Database(dbPath);
-  this.db.run('PRAGMA journal_mode = WAL');
-  this.db.run('PRAGMA busy_timeout = 5000');
+  this.db=openDatabase(dbPath);
   migrateOwnedDatabase(this.db,'followups',[{version:1,name:'baseline',up:(db)=>{
    db.run('CREATE TABLE IF NOT EXISTS engagement_triggers(trigger_id TEXT PRIMARY KEY,brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,reason TEXT NOT NULL,due_at INTEGER NOT NULL,source_workflow_id TEXT NOT NULL,consent_ref TEXT,template_ref TEXT,status TEXT NOT NULL,receipt_id TEXT,updated_at INTEGER NOT NULL,decision_reason TEXT)');
    addColumnIfMissing(db,'engagement_triggers','decision_reason','decision_reason TEXT');

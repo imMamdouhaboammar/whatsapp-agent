@@ -1,5 +1,5 @@
-import { Database } from 'bun:sqlite';
 import { migrateCoordinatorSchema } from './schema';
+import { openDatabase } from '../../persistence/sqlite/datastore';
 
 export type EvalLanguage = 'ar_eg' | 'ar_sa' | 'ar_msa' | 'en' | 'arabizi' | 'code_switch';
 export type EvalExpectedKind =
@@ -102,9 +102,8 @@ export function runSyntheticHandoffScenario(input: {
   projectId: string;
   now: number;
 }): SyntheticHandoffResult {
-  const db = new Database(':memory:');
+  const db = openDatabase(':memory:', { foreignKeys: true });
   try {
-    db.run('PRAGMA foreign_keys = ON;');
     migrateCoordinatorSchema(db);
     db.prepare('INSERT INTO tc_projects (workspace_id, project_id) VALUES (?, ?)').run(input.workspaceId, input.projectId);
 

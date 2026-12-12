@@ -1,5 +1,5 @@
 import { isRecord } from './sqlite-values';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
@@ -28,6 +28,7 @@ import type {
 } from './types';
 import { GROUP_POLICIES } from './types';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 const STATUS_RANK: Record<NonNullable<ChatMessage['status']>, number> = {
   pending: 0,
@@ -233,7 +234,7 @@ export class SqliteStore {
       }
     }
 
-    this.db = new Database(this.dbPath);
+    this.db = openDatabase(this.dbPath);
     try {
       this.init();
       this.sendLedger = new SendLedger(this.db);

@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
@@ -18,6 +18,7 @@ import {
   type SalesPlaybookConfig,
   type SalesStage
 } from './types';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 function safeParseSignals(raw: string): BuyingSignal[] {
   try {
@@ -93,9 +94,7 @@ export class SalesPipelineStore {
 
   constructor({ dbPath = resolveDataPath('sales-pipeline.sqlite') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'sales.pipeline', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
   }
 

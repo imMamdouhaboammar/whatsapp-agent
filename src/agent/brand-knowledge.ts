@@ -1,9 +1,10 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
@@ -87,10 +88,8 @@ export class BrandKnowledgeStore {
   constructor(options: {dbPath?: string; embed?: EmbeddingProvider} = {}) {
     const path = options.dbPath ?? resolveDataPath('brand-knowledge.sqlite');
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive:true});
-    this.db = new Database(path);
+    this.db = openDatabase(path);
     this.embed = options.embed;
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
     migrateOwnedDatabase(this.db, 'agent.brand_knowledge', [{ version: 1, name: 'baseline', up: (db) => {
       db.run('CREATE TABLE IF NOT EXISTS brand_sources (source_id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, type TEXT NOT NULL, locator TEXT NOT NULL, authority TEXT NOT NULL, locale TEXT, retired INTEGER NOT NULL DEFAULT 0, UNIQUE(brand_id,type,locator))');
       db.run('CREATE TABLE IF NOT EXISTS brand_source_versions (version_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, hash TEXT NOT NULL, current INTEGER NOT NULL, last_checked INTEGER NOT NULL, FOREIGN KEY(source_id) REFERENCES brand_sources(source_id))');
