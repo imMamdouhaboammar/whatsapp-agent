@@ -5,6 +5,9 @@ changelog-site/node_modules/
 package-lock.json
 yarn.lock
 pnpm-lock.yaml
+.pnpm-store/
+.yarn/
+.bun/
 
 # Build Outputs & Bundles
 dist/
@@ -43,6 +46,12 @@ service-account*.json
 service-accounts.json
 *.token
 *.jwt
+.netrc
+.npmrc
+.pypirc
+*.kdbx
+*.ovpn
+*.enc
 
 # Databases & Runtime SQLite Persistence
 /data/
@@ -112,6 +121,13 @@ test-results/
 playwright-report/
 blob-report/
 ui/tests/artifacts/
+core
+core.*
+vgcore.*
+*.cpuprofile
+*.heapsnapshot
+*.dmp
+*.crash
 
 # Operating System & Editors
 .DS_Store
@@ -207,6 +223,8 @@ scratch/
 local/
 *.local
 *.local.*
+.history/
+Icon?
 dumps/
 backups/
 *.backup
@@ -216,4 +234,5 @@ private/
 *.private.*
 *.har
 *.pcap
+*.pcapng
 *.trace
