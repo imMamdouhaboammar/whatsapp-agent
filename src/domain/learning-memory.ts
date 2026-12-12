@@ -1,5 +1,5 @@
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { SqliteStore } from './db';
@@ -24,6 +24,35 @@ function dedupeScrubbedList(items: string[]): string[] {
 }
 
 export { scrubCredentials };
+
+const MAX_FAILURE_LOGS = 50;
+const PROTECTED_RULE_PATTERN = /\p{Nd}|["'“”‘’«»‹›]/u;
+
+/** A rule that names a number or a quoted name is owner policy that compaction never rewords. */
+export function isProtectedRule(rule: string): boolean {
+  return PROTECTED_RULE_PATTERN.test(rule);
+}
+
+export interface CompactionProposal {
+  id: string;
+  createdAt: number;
+  originalRules: string[];
+  proposedRules: string[];
+  droppedRules: string[];
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isCompactionProposal(value: unknown): value is CompactionProposal {
+  return typeof value === 'object' && value !== null
+    && 'id' in value && typeof value.id === 'string'
+    && 'createdAt' in value && typeof value.createdAt === 'number'
+    && 'originalRules' in value && isStringArray(value.originalRules)
+    && 'proposedRules' in value && isStringArray(value.proposedRules)
+    && 'droppedRules' in value && isStringArray(value.droppedRules);
+}
 
 export interface FailureLogEntry {
   timestamp: string;
@@ -83,6 +112,8 @@ export class DualMemoryManager {
   private storageDir: string;
   private workbookPath: string;
   private notebookPath: string;
+  private compactionProposalPath: string;
+  private pendingCompaction?: CompactionProposal;
   private persistenceStore?: LearningPersistenceStore;
   private sqliteStore?: SqliteStore;
   private persistSqlite: boolean;
@@ -117,8 +148,10 @@ export class DualMemoryManager {
 
     this.workbookPath = join(this.storageDir, 'workbook.md');
     this.notebookPath = join(this.storageDir, 'notebook.md');
+    this.compactionProposalPath = join(this.storageDir, 'compaction-proposal.json');
 
     this.ensureInitialized();
+    this.pendingCompaction = this.loadCompactionProposal();
     this.syncHarnessFromWorkbook();
   }
 
@@ -273,6 +306,8 @@ export class DualMemoryManager {
       }
     }
 
+    this.clearCompactionProposal();
+
     if (this.sqliteStore) {
       this.sqliteStore.clearAllLearning();
     }
@@ -401,7 +436,7 @@ export class DualMemoryManager {
       rootCause: scrubCredentials(entry.rootCause),
       correctiveAction: scrubCredentials(entry.correctiveAction)
     };
-    this.workbookCache.failureLogs.push(sanitized);
+    this.workbookCache.failureLogs = [...this.workbookCache.failureLogs, sanitized].slice(-MAX_FAILURE_LOGS);
     this.persistWorkbook();
   }
 
@@ -412,6 +447,59 @@ export class DualMemoryManager {
     
     this.workbookCache.enforcedRules = cleanedRules;
     this.persistWorkbook();
+  }
+
+  /**
+   * Stores a distilled rule set for the owner to approve. `originalRules` is the rule set the
+   * model saw; protected rules from it are kept byte-for-byte and the workbook is not touched.
+   */
+  proposeCompaction(originalRules: string[], distilledRules: string[]): CompactionProposal | undefined {
+    const protectedRules = originalRules.filter(isProtectedRule);
+    const kept = new Set(protectedRules);
+    const proposedRules = [...protectedRules, ...dedupeScrubbedList(distilledRules).filter((rule) => !kept.has(rule))];
+    for (const rule of proposedRules) kept.add(rule);
+    const droppedRules = originalRules.filter((rule) => !kept.has(rule));
+    if (droppedRules.length === 0) return undefined;
+
+    const proposal: CompactionProposal = {
+      id: `cmp_${randomUUID()}`,
+      createdAt: Date.now(),
+      originalRules: [...originalRules],
+      proposedRules,
+      droppedRules
+    };
+    this.atomicMirrorWrite(this.compactionProposalPath, JSON.stringify(proposal, null, 2));
+    this.pendingCompaction = proposal;
+    return structuredClone(proposal);
+  }
+
+  getPendingCompaction(): CompactionProposal | undefined {
+    return this.pendingCompaction && structuredClone(this.pendingCompaction);
+  }
+
+  clearCompactionProposal(): void {
+    this.pendingCompaction = undefined;
+    rmSync(this.compactionProposalPath, { force: true });
+  }
+
+  private loadCompactionProposal(): CompactionProposal | undefined {
+    let raw: string;
+    try {
+      raw = readFileSync(this.compactionProposalPath, 'utf-8');
+    } catch (err: unknown) {
+      if (errorCode(err) !== 'ENOENT') {
+        logEvent('warn', 'learning_compaction_proposal_unreadable', { error: describeErrorDetail(err) });
+      }
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (isCompactionProposal(parsed)) return parsed;
+    } catch {
+      // Reported below with the shape failure.
+    }
+    logEvent('warn', 'learning_compaction_proposal_invalid', {});
+    return undefined;
   }
 
   /**
@@ -482,13 +570,10 @@ export class DualMemoryManager {
   // --- Context Compaction Guard ---
 
   needsCompaction(): boolean {
-    if (this.workbookCache.enforcedRules.length > this.maxRulesThreshold) {
-      return true;
-    }
-    const totalChars = JSON.stringify(this.workbookCache).length;
+    const rules = this.workbookCache.enforcedRules;
+    if (rules.length > this.maxRulesThreshold) return true;
     // Approximating 1 token ~= 4 chars
-    const approxTokens = Math.ceil(totalChars / 4);
-    return approxTokens > this.maxTokensThreshold;
+    return Math.ceil(JSON.stringify(rules).length / 4) > this.maxTokensThreshold;
   }
 
   // --- Prompt Injection Helpers ---

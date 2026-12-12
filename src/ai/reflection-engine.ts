@@ -2,7 +2,7 @@ import { isRecord } from './response-validation';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 
 import type { GeminiClient } from './gemini-client';
-import type { DualMemoryManager, FailureLogEntry } from '../domain/learning-memory';
+import { isProtectedRule, type CompactionProposal, type DualMemoryManager, type FailureLogEntry } from '../domain/learning-memory';
 import type { ChatMessage } from '../domain/types';
 import { executeWithModelFallback, resolveModelChain } from './model-fallback';
 import type { RsiCycleOrchestrator } from './rsi-loop';
@@ -37,8 +37,9 @@ export interface ReflectionResult {
   factsAdded: number;
   conversationalSignalsDetected?: number;
   summary: string;
-  compacted?: boolean;
 }
+
+export type CompactionResolution = { status: 'applied' | 'rejected' | 'stale' | 'blocked' | 'not_found' };
 
 const REFLECTION_SYSTEM_INSTRUCTION = `You are the Lead SRE, Systems Architect, and Autonomous Cognition Evaluator for a production WhatsApp conversational AI.
 Your purpose is continuous post-conversation learning, recursive prompt error auditing, and context distillation.
@@ -72,6 +73,10 @@ YOUR EVALUATION OBJECTIVES:
    - Respond ONLY with valid JSON conforming to the requested schema.
    - Never output credentials, passwords, or tokens.
 `;
+
+function sameRules(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((rule, i) => rule === b[i]);
+}
 
 function isBoundedString(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -348,12 +353,6 @@ Analyze this data and return your evaluation strictly in the following JSON stru
       }
     }
 
-    // 7. Context Protection & Distillation Check
-    let compacted = false;
-    if (this.memoryManager.needsCompaction()) {
-      compacted = await this.performCompaction();
-    }
-
     return {
       selfCorrectionsDetected,
       rulesAdded,
@@ -363,22 +362,25 @@ Analyze this data and return your evaluation strictly in the following JSON stru
       conversationalSignalsDetected: conversationalSignals.length,
       summary: typeof parsed.threadSemanticSummary === 'string' && parsed.threadSemanticSummary
         ? parsed.threadSemanticSummary
-        : `Reflected on ${messages.length} messages`,
-      compacted
+        : `Reflected on ${messages.length} messages`
     };
   }
 
   /**
-   * Performs an LLM-driven distillation to compress overgrown workbook rules.
+   * Asks the model to merge redundant rules and stores the result as a proposal for the owner.
+   * Rules that carry numbers or quoted names never reach the model and survive verbatim.
    */
-  async performCompaction(): Promise<boolean> {
-    const wb = this.memoryManager.getWorkbook();
-    if (wb.enforcedRules.length <= 5) return false;
+  async performCompaction(): Promise<CompactionProposal | undefined> {
+    const rules = this.memoryManager.getWorkbook().enforcedRules;
+    const pending = this.memoryManager.getPendingCompaction();
+    if (pending && sameRules(pending.originalRules, rules)) return pending;
+    const mergeable = rules.filter((rule) => !isProtectedRule(rule));
+    if (rules.length <= 5 || mergeable.length < 2) return undefined;
 
-    const prompt = `The following list of execution rules has grown and needs high-density distillation to preserve context budget and latency:
-${wb.enforcedRules.map((r, i) => `${i + 1}. ${r}`).join('\n')}
+    const prompt = `The following execution rules have grown and some repeat each other:
+${mergeable.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 
-Synthesize these rules into a lean, non-redundant set of maximum 5-8 bulletproof execution guardrails.
+Merge rules that say the same thing. Keep every distinct instruction; never drop a rule because it seems minor.
 Rules must remain strict imperatives (starting with ALWAYS or NEVER).
 Return JSON:
 {
@@ -395,29 +397,52 @@ Return JSON:
           responseMimeType: 'application/json'
         }
       );
-      const parsed = JSON.parse(response.text);
-      if (Array.isArray(parsed.distilledRules) && parsed.distilledRules.length > 0) {
-        if (this.rsiOrchestrator) {
-          const cycle = this.rsiOrchestrator.runCycle({
-            brandId: this.brandId,
-            candidates: [{
-              id: `rsi_compact_${Date.now()}`,
-              kind: 'compact_rules',
-              payload: parsed.distilledRules,
-              summary: `Distill ${wb.enforcedRules.length} rules to ${parsed.distilledRules.length}`,
-              sourceIntent: 'compaction',
-              requiresHumanAuthorization: false,
-              authorizedByHuman: true
-            }]
-          });
-          return cycle.promoted;
-        }
-        this.memoryManager.compactWorkbook(parsed.distilledRules);
-        return true;
-      }
+      const parsed: unknown = JSON.parse(response.text);
+      if (!isRecord(parsed) || !Array.isArray(parsed.distilledRules)) return undefined;
+      const distilled = parsed.distilledRules
+        .filter((rule: unknown): rule is string => isBoundedString(rule, 500) && !isPoisonedMemoryCandidate(rule));
+      if (distilled.length === 0) return undefined;
+      return this.memoryManager.proposeCompaction(rules, distilled);
     } catch (err: unknown) {
       logEvent('warn', 'reflection_compaction_failed', { error: describeErrorDetail(err) });
+      return undefined;
     }
-    return false;
+  }
+
+  /**
+   * Applies or discards the pending compaction proposal. Only an owner decision reaches here,
+   * so an approval is the one path that records the change as human-authorized.
+   */
+  resolveCompaction(proposalId: string, decision: 'approve' | 'reject'): CompactionResolution {
+    const proposal = this.memoryManager.getPendingCompaction();
+    if (proposal?.id !== proposalId) return { status: 'not_found' };
+    if (decision === 'reject') {
+      this.memoryManager.clearCompactionProposal();
+      return { status: 'rejected' };
+    }
+    if (!sameRules(proposal.originalRules, this.memoryManager.getWorkbook().enforcedRules)) {
+      this.memoryManager.clearCompactionProposal();
+      return { status: 'stale' };
+    }
+
+    let promoted = true;
+    if (this.rsiOrchestrator) {
+      promoted = this.rsiOrchestrator.runCycle({
+        brandId: this.brandId,
+        candidates: [{
+          id: proposal.id,
+          kind: 'compact_rules',
+          payload: proposal.proposedRules,
+          summary: `Owner-approved compaction of ${proposal.originalRules.length} rules to ${proposal.proposedRules.length}`,
+          sourceIntent: 'owner_approved_compaction',
+          requiresHumanAuthorization: true,
+          authorizedByHuman: true
+        }]
+      }).promoted;
+    } else {
+      this.memoryManager.compactWorkbook(proposal.proposedRules);
+    }
+    this.memoryManager.clearCompactionProposal();
+    return { status: promoted ? 'applied' : 'blocked' };
   }
 }
