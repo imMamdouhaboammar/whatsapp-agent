@@ -146,9 +146,16 @@ export interface GeminiToolLoopOptions {
   maxIterations?: number;
   dryRun?: boolean;
   brandId?: string;
+  /**
+   * #316: when set, a final answer this rejects is asked for again once, in JSON mode and
+   * without tools, so the caller gets its structured contract instead of free text.
+   */
+  acceptFinalText?: (text: string) => boolean;
 }
 
 const DEFAULT_MAX_TOOL_HOPS = 5;
+const FINAL_FORMAT_CORRECTION =
+  'That answer was not in the required format. Reply again with only the JSON object described in the instructions above.';
 
 /**
  * Executes a multi-step Gemini function-calling loop against external MCP tools,
@@ -189,13 +196,14 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
     const calls = response.functionCalls ?? [];
 
     if (calls.length === 0) {
-      return {
-        status: 'completed',
-        text: response.text,
-        activeModel,
-        iterations,
-        toolTrace
-      };
+      if (!options.acceptFinalText || options.acceptFinalText(response.text)) {
+        return { status: 'completed', text: response.text, activeModel, iterations, toolTrace };
+      }
+      conversation.push(
+        { role: 'model', parts: [{ text: response.text }] },
+        { role: 'user', parts: [{ text: FINAL_FORMAT_CORRECTION }] }
+      );
+      break;
     }
 
     conversation.push({
@@ -328,13 +336,14 @@ export async function executeGeminiToolLoop(options: GeminiToolLoopOptions): Pro
     });
   }
 
-  // Max tool hops reached: synthesize a final response without tools.
+  // Max tool hops reached, or the final answer was rejected: synthesize one without tools.
   const finalRes = await executeWithModelFallback(
     modelChain,
     (model) =>
       options.gemini.generateContent(conversation, {
         ...options.generateOptions,
-        model
+        model,
+        ...(options.acceptFinalText ? { responseMimeType: 'application/json' } : {})
       }),
     { preferredModel: preferred, provider: 'gemini', lane: 'interactive' }
   );
