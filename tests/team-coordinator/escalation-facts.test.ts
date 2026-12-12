@@ -32,7 +32,7 @@ function setup(options: { executionMode?: 'direct' | 'approval'; workHours?: [nu
   const sent: Array<{ chatId: string; text: string }> = [];
   const autopilot = new FollowUpAutopilot({
     store,
-    memoryStore: { saveDraft: () => {} },
+    memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const },
     sendDirectMessage: async (chatId, text) => {
       if (options.employeeTransportDown && chatId === EMPLOYEE) { attempts++; throw new Error('socket down'); }
       sent.push({ chatId, text });
@@ -62,7 +62,7 @@ function employeeReply(text: string, at: number): ChatMessage {
 async function reply(f: ReturnType<typeof setup>, at: number, classified: Record<string, unknown>) {
   const handler = new CeoCommandHandler({
     store: f.store,
-    memoryStore: { getMessages: () => [], saveDraft: () => {}, getChat: () => undefined, saveChat: () => {} },
+    memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const, getChat: () => undefined, saveChat: () => {} },
     geminiClient: { generateContent: async () => ({ text: JSON.stringify(classified) }) },
     sendDirectMessage: async () => {},
     publishSse: () => {},
