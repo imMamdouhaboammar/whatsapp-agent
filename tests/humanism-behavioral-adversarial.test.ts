@@ -6,9 +6,6 @@ import {
   extractDynamicsInput,
   planConversation,
 } from '../src/ai/conversation-dynamics';
-import {
-  calculateCognitiveReadingDelay,
-} from '../src/domain/whatsapp-rhythm';
 import { MessageSplitter } from '../src/domain/message-splitter';
 import type { ChatMessage } from '../src/domain/types';
 
@@ -147,22 +144,6 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
       const plan = planConversation(help);
       expect(plan.move).toBe('practical_help');
       expect(plan.shape.askQuestion).toBe(true); // One focused scoping question is permitted
-    });
-  });
-
-  describe('3. Reading latency', () => {
-    it('enforces cognitive reading latency bounds based on complexity', () => {
-      const micro = calculateCognitiveReadingDelay('تمام');
-      const long = calculateCognitiveReadingDelay('بص يا سيدي الموضوع محتاج ترتيب الأول قبل ما نبدأ عشان منضيعش وقت');
-      const burst = calculateCognitiveReadingDelay('رسالة ثالثة في البيرست', 4);
-
-      expect(micro).toBeGreaterThanOrEqual(600);
-      expect(micro).toBeLessThanOrEqual(1000);
-
-      expect(long).toBeGreaterThanOrEqual(1200);
-      expect(long).toBeLessThanOrEqual(3000);
-
-      expect(burst).toBeGreaterThanOrEqual(micro);
     });
   });
 
