@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 44899,
+      "toolListJsonBytes": 45121,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -133,7 +133,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 59,
-      "toolListJsonBytes": 20923,
+      "toolListJsonBytes": 21145,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -220,7 +220,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 45532,
+      "toolListJsonBytes": 45754,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -348,7 +348,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 45532,
+      "toolListJsonBytes": 45754,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -474,7 +474,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 44899,
+      "toolListJsonBytes": 45121,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -599,7 +599,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 44899,
+      "toolListJsonBytes": 45121,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -2876,6 +2876,14 @@
             "depth": {
               "type": "number",
               "description": "Traversal depth (1-3)"
+            },
+            "asOf": {
+              "type": "number",
+              "description": "Optional effective-time Unix timestamp in milliseconds"
+            },
+            "knownAt": {
+              "type": "number",
+              "description": "Optional transaction-time cutoff in Unix milliseconds; omit for current knowledge"
             }
           },
           "required": [
