@@ -772,6 +772,8 @@ export class CeoExecutiveSettingsStore {
           updated_at = excluded.updated_at
       `)
       .run(input.chatId, input.employeeName ?? null, input.taskSummary, input.ceoChatId, defaultNextNudge, crypto.randomUUID(), input.startedAt ?? now, now);
+    // #295: a new task ends the waits reported on the one before.
+    this.closeMediationWaits(input.chatId, now);
     const saved = this.getFollowUpThread(input.chatId);
     if (!saved) throw new Error('Failed to persist follow-up thread');
     return saved;
@@ -1039,6 +1041,17 @@ export class CeoExecutiveSettingsStore {
     } else {
       this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND closed_at IS NULL').run(now, threadChatId);
     }
+  }
+
+  /** #295: ends one wait, by its row. */
+  closeMediationWait(id: number, now: number): void {
+    this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE id = ? AND closed_at IS NULL').run(now, id);
+  }
+
+  /** #295: ends an employee's open waits on everyone but this colleague. */
+  closeOtherMediationWaits(threadChatId: string, peer: MediationPeer, now: number): void {
+    this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND peer_key <> ? AND closed_at IS NULL')
+      .run(now, threadChatId, mediationPeerKey(peer));
   }
 
   /** #295: open waits whose time has passed and that no later decision on the same wait replaced. */

@@ -9,7 +9,7 @@ import { decideWhen, type WhenDecision } from './mediation-timing';
 
 export interface ConflictMediatorDeps extends ExecutiveDraftDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraft'>;
+  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraft'> & Partial<Pick<MemoryStore, 'getMessage'>>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
   /** #254: logicalId names the message, so a retry of the same mediation is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
@@ -45,6 +45,9 @@ function parseAnalysis(raw: string): MediationAnalysis | null {
 }
 
 export class ConflictMediator {
+  /** #295: waits being mediated right now, so a resumed wait and a live message never both escalate. */
+  private readonly inFlight = new Set<string>();
+
   constructor(private readonly deps: ConflictMediatorDeps) {}
 
   private decideWhen(
@@ -82,11 +85,29 @@ export class ConflictMediator {
     // A loose name or role match can land on the employee who is waiting; they never wait on themselves.
     const peer = match?.chatId === input.thread.chatId ? undefined : match;
     const peerRef: MediationPeer = { chatId: peer?.chatId ?? null, name: input.peerNameOrRole };
+    const flightKey = `${input.thread.chatId}|${peerRef.chatId ?? `name:${peerRef.name.trim().toLowerCase()}`}`;
+    if (this.inFlight.has(flightKey)) return null;
+    this.inFlight.add(flightKey);
+    try {
+      return await this.mediateWith(input, logicalBase, peer, peerRef);
+    } finally {
+      this.inFlight.delete(flightKey);
+    }
+  }
+
+  private async mediateWith(
+    input: { thread: CeoFollowUpThread; employeeMessageText: string; peerNameOrRole: string; sourceMessageId: string },
+    logicalBase: string,
+    peer: TeamRosterMember | undefined,
+    peerRef: MediationPeer,
+  ): Promise<TeamConflict | null> {
     const peerMsgs = peer ? this.deps.memoryStore.getMessages(peer.chatId, 12) : [];
     const peerThread = peer ? this.deps.store.getFollowUpThread(peer.chatId) : undefined;
 
     // #295: rules decide first whether to step in now, and the decision is recorded either way.
     const now = this.deps.now?.() ?? Date.now();
+    // Naming another colleague ends the waits on the earlier ones.
+    this.deps.store.closeOtherMediationWaits(input.thread.chatId, peerRef, now);
     const when = this.decideWhen(input.thread, peer, peerRef, peerThread, now);
     const record = (conflictId: string | null) => {
       this.deps.store.recordMediationDecision({
@@ -210,17 +231,25 @@ export class ConflictMediator {
     let resumed = 0;
     for (const wait of this.deps.store.listDueMediationWaits(now)) {
       const thread = this.deps.store.getFollowUpThread(wait.threadChatId);
-      if (thread?.status !== 'active' || thread.state !== 'blocked') {
-        this.deps.store.closeMediationWaits(wait.threadChatId, now);
+      // A wait from an earlier task, or one the employee is no longer blocked on, is over.
+      if (thread?.status !== 'active' || thread.state !== 'blocked' || wait.createdAt < thread.createdAt) {
+        this.deps.store.closeMediationWait(wait.id, now);
         continue;
       }
-      const source = this.deps.memoryStore.getMessages(thread.chatId, 50).find((message) => message.id === wait.sourceMessageId);
-      await this.mediate({
-        thread,
-        employeeMessageText: source?.text ?? '',
-        peerNameOrRole: wait.peerName,
-        sourceMessageId: `${wait.sourceMessageId}:after-wait:${wait.id}`,
-      });
+      try {
+        const source = this.deps.memoryStore.getMessage?.(thread.chatId, wait.sourceMessageId);
+        await this.mediate({
+          thread,
+          employeeMessageText: source?.text ?? '',
+          peerNameOrRole: wait.peerName,
+          sourceMessageId: `${wait.sourceMessageId}:after-wait:${wait.id}`,
+        });
+      } catch (err) {
+        logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
+      } finally {
+        // The run recorded its own decision (a new wait or a conflict), so this one is done either way.
+        this.deps.store.closeMediationWait(wait.id, now);
+      }
       resumed++;
     }
     return resumed;
