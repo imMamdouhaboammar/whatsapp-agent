@@ -381,7 +381,7 @@ export async function createFableWhatsAppAgent(options: {
             // 1. Send out-of-band immediate reaction if suggested
             if (result.decision.suggestedReaction) {
               try {
-                await whatsappClient?.sendReaction(fusedMsg.chatId, fusedMsg.id, result.decision.suggestedReaction);
+                await sendChatReaction(fusedMsg.chatId, fusedMsg.id, result.decision.suggestedReaction);
                 memoryStore.addReaction(fusedMsg.chatId, fusedMsg.id, result.decision.suggestedReaction);
                 sse.broadcast('message_reaction', {
                   chatId: fusedMsg.chatId,
@@ -397,7 +397,7 @@ export async function createFableWhatsAppAgent(options: {
             const sendIntents = deferredServices.sendIntents;
             if (!sendIntents) throw new Error('SendIntentService not initialized');
             const replyText = result.decision.replyText ?? '';
-            if (result.decision.sendAsVoiceNote && transportMode === 'baileys') {
+            if (result.decision.sendAsVoiceNote && voiceTransportReady) {
               const voiceResult = await sendIntents.sendVoice({
                 sourceKind: 'autopilot',
                 sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:voice`,
@@ -691,6 +691,21 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
 
+  // Meta's 24-hour service window opens with the customer's latest inbound message.
+  const lastInboundAtMs = (chatId: string): number => memoryStore.getMessages(chatId, 100)
+    .filter(message => !message.isFromMe)
+    .reduce((latest, message) => Math.max(latest, message.timestamp), 0);
+  // #259: both transports can send voice replies and reactions.
+  const voiceTransportReady = metaClient !== undefined || (transportMode === 'baileys' && whatsappClient !== undefined);
+  const sendChatReaction = async (chatId: string, messageId: string, emoji: string): Promise<void> => {
+    if (metaClient) {
+      await metaClient.sendReaction({ to: chatId, messageId, emoji, lastInboundAtMs: lastInboundAtMs(chatId) });
+      return;
+    }
+    if (!whatsappClient) throw new Error('No WhatsApp transport is enabled in this runtime profile');
+    await whatsappClient.sendReaction(chatId, messageId, emoji);
+  };
+
   // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
   // A scheduled trigger, including its original consent reference, never proves eligibility.
   const verifyProactiveTemplateAuthorization = async (
@@ -759,21 +774,25 @@ export async function createFableWhatsAppAgent(options: {
         if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
         return whatsappClient.sendMessage(chatId, text, sendOptions);
       }
-      const lastInboundAtMs = memoryStore.getMessages(chatId, 100)
-        .filter(message => !message.isFromMe)
-        .reduce((latest, message) => Math.max(latest, message.timestamp), 0);
-      return metaClient.sendText({ to: chatId, text, lastInboundAtMs });
+      return metaClient.sendText({ to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
-    prepareVoice: transportMode === 'baileys' && voiceSynthesizer
+    prepareVoice: voiceSynthesizer && voiceTransportReady
       ? (text, chatId) => voiceSynthesizer.synthesizeVoice(text, selectVoiceProfile(moderatorAgent.getPersona(), chatId))
       : undefined,
-    sendVoice: transportMode === 'baileys' && voiceSynthesizer && whatsappClient
-      ? (chatId, audio, sendOptions) => whatsappClient.sendVoiceNote(chatId, audio, {
-        replyToMessageId: sendOptions?.replyToMessageId
-      })
+    sendVoice: voiceSynthesizer && voiceTransportReady
+      ? (chatId, audio, sendOptions) => {
+        // #259: Meta Cloud uploads the synthesized OGG/Opus and sends it by media ID.
+        if (metaClient) {
+          return metaClient.sendVoiceNote({
+            to: chatId, audio, replyToMessageId: sendOptions?.replyToMessageId, lastInboundAtMs: lastInboundAtMs(chatId)
+          });
+        }
+        if (!whatsappClient) throw new Error('Baileys transport is not enabled in this runtime profile');
+        return whatsappClient.sendVoiceNote(chatId, audio, { replyToMessageId: sendOptions?.replyToMessageId });
+      }
       : undefined,
     publish: (event, data) => sse.broadcast(event, data)
   });
@@ -921,6 +940,7 @@ export async function createFableWhatsAppAgent(options: {
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
+    sendReaction: sendChatReaction,
     moderatorAgent,
     sendIntents,
     diagnostics,
