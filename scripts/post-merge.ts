@@ -22,8 +22,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+function errorCode(error: unknown): unknown {
+  return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+}
 
 export type PRType = 'fix' | 'feat' | 'refactor' | 'perf' | 'docs' | 'chore' | 'test' | 'ci' | 'security';
 export type RiskLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
@@ -356,9 +360,7 @@ export function auditFailureLessons(
 
   let existingFiles: string[] = [];
   try {
-    if (existsSync(lessonsDir)) {
-      existingFiles = readdirSync(lessonsDir).filter((file) => /^\d{3}-.*\.md$/.test(file));
-    }
+    existingFiles = readdirSync(lessonsDir).filter((file) => /^\d{3}-.*\.md$/.test(file));
   } catch {
     existingFiles = [];
   }
@@ -496,13 +498,11 @@ export function auditRepositoryHygiene(pr: MergedPullRequest, rootPath: string):
   // 1. AGENTS.md Budget Audit (FL-054)
   const agentsMdPath = join(rootPath, 'AGENTS.md');
   let agentsBytes = 0;
-  if (existsSync(agentsMdPath)) {
-    try {
-      const content = readFileSync(agentsMdPath);
-      agentsBytes = content.byteLength;
-    } catch {
-      agentsBytes = 0;
-    }
+  try {
+    const content = readFileSync(agentsMdPath);
+    agentsBytes = content.byteLength;
+  } catch {
+    agentsBytes = 0;
   }
 
   const maxBytes = 24000;
@@ -525,24 +525,24 @@ export function auditRepositoryHygiene(pr: MergedPullRequest, rootPath: string):
   let totalFiles = 0;
   const missingIndexedFiles: string[] = [];
 
-  if (existsSync(lessonsDir)) {
+  try {
     const lessonFiles = readdirSync(lessonsDir).filter((file) => /^\d{3}-.*\.md$/.test(file));
     totalFiles = lessonFiles.length;
 
-    if (existsSync(indexFilePath)) {
-      try {
-        const indexContent = readFileSync(indexFilePath, 'utf8');
-        for (const file of lessonFiles) {
-          if (indexContent.includes(file)) {
-            totalIndexed++;
-          } else {
-            missingIndexedFiles.push(file);
-          }
+    try {
+      const indexContent = readFileSync(indexFilePath, 'utf8');
+      for (const file of lessonFiles) {
+        if (indexContent.includes(file)) {
+          totalIndexed++;
+        } else {
+          missingIndexedFiles.push(file);
         }
-      } catch {
-        // Ignore read errors
       }
+    } catch {
+      // Ignore read errors
     }
+  } catch {
+    // failure-lessons dir doesn't exist
   }
 
   const lessonsIndex: LessonsIndexAudit = {
@@ -556,16 +556,16 @@ export function auditRepositoryHygiene(pr: MergedPullRequest, rootPath: string):
   const sqliteMigrationErrors: string[] = [];
   const migrationsFilePath = join(rootPath, 'src/persistence/sqlite/migrations.ts');
 
-  if (existsSync(migrationsFilePath)) {
-    try {
-      const migrationsCode = readFileSync(migrationsFilePath, 'utf8');
-      if (!migrationsCode.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) {
-        sqliteMigrationErrors.push('src/persistence/sqlite/migrations.ts lacks canonical schema_migrations table definition');
-      }
-      if (!migrationsCode.includes('migration.version !== index + 1')) {
-        sqliteMigrationErrors.push('src/persistence/sqlite/migrations.ts lacks strict consecutive monotonic validation');
-      }
-    } catch (err) {
+  try {
+    const migrationsCode = readFileSync(migrationsFilePath, 'utf8');
+    if (!migrationsCode.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) {
+      sqliteMigrationErrors.push('src/persistence/sqlite/migrations.ts lacks canonical schema_migrations table definition');
+    }
+    if (!migrationsCode.includes('migration.version !== index + 1')) {
+      sqliteMigrationErrors.push('src/persistence/sqlite/migrations.ts lacks strict consecutive monotonic validation');
+    }
+  } catch (err: unknown) {
+    if (errorCode(err) !== 'ENOENT') {
       sqliteMigrationErrors.push(`Failed reading migrations file: ${String(err)}`);
     }
   }
@@ -729,7 +729,7 @@ export function resolveMergedPullRequest(options: PostMergeOptions = {}): Merged
 
   // 1. Check if event path provided or in process.env
   const eventPath = options.eventPath || process.env.GITHUB_EVENT_PATH;
-  if (eventPath && existsSync(eventPath)) {
+  if (eventPath) {
     try {
       const eventJson = JSON.parse(readFileSync(eventPath, 'utf8'));
 
@@ -903,41 +903,48 @@ export async function runPostMerge(options: PostMergeOptions = {}): Promise<Post
 
   // 5. Output to GITHUB_STEP_SUMMARY if available
   const stepSummaryPath = process.env.GITHUB_STEP_SUMMARY;
-  if (stepSummaryPath && existsSync(stepSummaryPath)) {
+  if (stepSummaryPath) {
     try {
       appendFileSync(stepSummaryPath, `\n\n${summaryMarkdown}\n`, 'utf8');
       console.log('[post-merge] ✅ Appended report to GITHUB_STEP_SUMMARY.');
-    } catch (err) {
-      console.warn(`[post-merge] Warning: failed appending to GITHUB_STEP_SUMMARY: ${String(err)}`);
+    } catch (err: unknown) {
+      if (errorCode(err) !== 'ENOENT') {
+        console.warn(`[post-merge] Warning: failed appending to GITHUB_STEP_SUMMARY: ${String(err)}`);
+      }
     }
   }
 
-  // 6. Optional: Post PR comment via GitHub REST API
+  // 6. Optional: Post PR comment via GitHub CLI
   if (
     options.postComment &&
     !options.dryRun &&
-    process.env.GITHUB_TOKEN &&
+    (process.env.GITHUB_TOKEN || process.env.GH_TOKEN) &&
     process.env.GITHUB_REPOSITORY &&
     pr.number > 0
   ) {
     try {
-      const url = `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/issues/${pr.number}/comments`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'whatsapp-agent-post-merge-guardian',
-        },
-        body: JSON.stringify({ body: summaryMarkdown }),
-      });
-      if (response.ok) {
-        console.log(`[post-merge] 💬 Successfully posted report comment to PR #${pr.number}.`);
-      } else {
-        console.warn(`[post-merge] Warning: failed posting PR comment (HTTP ${response.status}).`);
-      }
+      execFileSync(
+        'gh',
+        [
+          'pr',
+          'comment',
+          String(pr.number),
+          '--repo',
+          process.env.GITHUB_REPOSITORY,
+          '--body',
+          summaryMarkdown,
+        ],
+        {
+          env: {
+            ...process.env,
+            GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
+          },
+          stdio: 'pipe',
+        }
+      );
+      console.log(`[post-merge] 💬 Successfully posted report comment to PR #${pr.number} via gh CLI.`);
     } catch (err) {
-      console.warn(`[post-merge] Warning: failed posting PR comment: ${String(err)}`);
+      console.warn(`[post-merge] Warning: failed posting PR comment via gh CLI: ${String(err)}`);
     }
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -376,8 +376,7 @@ describe('Post-Merge Guardian & Repository Audit Engine', () => {
     });
 
     it('executes runPostMerge cleanly in dry-run mode with simulated GITHUB_EVENT_PATH', async () => {
-      const testTempDir = join(tmpdir(), `post-merge-test-${Date.now()}`);
-      mkdirSync(testTempDir, { recursive: true });
+      const testTempDir = mkdtempSync(join(tmpdir(), 'post-merge-test-'));
 
       const mockEvent = {
         pull_request: {
