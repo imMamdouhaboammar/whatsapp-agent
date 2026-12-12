@@ -226,8 +226,10 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     if ((!patch || 'digestTimes' in patch) && Array.isArray(data.digestTimes)) {
       setDigestInput(data.digestTimes.join(', '));
     }
-    // WA-AUDIT-05: a workspace without a saved zone is pre-filled with the browser's zone.
-    if (!patch || 'timeZone' in patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : browserTimeZone());
+    // WA-AUDIT-05: on first load, a workspace without a saved zone is pre-filled with the
+    // browser's zone. After a save, the field shows what was stored, so a cleared zone stays blank.
+    if (!patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : browserTimeZone());
+    else if ('timeZone' in patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : '');
     if ('activeThreads' in data) setThreads(parseThreads(data.activeThreads));
     if ('roster' in data) setRoster(parseRoster(data.roster));
     if ('conflicts' in data) setConflicts(parseConflicts(data.conflicts));
