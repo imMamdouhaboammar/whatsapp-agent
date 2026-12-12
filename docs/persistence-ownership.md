@@ -83,6 +83,27 @@ in the manifest must be registered data files under the data directory, each sto
 anything else is refused. Stop the agent before you restore: an agent opens its stores before it
 takes the session lease, and restore then fails rather than overwrite what the agent opened.
 
+## One contact's data
+
+`src/persistence/data-subject/inventory.ts` lists every table the runtime creates and what it holds
+about a contact; a test scans the sources, so a new table cannot ship without a line there.
+
+`bun run cli contact export <phone> [--out <file>]` writes every row about one contact as JSON,
+readable by this user only. The contact is found by the number, its chat JIDs, every alias the
+contact directory links to it (a LID, say) and its directory contact ids.
+
+`bun run cli contact delete <phone> --yes` erases the contact. Stop the agent first: the command
+holds the session lease and refuses while an agent owns it. It deletes the contact's chats,
+messages, drafts, dossier, memory, folds, CRM tags, sales deals, follow-ups, workflows, facts and
+directory entries. Send ledger rows stay so counts and delivery state hold, with the message text
+taken out and the chat id replaced by an erasure marker. Opt-outs stay on purpose, so the contact
+is not messaged again. Each run writes an audit row to `data_subject_erasures` with the SHA-256 of
+the number and the date; a phone number is short, so that hash proves an erasure for a number you
+already have and should be treated as personal data. Team Coordinator and executive assistant
+tables hold team members, and are out of scope for a customer erasure. A table this build does not
+know is listed in the output, never skipped silently. Backups made before an erasure still hold the
+contact; delete or re-make them if the request covers them.
+
 ## Schema versions
 
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it

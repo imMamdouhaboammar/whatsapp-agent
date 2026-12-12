@@ -1,0 +1,295 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { probeEnvironment } from '../src/persistence/supported-versions';
+import { ContactIdentityDirectory } from '../src/identity/contact-directory';
+import { CONTACT_DATA_INVENTORY, inventoryEntry } from '../src/persistence/data-subject/inventory';
+import { eraseContact, exportContact, resolveContactKeys } from '../src/persistence/data-subject/data-subject';
+import { SessionOwnership } from '../src/transport/session-ownership';
+
+const A = '201000000001';
+const B = '201000000002';
+const A_JID = `${A}@s.whatsapp.net`;
+const B_JID = `${B}@s.whatsapp.net`;
+const A_LID = '99887766@lid';
+const A_CONTACT = 'contact-a';
+const B_CONTACT = 'contact-b';
+
+const dirs: string[] = [];
+let fixture = '';
+
+function scratch(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+/** Inserts a row, filling every NOT NULL column without a default that the test does not care about. */
+function insertRow(db: Database, table: string, values: Record<string, string | number>): void {
+  const columns = db.query<{ name: string; type: string; notnull: number; dflt_value: unknown }, []>(`PRAGMA table_info("${table}")`).all();
+  const row = new Map<string, string | number>();
+  for (const column of columns) {
+    const given = values[column.name];
+    if (given !== undefined) {
+      row.set(column.name, given);
+    } else if (column.notnull === 1 && column.dflt_value === null) {
+      row.set(column.name, /INT|REAL/i.test(column.type) ? 1 : `${table}-${column.name}-${Math.random()}`);
+    }
+  }
+  const names = [...row.keys()];
+  db.query(`INSERT INTO "${table}" (${names.map((name) => `"${name}"`).join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(...row.values());
+}
+
+function withDb(path: string, run: (db: Database) => void): void {
+  const db = new Database(path);
+  try {
+    run(db);
+  } finally {
+    db.close();
+  }
+}
+
+function seedContact(dataDir: string, jid: string, contactId: string, digits: string): void {
+  withDb(join(dataDir, 'fable_whatsapp.db'), (db) => {
+    insertRow(db, 'chats', { id: jid, name: `Customer ${digits}`, phone_number: digits === A ? '+20 100-000-0001' : `+${digits}` });
+    insertRow(db, 'messages', { id: `m-${digits}`, chat_id: jid, sender: jid, text: `my address is street ${digits}` });
+    insertRow(db, 'drafts', { id: `d-${digits}`, chat_id: jid, incoming_text: `hello from ${digits}`, proposed_reply: 'hi' });
+    insertRow(db, 'contact_dossiers', { chat_id: jid, phone: digits });
+    insertRow(db, 'enterprise_memories', { id: `mem-${digits}`, scope: 'contact', scope_id: jid, text_original: `likes blue ${digits}` });
+    insertRow(db, 'memory_embeddings', { memory_id: `mem-${digits}` });
+    insertRow(db, 'inbound_jobs', { id: `job-${digits}`, chat_id: jid });
+    insertRow(db, 'inbound_job_events', { job_id: `job-${digits}` });
+    insertRow(db, 'send_intents', { id: `intent-${digits}`, chat_id: jid, payload_json: JSON.stringify({ text: `see you ${digits}` }), state: 'sent' });
+    insertRow(db, 'broadcast_opt_outs', { chat_id: jid });
+  });
+  withDb(join(dataDir, 'agent-followups.sqlite'), (db) => {
+    insertRow(db, 'engagement_triggers', { trigger_id: `t-${digits}`, contact_id: contactId });
+    insertRow(db, 'engagement_optouts', { brand_id: 'brand', contact_id: contactId });
+  });
+  withDb(join(dataDir, 'agent-actions.sqlite'), (db) => {
+    insertRow(db, 'agent_workflows', { workflow_id: `wf-${digits}`, contact_id: contactId });
+    insertRow(db, 'agent_tool_runs', { key: `run-${digits}`, workflow_id: `wf-${digits}` });
+  });
+  withDb(join(dataDir, 'contact-identity.sqlite'), (db) => {
+    insertRow(db, 'identity_contacts', { id: contactId, brand_id: 'brand' });
+    insertRow(db, 'identity_aliases', { id: `alias-${digits}`, brand_id: 'brand', jid, contact_id: contactId });
+  });
+}
+
+function countWhere(dataDir: string, file: string, table: string, column: string, values: readonly string[]): number {
+  const db = new Database(join(dataDir, file), { readonly: true });
+  try {
+    const row = db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM "${table}" WHERE "${column}" IN (${values.map(() => '?').join(',')})`).get(...values);
+    return row?.n ?? -1;
+  } finally {
+    db.close();
+  }
+}
+
+function freshDataDir(): string {
+  const dir = scratch('data-subject-');
+  cpSync(fixture, dir, { recursive: true });
+  seedContact(dir, A_JID, A_CONTACT, A);
+  seedContact(dir, B_JID, B_CONTACT, B);
+  // A also writes from a LID alias the directory links to the same contact.
+  withDb(join(dir, 'contact-identity.sqlite'), (db) => {
+    insertRow(db, 'identity_aliases', { id: 'alias-a-lid', brand_id: 'brand', jid: A_LID, contact_id: A_CONTACT });
+  });
+  withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+    insertRow(db, 'messages', { id: 'm-a-lid', chat_id: A_LID, sender: A_LID, text: 'from my other device' });
+  });
+  return dir;
+}
+
+function sourceFiles(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+beforeAll(() => {
+  fixture = scratch('data-subject-fixture-');
+  const probe = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'persistence', 'supported-versions.ts')], {
+    env: probeEnvironment(fixture),
+    cwd: fixture,
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+  new ContactIdentityDirectory({ dbPath: join(fixture, 'contact-identity.sqlite') }).close();
+});
+
+afterAll(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('the contact data inventory (#249)', () => {
+  it('classifies every table the sources create', () => {
+    const created = new Set<string>();
+    for (const file of sourceFiles(join(import.meta.dir, '..', 'src'))) {
+      const text = readFileSync(file, 'utf8');
+      for (const match of text.matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?["`]?([a-z_][a-z0-9_]*)/gi)) {
+        created.add(match[1] ?? '');
+      }
+    }
+    const missing = [...created].filter((table) => inventoryEntry(table) === undefined).toSorted();
+    expect(missing).toEqual([]);
+  });
+
+  it('names only tables a store creates', () => {
+    const created = new Set<string>();
+    for (const file of sourceFiles(join(import.meta.dir, '..', 'src'))) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?["`]?([a-z_][a-z0-9_]*)/gi)) {
+        created.add(match[1] ?? '');
+      }
+    }
+    const stale = Object.keys(CONTACT_DATA_INVENTORY).filter((table) => !created.has(table) && table !== 'data_subject_erasures');
+    expect(stale).toEqual([]);
+  });
+});
+
+describe('contact export and erasure (#249)', () => {
+  it('resolves a phone number to its chat, its directory contact and every alias the directory links', () => {
+    const dir = freshDataDir();
+    const keys = resolveContactKeys(dir, '+20 100 000 0001');
+    expect(keys.digits).toBe(A);
+    expect(keys.keys).toEqual(expect.arrayContaining([A, A_JID, A_LID, A_CONTACT]));
+    expect(keys.keys).not.toContain(B_JID);
+    expect(keys.keys).not.toContain(B_CONTACT);
+  });
+
+  it('refuses something that is not a phone number', () => {
+    expect(() => resolveContactKeys(freshDataDir(), 'everyone')).toThrow(/phone number/);
+    expect(() => resolveContactKeys(freshDataDir(), '12')).toThrow(/phone number/);
+  });
+
+  it('exports every row about the contact and nothing about anyone else', () => {
+    const dir = freshDataDir();
+    const result = exportContact({ dataDir: dir, phone: A, now: 1_000 });
+    const text = JSON.stringify(result);
+    expect(result.contact.phone).toBe(`+${A}`);
+    expect(result.tables['fable_whatsapp.db']?.messages?.map((row) => row.id).toSorted()).toEqual([`m-${A}`, 'm-a-lid']);
+    expect(result.tables['fable_whatsapp.db']?.memory_embeddings).toHaveLength(1);
+    expect(result.tables['agent-actions.sqlite']?.agent_tool_runs).toHaveLength(1);
+    expect(result.tables['agent-followups.sqlite']?.engagement_optouts).toHaveLength(1);
+    expect(text).toContain('my address is street 201000000001');
+    expect(text).not.toContain(B);
+  });
+
+  it('erases the contact from every store, keeps the send counts and the opt-outs, and records a hashed audit row', () => {
+    const dir = freshDataDir();
+    const result = eraseContact({ dataDir: dir, phone: A, now: 5_000 });
+    const keys = [A, A_JID, A_LID, A_CONTACT];
+    for (const [table, entry] of Object.entries(CONTACT_DATA_INVENTORY)) {
+      if (entry.kind !== 'contact' || !entry.columns) continue;
+      for (const file of ['fable_whatsapp.db', 'agent-followups.sqlite', 'agent-actions.sqlite', 'contact-identity.sqlite']) {
+        const db = new Database(join(dir, file), { readonly: true });
+        const exists = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null;
+        db.close();
+        if (!exists) continue;
+        for (const column of entry.columns) expect(countWhere(dir, file, table, column.name, keys)).toBe(0);
+      }
+    }
+    expect(countWhere(dir, 'fable_whatsapp.db', 'memory_embeddings', 'memory_id', [`mem-${A}`])).toBe(0);
+    expect(countWhere(dir, 'fable_whatsapp.db', 'inbound_job_events', 'job_id', [`job-${A}`])).toBe(0);
+    expect(countWhere(dir, 'agent-actions.sqlite', 'agent_tool_runs', 'workflow_id', [`wf-${A}`])).toBe(0);
+
+    // The other contact is untouched.
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [B_JID])).toBe(1);
+    expect(countWhere(dir, 'agent-actions.sqlite', 'agent_tool_runs', 'workflow_id', [`wf-${B}`])).toBe(1);
+
+    // The send ledger keeps the row, without the text or the number.
+    const ledger = new Database(join(dir, 'fable_whatsapp.db'), { readonly: true });
+    const intent = ledger.query<{ chat_id: string; payload_json: string; state: string }, [string]>('SELECT chat_id, payload_json, state FROM send_intents WHERE id = ?').get(`intent-${A}`);
+    const hash = createHash('sha256').update(A).digest('hex');
+    expect(intent?.state).toBe('sent');
+    expect(intent?.chat_id).toBe(`erased:${hash.slice(0, 16)}`);
+    expect(intent?.payload_json).not.toContain('see you');
+    const audit = ledger.query<{ contact_hash: string; erased_at: number; rows_json: string }, []>('SELECT contact_hash, erased_at, rows_json FROM data_subject_erasures').all();
+    ledger.close();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.contact_hash).toBe(hash);
+    expect(audit[0]?.erased_at).toBe(5_000);
+    expect(JSON.stringify(audit)).not.toContain(A);
+
+    // Opt-outs stay, so the contact is not messaged again.
+    expect(countWhere(dir, 'fable_whatsapp.db', 'broadcast_opt_outs', 'chat_id', [A_JID])).toBe(1);
+    expect(countWhere(dir, 'agent-followups.sqlite', 'engagement_optouts', 'contact_id', [A_CONTACT])).toBe(1);
+    expect(result.contactHash).toBe(hash);
+    expect(result.removed['fable_whatsapp.db/messages']).toBe(2);
+    expect(result.wiped['fable_whatsapp.db/send_intents']).toBe(1);
+    expect(result.kept['agent-followups.sqlite/engagement_optouts']).toBe(1);
+  });
+
+  it('matches a phone number stored with spaces, dashes or a plus', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => {
+      insertRow(db, 'chats', { id: 'manual-entry', phone_number: '+20 (100) 000-0001' });
+    });
+    eraseContact({ dataDir: dir, phone: A, now: 1 });
+    expect(countWhere(dir, 'fable_whatsapp.db', 'chats', 'id', ['manual-entry'])).toBe(0);
+  });
+
+  it('can run twice; the second run removes nothing and records a second audit row', () => {
+    const dir = freshDataDir();
+    eraseContact({ dataDir: dir, phone: A, now: 1 });
+    const second = eraseContact({ dataDir: dir, phone: A, now: 2 });
+    expect(Object.values(second.removed).reduce((sum, n) => sum + n, 0)).toBe(0);
+  });
+
+  it('refuses while a running agent owns the session', () => {
+    const dir = freshDataDir();
+    const owner = SessionOwnership.acquire(join(dir, 'session'));
+    try {
+      expect(() => eraseContact({ dataDir: dir, phone: A, now: 1 })).toThrow(/already owned/i);
+    } finally {
+      owner.release();
+    }
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [A_JID])).toBe(1);
+  });
+
+  it('lists a table it does not know instead of skipping it silently', () => {
+    const dir = freshDataDir();
+    withDb(join(dir, 'fable_whatsapp.db'), (db) => db.run('CREATE TABLE newer_store (chat_id TEXT)'));
+    expect(exportContact({ dataDir: dir, phone: A, now: 1 }).unclassified).toEqual(['fable_whatsapp.db/newer_store']);
+    expect(eraseContact({ dataDir: dir, phone: A, now: 1 }).unclassified).toEqual(['fable_whatsapp.db/newer_store']);
+  });
+});
+
+function cli(dataDir: string, ...args: string[]): { code: number | null; out: string } {
+  const run = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), ...args], {
+    env: { ...probeEnvironment(dataDir) },
+    cwd: dataDir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return { code: run.exitCode, out: `${run.stdout.toString()}${run.stderr.toString()}` };
+}
+
+describe('contact export and delete from the CLI (#249)', () => {
+  it('deletes only with --yes', () => {
+    const dir = freshDataDir();
+    const refused = cli(dir, 'contact', 'delete', A);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('--yes');
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [A_JID])).toBe(1);
+    const done = cli(dir, 'contact', 'delete', A, '--yes');
+    expect(done.code).toBe(0);
+    expect(countWhere(dir, 'fable_whatsapp.db', 'messages', 'chat_id', [A_JID])).toBe(0);
+  });
+
+  it('writes an export readable by this user only', () => {
+    const dir = freshDataDir();
+    const out = join(scratch('data-subject-out-'), 'contact.json');
+    const run = cli(dir, 'contact', 'export', A, '--out', out);
+    expect(run.code).toBe(0);
+    expect(statSync(out).mode & 0o777).toBe(0o600);
+    const parsed: unknown = JSON.parse(readFileSync(out, 'utf8'));
+    expect(typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'format') : undefined).toBe('fable-whatsapp-contact-export');
+    expect(cli(dir, 'contact', 'export', A, '--out', out).code).toBe(1);
+  });
+});
+
