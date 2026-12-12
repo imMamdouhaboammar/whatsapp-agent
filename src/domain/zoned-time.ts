@@ -51,3 +51,10 @@ export function zonedSlot(nowMs: number, timeZone: string | null | undefined): Z
     minute,
   };
 }
+
+/** Whether an hour falls in a working day that may cross midnight; equal start and end mean all day. */
+export function isInsideWorkingHours(hour: number, workStart: number, workEnd: number): boolean {
+  if (workStart === workEnd) return true;
+  if (workStart < workEnd) return hour >= workStart && hour < workEnd;
+  return hour >= workStart || hour < workEnd;
+}

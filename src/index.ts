@@ -256,6 +256,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
+    resumeMediations: () => conflictMediator.resumeDueWaits(),
   });
   if (options.autoConnect !== false) {
     followUpAutopilot.start();

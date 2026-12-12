@@ -146,7 +146,10 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
     ]);
 
     const sent: Array<{ chatId: string; text: string }> = [];
+    // #295: a fixed clock inside the colleague's working hours, so the timing rules let mediation run.
+    store.updateSettings({ timeZone: 'UTC' });
     const mediatorAuto = new ConflictMediator({
+      now: () => Date.UTC(2026, 11, 12, 10),
       store,
       memoryStore: memory,
       geminiClient: {
@@ -179,6 +182,7 @@ describe('CEO Agency Autopilot, Roster & Conflict Mediation', () => {
 
     // Now test escalation + CEO "A" shortcut
     const mediatorEscalate = new ConflictMediator({
+      now: () => Date.UTC(2026, 11, 12, 10),
       store,
       memoryStore: memory,
       geminiClient: {
@@ -231,7 +235,7 @@ describe('ConflictMediator owner control and privacy (#288)', () => {
 
   function mediation(executionMode: 'direct' | 'approval', analysis: Record<string, string>, peerTexts?: Array<{ text: string }>) {
     const store = new CeoExecutiveSettingsStore(':memory:');
-    store.updateSettings({ ceoPhone: '+201092677269', executionMode });
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode, timeZone: 'UTC' });
     store.upsertRosterMember({ name: 'سارة', role: 'Design', phone: '+201222222222' });
     const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'قسورة', taskSummary: 'تنفيذ اللاندينج', ceoChatId: CEO });
     const memory = makeMemoryDouble();
@@ -242,6 +246,7 @@ describe('ConflictMediator owner control and privacy (#288)', () => {
     const sent: Array<{ chatId: string; text: string }> = [];
     const events: string[] = [];
     const mediator = new ConflictMediator({
+      now: () => Date.UTC(2026, 11, 12, 10),
       store,
       memoryStore: memory,
       geminiClient: { generateContent: async () => ({ text: JSON.stringify(analysis) }) },
