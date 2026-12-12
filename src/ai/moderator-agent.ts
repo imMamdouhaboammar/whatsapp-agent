@@ -29,6 +29,7 @@ import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager'
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
+import { describeError, logEvent } from '../observability/safe-log';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -793,7 +794,7 @@ ${message.text || message.transcription || `[${message.type}]`}
               sourceMessageId: message.id
             }))
           ).catch((err: unknown) => {
-            console.warn('[ModeratorAgent] consolidateMemoryBatch failed:', err instanceof Error ? err.message : String(err));
+            logEvent('warn', 'memory_consolidation_failed', { error: describeError(err) });
           });
         }
       }

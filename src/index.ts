@@ -58,7 +58,7 @@ import { PostgresLearningStore } from './persistence/postgres/learning-store';
 import { resolveLearningMirror } from './persistence/learning-mirror-config';
 import { resolveRuntimeDatastore } from './persistence/postgres/runtime-selection';
 import { isAbsolute, join } from 'node:path';
-import { describeBurst, describeError, hashChatId, logEvent } from './observability/safe-log';
+import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
 import { McpClientManager } from './mcp/client-manager';
@@ -115,7 +115,7 @@ export async function createFableWhatsAppAgent(options: {
     autoConnectOff: options.autoConnect === false,
   });
 
-  console.log('🚀 [Fable Agentic WhatsApp] Initializing supervisor & agent engine...');
+  logEvent('info', 'runtime_initializing');
 
   const sse = new SSEBroadcaster();
   const memoryStore = new MemoryStore({ dataDir, brandId });
@@ -146,7 +146,7 @@ export async function createFableWhatsAppAgent(options: {
       postgresLearningStore = new PostgresLearningStore({ databaseUrl: mirrorResolution.databaseUrl });
     } catch (err: unknown) {
       learningMirror.degraded = err instanceof Error ? err.message : String(err);
-      console.warn('⚠️ [Fable Agentic WhatsApp] Learning mirror degraded:', learningMirror.degraded);
+      logEvent('warn', 'learning_mirror_degraded', { error: describeErrorDetail(err) });
     }
   }
 
@@ -323,7 +323,7 @@ export async function createFableWhatsAppAgent(options: {
             sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
           }
         } catch (err) {
-          console.warn('[CRM] Inbound automation execution failed:', describeError(err));
+          logEvent('warn', 'crm_inbound_automation_failed', { error: describeError(err) });
         }
       }
 
@@ -368,7 +368,7 @@ export async function createFableWhatsAppAgent(options: {
                   emoji: result.decision.suggestedReaction
                 });
               } catch (err) {
-                console.warn('[Delivery] Failed to send or persist reaction:', describeError(err));
+                logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
               }
             }
 
@@ -388,7 +388,7 @@ export async function createFableWhatsAppAgent(options: {
                 policyRevision: moderatorAgent.getPolicy().version
               });
               if (voiceResult.intent.state !== 'accepted') {
-                console.warn('[Delivery] Voice response needs retry or reconciliation', voiceResult.intent.state);
+                logEvent('warn', 'voice_delivery_pending', { state: voiceResult.intent.state });
               }
               sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
               return;
@@ -396,7 +396,7 @@ export async function createFableWhatsAppAgent(options: {
 
             // Natural multi-bubble human splitting for text replies
             const bubbles = messageSplitter.split(replyText);
-            console.log(`🤖 [Agent Auto-Reply] Replying in ${bubbles.length} natural bubble(s)...`);
+            logEvent('info', 'auto_reply_started', { bubbles: bubbles.length });
 
             // WA-015: commit every bubble durably as one batch BEFORE the first dispatch.
             // A crash mid-replay resumes from the ledger instead of re-splitting, and the
@@ -416,7 +416,7 @@ export async function createFableWhatsAppAgent(options: {
             for (const part of batch) {
               const deliveryResult = await sendIntents.dispatch(part.intent.id);
               if (!['accepted', 'delivered', 'read'].includes(deliveryResult.intent.state)) {
-                console.warn('[Delivery] Stopped remaining bubbles after a pending send', deliveryResult.intent.state);
+                logEvent('warn', 'reply_bubbles_stopped', { state: deliveryResult.intent.state });
                 break;
               }
               sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
@@ -530,7 +530,7 @@ export async function createFableWhatsAppAgent(options: {
         } else if (!burstAccumulator.push(claimed.payload)) return;
       }
     } catch (err) {
-      console.warn('[Inbound] Recovery sweep failed:', describeError(err));
+      logEvent('warn', 'inbound_recovery_sweep_failed', { error: describeError(err) });
     }
   };
   recoverInboundJobs();
@@ -544,10 +544,10 @@ export async function createFableWhatsAppAgent(options: {
     sessionDir: `${dataDir}/session`,
     audioTranscriber,
     onStateChange: (state) => {
-      console.log(`📡 [WhatsApp State] ${state.state}`);
+      logEvent('info', 'whatsapp_state_changed', { state: state.state });
       sse.broadcast('state_change', state);
       if (state.state === 'connected') {
-        void sendIntents?.dispatchDue().catch((error) => console.warn('[Delivery] Resume failed:', describeError(error)));
+        void sendIntents?.dispatchDue().catch((error) => logEvent('warn', 'delivery_resume_failed', { error: describeError(error) }));
       }
     },
     onMessageStatus: ({ chatId, messageId, status }) => {
@@ -866,7 +866,7 @@ export async function createFableWhatsAppAgent(options: {
     orchestrator: broadcastOrchestrator,
   });
   const broadcastFollowUpTimer = setInterval(() => {
-    void broadcastOrchestrator?.tickFollowUps().catch((err) => console.warn('[Broadcast] Follow-up tick failed:', describeError(err)));
+    void broadcastOrchestrator?.tickFollowUps().catch((err) => logEvent('warn', 'broadcast_followup_tick_failed', { error: describeError(err) }));
   }, 60_000);
   broadcastFollowUpTimer.unref();
 
@@ -895,11 +895,11 @@ export async function createFableWhatsAppAgent(options: {
           try{
             participantAuthorization=new ProductionParticipantAuthorization(configuredHost,join(dataDir,'contact-identity.sqlite'),()=>whatsappClient?.getVerifiedReceivingAccount());
             productionHost.authorization=participantAuthorization;
-          }catch(error){console.warn('[Team Coordinator] Participant authorization unavailable:',describeError(error));}
+          }catch(error){logEvent('warn','team_participant_authorization_unavailable',{error:describeError(error)});}
         }
       } catch (error) {
         productionHost = { state: 'unavailable' };
-        console.warn('[Team Coordinator] Production host unavailable:', describeError(error));
+        logEvent('warn', 'team_production_host_unavailable', { error: describeError(error) });
       }
     }
   }
@@ -978,14 +978,14 @@ export async function createFableWhatsAppAgent(options: {
   if (proactiveAbort && proactiveScheduler) {
     void proactiveScheduler.start({
       signal: proactiveAbort.signal,
-      onError: (error) => console.warn('[Proactive] Scheduler tick failed:', describeError(error))
+      onError: (error) => logEvent('warn', 'proactive_scheduler_tick_failed', { error: describeError(error) })
     });
   }
   let deliveryRetryTimer: ReturnType<typeof setInterval> | undefined;
   if (options.autoConnect) {
     deliveryRetryTimer = setInterval(() => {
       if (metaClient || whatsappClient?.getState().state === 'connected') {
-        void sendIntents.dispatchDue().catch((error) => console.warn('[Delivery] Retry scan failed:', describeError(error)));
+        void sendIntents.dispatchDue().catch((error) => logEvent('warn', 'delivery_retry_scan_failed', { error: describeError(error) }));
       }
     }, 5000);
     deliveryRetryTimer.unref();
@@ -1005,7 +1005,7 @@ export async function createFableWhatsAppAgent(options: {
     burstAccumulator.stopIntake();
     const drainResult = await burstAccumulator.drain({ deadlineMs: 10_000 });
     if (!drainResult.completed) {
-      console.warn('[Shutdown] Burst drain deadline elapsed; callbacks still running for:', drainResult.inFlightChats);
+      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: drainResult.inFlightChats.length });
     }
     sse.close();
     if (transportMode === 'baileys') {
@@ -1034,7 +1034,7 @@ export async function createFableWhatsAppAgent(options: {
     burstAccumulator.stopIntake();
     const result = await burstAccumulator.drain({ deadlineMs: 10_000 });
     if (!result.completed) {
-      console.warn('[Shutdown] Burst drain deadline elapsed; callbacks still running for:', result.inFlightChats);
+      logEvent('warn', 'burst_drain_deadline_elapsed', { inFlight: result.inFlightChats.length });
     }
   });
   const unregTransport = defaultLifecycle.register('transport', 'disconnect_transport', async () => {
@@ -1105,8 +1105,8 @@ if (import.meta.main) {
         hostname: host
       });
       defaultLifecycle.registerHttpServer(server);
-      if (attachPort !== undefined) console.log(`[Runtime attach] Listening on 127.0.0.1:${attachPort}`);
-      console.log(`✨ [Fable Agentic WhatsApp] Live at http://localhost:${agent.port}`);
+      if (attachPort !== undefined) logEvent('info', 'runtime_attach_listening', { host: '127.0.0.1', port: attachPort });
+      logEvent('info', 'runtime_listening', { url: `http://localhost:${agent.port}` });
     });
   } catch (error) {
     await defaultLifecycle.shutdown('STARTUP_FAILURE');
