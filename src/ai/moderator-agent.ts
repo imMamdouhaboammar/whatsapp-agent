@@ -1,4 +1,5 @@
-import { decodeAssistantSettings } from '../domain/assistant-settings';
+import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
+import { MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { HumanRateLimiter } from '../domain/rate-limiter';
@@ -74,9 +75,10 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   voiceName: 'kore'
 };
 
+/** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
 export const DEFAULT_POLICY_CONFIG: PolicyConfig = {
   version: 1,
-  defaultAction: 'reply',
+  defaultAction: 'draft',
   minConfidence: 0.75,
   rules: [
     { id: 'greeting', intent: 'greeting', effect: 'allow', action: 'reply' },
@@ -141,7 +143,7 @@ export class ModeratorAgent {
     } = {}
   ) {
     const stored = memoryStore.loadAssistantSettings(options.brandId ?? 'default');
-    const config = stored === undefined ? undefined : decodeAssistantSettings(stored);
+    const config = stored === undefined ? undefined : decodeAssistantSettings(withoutRetiredRuleIntents(stored));
     if (stored !== undefined && !config) throw new Error('Invalid persisted assistant settings');
     this.requirePersonaSetup = options.requirePersonaSetup ?? false;
     this.personaConfigured = stored !== undefined;
@@ -491,7 +493,7 @@ ${message.text || message.transcription || `[${message.type}]`}
 أرجع النتيجة بصيغة JSON فقط:
 {
   "action": "reply | draft | human | ignore",
-  "intent": "greeting | general_faq | casual_chat | sensitive_inquiry | spam | other",
+  "intent": "${MODERATOR_INTENTS.join(' | ')}", // financial_transaction: أي كلام عن سعر أو خصم أو دفع أو استرجاع فلوس
   "replyText": "الرد البشري الطبيعي الذي سيتم إرساله أو تسجيله صوتياً",
   "sendAsVoiceNote": false, // اجعلها true إذا طلب المتصل رسالة صوتية/فويس نوت صراحة
   "reasoning": "سبب اختيار هذا الرد والتصرف في جملة واحدة",

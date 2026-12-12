@@ -1,10 +1,11 @@
 import { isRecord } from './sqlite-values';
+import { POLICY_RULE_INTENTS } from './moderator-intents';
 import type { DisclosurePolicy, ModeratorPersona, PolicyConfig, PolicyRule, AutonomyAction, VoiceProfile } from './types';
 
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const numeric = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const action = (value: unknown): value is AutonomyAction => value === 'reply' || value === 'draft' || value === 'ignore' || value === 'human' || value === 'act';
-const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded(value.id, 120) && bounded(value.intent, 120) &&
+const rule = (value: unknown): value is PolicyRule => isRecord(value) && bounded(value.id, 120) && typeof value.intent === 'string' && POLICY_RULE_INTENTS.includes(value.intent) &&
   (value.effect === 'allow' || value.effect === 'require_approval' || value.effect === 'deny') &&
   (value.action === undefined || action(value.action)) && (value.minConfidence === undefined || numeric(value.minConfidence,0,1));
 
@@ -68,4 +69,15 @@ export function decodeAssistantSettings(value: unknown): {persona?: Partial<Mode
   if (value.persona !== undefined && !isPersonaPatch(value.persona)) return null;
   if (value.policy !== undefined && !isPolicyPatch(value.policy)) return null;
   return {persona:value.persona,policy:value.policy};
+}
+
+/**
+ * #317: settings saved before the intent list was fixed can hold rules for labels the model is
+ * no longer offered. Those labels now read as 'other', so such a rule can never match: drop it.
+ */
+export function withoutRetiredRuleIntents(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.policy) || !Array.isArray(value.policy.rules)) return value;
+  const rules: unknown[] = value.policy.rules.filter((item: unknown) =>
+    !isRecord(item) || (typeof item.intent === 'string' && POLICY_RULE_INTENTS.includes(item.intent)));
+  return { ...value, policy: { ...value.policy, rules } };
 }

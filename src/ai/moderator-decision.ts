@@ -1,5 +1,6 @@
 import type { AutonomyAction, ContactStage } from '../domain/types';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
+import { isModeratorIntent } from '../domain/moderator-intents';
 import { isRecord } from './response-validation';
 
 /**
@@ -24,6 +25,20 @@ export type ParsedModeratorOutput = { ok: true; value: ModeratorOutput } | { ok:
 
 /** Intent recorded when model output does not parse; the turn is held for the owner. */
 export const UNPARSEABLE_INTENT = 'unparseable_model_output';
+
+/** A missing intent stays 'unspecified'; a label the prompt never offered reads as 'other'. */
+function intentOf(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return 'unspecified';
+  const intent = value.trim();
+  return isModeratorIntent(intent) ? intent : 'other';
+}
+
+/** Keeps a label that was read as 'other' visible to the owner reviewing the turn. */
+function reasoningOf(reasoning: unknown, intent: unknown): string {
+  const text = typeof reasoning === 'string' ? reasoning : '';
+  const label = typeof intent === 'string' ? intent.trim() : '';
+  return label && !isModeratorIntent(label) ? `[model intent: ${label.slice(0, 80)}] ${text}`.trimEnd() : text;
+}
 
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
@@ -76,10 +91,10 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
     ok: true,
     value: {
       action: value.action,
-      intent: typeof value.intent === 'string' && value.intent.trim() ? value.intent.trim() : 'unspecified',
+      intent: intentOf(value.intent),
       replyText,
       sendAsVoiceNote: value.sendAsVoiceNote === true,
-      reasoning: typeof value.reasoning === 'string' ? value.reasoning : '',
+      reasoning: reasoningOf(value.reasoning, value.intent),
       confidence: confidenceOf(value.confidence),
       suggestedReaction: typeof value.suggestedReaction === 'string' && value.suggestedReaction.trim()
         ? value.suggestedReaction.trim()

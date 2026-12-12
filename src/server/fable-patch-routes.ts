@@ -12,6 +12,7 @@ import {
   type FablePatchMode,
 } from '../domain/fable-patch';
 import { FablePatchSnapshotStore } from '../domain/fable-patch-store';
+import { withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import type { DualMemoryManager } from '../domain/learning-memory';
 import { isRecord } from '../domain/sqlite-values';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
@@ -78,10 +79,10 @@ function applyEffectiveConfig(
   const appliedSections: Array<'persona' | 'policy' | 'learning' | 'sales'> = [];
 
   if (effective.persona || effective.policy) {
-    deps.moderatorAgent.updateSettings({
+    deps.moderatorAgent.updateSettings(withoutRetiredRuleIntents({
       ...(effective.persona ? { persona: effective.persona } : {}),
       ...(effective.policy ? { policy: effective.policy } : {}),
-    });
+    }));
     if (effective.persona) appliedSections.push('persona');
     if (effective.policy) appliedSections.push('policy');
   }
