@@ -23,7 +23,7 @@ async function waitsRecordedByHandler(waits: Array<{ chatId: string; peer: strin
   for (const { chatId, peer } of waits) {
     const handler = new CeoCommandHandler({
       store,
-      memoryStore: { getMessages: () => [], saveDraft: () => {}, getChat: () => undefined, saveChat: () => {} },
+      memoryStore: { getMessages: () => [], saveDraft: () => {}, getDraftOutcome: () => 'waiting', getChat: () => undefined, saveChat: () => {} },
       geminiClient: { generateContent: async () => ({ text: JSON.stringify({ intent: 'waiting_on_peer', peerNameOrRole: peer }) }) },
       sendDirectMessage: async () => {},
       publishSse: () => {},
