@@ -4,6 +4,7 @@ import { isRecord, sqliteTransaction } from '../../domain/sqlite-values';
 import { isTeamCoordinatorId } from './contracts';
 import { projectDraftForReview, type DraftReviewProjection, type TrustedDraftReviewContext } from './draft-review-projection';
 import { requireCoordinatorForeignKeys } from './schema';
+import { runMigrations } from '../../persistence/sqlite/migrations';
 
 type Owner = Readonly<{ workspaceId: string; actorId: string }>;
 type Scope = Owner & Readonly<{ projectId: string }>;
@@ -110,7 +111,7 @@ export class TeamDraftRequestReceipts {
     }
     this.owner = Object.freeze({ workspaceId: owner.workspaceId, actorId: owner.actorId });
     requireCoordinatorForeignKeys(db);
-    sqliteTransaction(db, 'immediate', () => { db.exec(migration); });
+    runMigrations(db, 'team_coordinator.draft_requests', [{ version: 1, name: 'baseline', up: () => { db.exec(migration); } }]);
   }
 
   reserve(request: DraftRequestKey): DraftRequestReservation {

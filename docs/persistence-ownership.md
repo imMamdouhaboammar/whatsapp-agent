@@ -30,9 +30,11 @@ One authoritative store per domain. Configuration can never silently switch owne
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it
 writes to, under its own store name: for example `memory.core`, `memory.send_ledger` and `crm` in
 the main database, `executive` in `executive-ceo.sqlite` and `agent.connectors` in
-`agent-connectors.sqlite`. The Team Coordinator keeps its own version tables
-(`tc_schema_migrations`, and `tc_host_migrations` for its host), and several of its schema modules
-are not versioned yet.
+`agent-connectors.sqlite`. The Team Coordinator's modules record theirs the same way
+(`team_coordinator.scheduler`, `team_coordinator.playbooks`, `team_coordinator.host.participants` and
+so on). The Team Coordinator itself, its host and four of its modules (approval, activation, dependency,
+policy) keep the version tables they had before the shared runner (`tc_schema_migrations`,
+`tc_host_migrations`, `tc_*_schema`), and `db status` reads those too.
 `runMigrations` in `src/persistence/sqlite/migrations.ts` applies them at startup:
 
 - Migration 1 is each store's baseline. It recreates the schema that releases up to 1.9 built and
@@ -42,6 +44,10 @@ are not versioned yet.
 - A data directory written by a newer release is refused with a message to update the app.
 - After moving back to a 1.9 release, that release's PostgreSQL importer does not know the
   `schema_migrations` table; drop it before running that importer.
+
+`tests/upgrade-from-v1.7.0.test.ts` rebuilds a data directory written by release 1.7.0
+(`tests/fixtures/data-v1.7.0`), starts this release on it and checks that every file records its
+versions and keeps its rows.
 
 `bun run cli db status` reads every data file in the data directory without changing it and
 prints each store's schema version, or says that a file records none.

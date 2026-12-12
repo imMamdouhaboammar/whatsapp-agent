@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 const TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS tc_learning_runs (
@@ -23,7 +24,7 @@ export class ExecutiveReflectionRunner {
   constructor(db: Database, options?: { maxCandidatesPerRun?: number }) {
     this.db = db;
     this.maxCandidatesPerRun = Math.min(options?.maxCandidatesPerRun ?? 10, 10);
-    this.db.run(TABLE_SQL);
+    runMigrations(db, 'team_coordinator.learning_runs', [{ version: 1, name: 'baseline', up: () => { this.db.run(TABLE_SQL); } }]);
   }
 
   runBatch(input: {

@@ -4,6 +4,7 @@ import { isEpochMillis, isTeamCoordinatorId, type TaskScope } from './contracts'
 import { TeamCoordinatorRepository } from './repository';
 import { checkpointCalendarHold, type CalendarHold } from './scheduler-calendar';
 import { requireCoordinatorForeignKeys } from './schema';
+import { runMigrations } from '../../persistence/sqlite/migrations';
 
 export interface TaskCheckpoint extends TaskScope {
   checkpointId: string;
@@ -62,23 +63,26 @@ export class CheckpointScheduler {
     if (!isTeamCoordinatorId(workspaceId)) throw new TypeError('Invalid scheduler workspace');
     requireCoordinatorForeignKeys(db);
     this.tasks = new TeamCoordinatorRepository(db);
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS tc_checkpoints (
-        workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, objective_id TEXT NOT NULL,
-        task_id TEXT NOT NULL, member_id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, task_revision INTEGER NOT NULL,
-        due_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK (expires_at > due_at),
-        next_check_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('pending','claimed','skipped','handled')),
-        reason TEXT, fence INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0), worker_id TEXT, lease_expires_at INTEGER, claimed_at INTEGER,
-        PRIMARY KEY (workspace_id, checkpoint_id),
-        UNIQUE (workspace_id, task_id, due_at),
-        CHECK ((state = 'claimed' AND worker_id IS NOT NULL AND lease_expires_at IS NOT NULL AND claimed_at IS NOT NULL)
-          OR (state <> 'claimed' AND worker_id IS NULL AND lease_expires_at IS NULL AND claimed_at IS NULL)),
-        FOREIGN KEY (workspace_id, project_id, objective_id, task_id)
-          REFERENCES tc_tasks(workspace_id, project_id, objective_id, task_id)
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS tc_checkpoints_due ON tc_checkpoints(workspace_id, next_check_at, due_at)
-        WHERE state IN ('pending','claimed');
-    `);
+    // #248: the shared runner records the version; the baseline is the table as it always was.
+    runMigrations(db, 'team_coordinator.scheduler', [{ version: 1, name: 'baseline', up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tc_checkpoints (
+          workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, objective_id TEXT NOT NULL,
+          task_id TEXT NOT NULL, member_id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, task_revision INTEGER NOT NULL,
+          due_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK (expires_at > due_at),
+          next_check_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('pending','claimed','skipped','handled')),
+          reason TEXT, fence INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0), worker_id TEXT, lease_expires_at INTEGER, claimed_at INTEGER,
+          PRIMARY KEY (workspace_id, checkpoint_id),
+          UNIQUE (workspace_id, task_id, due_at),
+          CHECK ((state = 'claimed' AND worker_id IS NOT NULL AND lease_expires_at IS NOT NULL AND claimed_at IS NOT NULL)
+            OR (state <> 'claimed' AND worker_id IS NULL AND lease_expires_at IS NULL AND claimed_at IS NULL)),
+          FOREIGN KEY (workspace_id, project_id, objective_id, task_id)
+            REFERENCES tc_tasks(workspace_id, project_id, objective_id, task_id)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS tc_checkpoints_due ON tc_checkpoints(workspace_id, next_check_at, due_at)
+          WHERE state IN ('pending','claimed');
+      `);
+    } }]);
   }
 
   schedule(input: TaskCheckpoint): 'scheduled' | 'duplicate' {

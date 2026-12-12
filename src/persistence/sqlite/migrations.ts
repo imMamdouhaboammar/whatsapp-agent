@@ -44,8 +44,18 @@ export function runMigrations(db: Database, store: string, migrations: readonly 
     throw new Error(`${store} migrations must be numbered 1 to ${latest} in order`);
   }
   // The runner takes a write lock; a connection with no busy timeout would fail at once while
-  // another process (an overlapping restart) holds it, instead of waiting its turn.
-  if (db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout === 0) db.run('PRAGMA busy_timeout = 5000');
+  // another process (an overlapping restart) holds it, instead of waiting its turn. The timeout is
+  // only lent for the migration: a shared connection's owner may rely on failing at once.
+  const lendTimeout = db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout === 0;
+  if (lendTimeout) db.run('PRAGMA busy_timeout = 5000');
+  try {
+    return migrateStore(db, store, migrations, latest);
+  } finally {
+    if (lendTimeout) db.run('PRAGMA busy_timeout = 0');
+  }
+}
+
+function migrateStore(db: Database, store: string, migrations: readonly SqliteMigration[], latest: number): number {
   ensureMigrationTable(db);
   const current = currentVersion(db, store);
   if (current > latest) {

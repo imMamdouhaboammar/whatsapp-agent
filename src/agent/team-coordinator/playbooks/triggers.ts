@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 const TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS tc_trigger_receipts (
@@ -16,7 +17,7 @@ export class TriggerBindingStore {
 
   constructor(db: Database) {
     this.db = db;
-    this.db.run(TABLE_SQL);
+    runMigrations(db, 'team_coordinator.triggers', [{ version: 1, name: 'baseline', up: () => { this.db.run(TABLE_SQL); } }]);
   }
 
   recordReceipt(input: {

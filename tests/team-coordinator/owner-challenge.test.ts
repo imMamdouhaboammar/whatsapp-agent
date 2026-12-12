@@ -150,7 +150,8 @@ test('exhausted and legacy cleared slots are not proof', () => {
     expect(store.consume(f.inbound, { ...proof, token: '0'.repeat(64) }, now + 1)).toBe(false);
   }
   expect(store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
-  db.exec('DROP TABLE IF EXISTS tc_owner_challenge_success');
+  // An install from before the success table also predates schema versions (#248), so its baseline runs again.
+  db.exec("DROP TABLE IF EXISTS tc_owner_challenge_success; DELETE FROM schema_migrations WHERE store = 'team_coordinator.owner_challenge'");
   expect(f.open().store.readVerifiedProof(f.cockpit, now + 2)).toBeUndefined();
 });
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import type { MemoryKind, MemoryRecord, MemoryStatus } from './contracts';
+import { runMigrations } from '../../../persistence/sqlite/migrations';
 
 function parseStringArray(raw: string): string[] {
   const parsed: unknown = JSON.parse(raw);
@@ -50,7 +51,7 @@ export class ExecutiveMemoryRepository {
   constructor(db: Database, options?: { now?: () => number }) {
     this.db = db;
     this.now = options?.now ?? (() => Date.now());
-    this.db.run(SCHEMA_SQL);
+    runMigrations(db, 'team_coordinator.memory', [{ version: 1, name: 'baseline', up: () => { this.db.run(SCHEMA_SQL); } }]);
   }
 
   createMemory(input: {

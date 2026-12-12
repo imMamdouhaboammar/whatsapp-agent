@@ -73,6 +73,7 @@ data/
 *.dump
 *.sql
 !supabase/migrations/*.sql
+!tests/fixtures/data-v*/*.sql
 supabase/.temp/
 
 # WhatsApp Auth Sessions & Temporary Media

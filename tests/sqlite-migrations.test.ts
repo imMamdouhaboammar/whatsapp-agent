@@ -181,15 +181,19 @@ describe('stores that change their schema record a version', () => {
 });
 
 describe('runMigrations waits for a lock (#248)', () => {
-  it('gives a connection with no busy timeout one before taking the write lock', () => {
+  it('gives a connection with no busy timeout one while it migrates, then gives the connection back as it was', () => {
     const db = new Database(':memory:');
+    const timeout = () => db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout;
     try {
       db.run('PRAGMA busy_timeout = 0');
-      runMigrations(db, 'demo', [{ version: 1, name: 'baseline', up: () => {} }]);
-      expect(db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout).toBe(5000);
+      let during: number | undefined;
+      runMigrations(db, 'demo', [{ version: 1, name: 'baseline', up: () => { during = timeout(); } }]);
+      expect(during).toBe(5000);
+      // A shared connection's owner may rely on failing at once when busy.
+      expect(timeout()).toBe(0);
       db.run('PRAGMA busy_timeout = 1234');
       runMigrations(db, 'demo', [{ version: 1, name: 'baseline', up: () => {} }]);
-      expect(db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout).toBe(1234);
+      expect(timeout()).toBe(1234);
     } finally {
       db.close();
     }
