@@ -434,6 +434,7 @@ export interface FablePatchDocumentDto {
       maxDiscountPct?: number;
       requireApprovalAboveCents?: number;
       autoFollowUpHours?: number;
+      followUpTemplate?: string;
       valueProposition?: string;
       guaranteeStatement?: string;
     };

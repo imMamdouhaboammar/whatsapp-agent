@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
-import { isMetaTemplateName } from '../transport/meta-cloud-api';
+import { isMetaTemplateName } from '../domain/meta-template-name';
 import {
   isBuyingSignal,
   isObjectionType,

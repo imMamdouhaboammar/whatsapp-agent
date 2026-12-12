@@ -85,6 +85,7 @@ export interface SalesPlaybookConfigDto {
   maxDiscountPct: number;
   requireApprovalAboveCents: number;
   autoFollowUpHours: number;
+  followUpTemplate: string;
   valueProposition: string;
   guaranteeStatement: string;
   updatedAt: number;

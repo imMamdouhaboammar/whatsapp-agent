@@ -59,6 +59,15 @@ function scheduleThroughTool(
   return caps.registry.run({ brandId: 'default', workflowId, idempotencyKey, toolName: 'sales.schedule_followup', input });
 }
 
+const ownerToken = ['owner', 'secret', 'token'].join('-');
+const headers = { 'x-agent-owner-token': ownerToken, 'content-type': 'application/json' };
+
+function app(caps: ReturnType<typeof createCapabilities>): Hono {
+  const server = new Hono();
+  registerCapabilityRoutes(server, caps, ownerToken);
+  return server;
+}
+
 describe('FollowUpStore contact identity', () => {
   test('refuses a chat JID where a directory contact id belongs', () => {
     withStore((store) => {
@@ -253,15 +262,6 @@ describe('sales.schedule_followup tool', () => {
 });
 
 describe('follow-up HTTP surfaces', () => {
-  const ownerToken = ['owner', 'secret', 'token'].join('-');
-  const headers = { 'x-agent-owner-token': ownerToken, 'content-type': 'application/json' };
-
-  function app(caps: ReturnType<typeof createCapabilities>): Hono {
-    const server = new Hono();
-    registerCapabilityRoutes(server, caps, ownerToken);
-    return server;
-  }
-
   test('rejects an invalid follow-up template instead of keeping the old value silently', async () => {
     const caps = createCapabilities(':memory:', hesitationModel());
     try {
@@ -284,6 +284,48 @@ describe('follow-up HTTP surfaces', () => {
       });
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: 'Follow-ups need a directory contact id, not a chat JID' });
+    } finally {
+      caps.close();
+    }
+  });
+});
+
+describe('#290 part 2: follow-up visibility and opt-outs', () => {
+  test('lists a brand\'s follow-ups newest first, with the reason one was not sent', async () => {
+    const caps = createCapabilities(':memory:');
+    try {
+      const sent = caps.followups.schedule({ brandId: 'store', contactId: CONTACT_ID, reason: 'quote', dueAt: 1, sourceWorkflowId: 'w1', consentRef: 'c', templateRef: 't' });
+      const dropped = caps.followups.schedule({ brandId: 'store', contactId: CONTACT_ID, reason: 'invoice', dueAt: 2, sourceWorkflowId: 'w2' });
+      caps.followups.cancel(dropped, 'missing_consent');
+      caps.followups.schedule({ brandId: 'other', contactId: CONTACT_ID, reason: 'other brand', dueAt: 3, sourceWorkflowId: 'w3' });
+
+      const all = await (await app(caps).request('/api/brands/store/followups', { headers })).json();
+      expect(all).toEqual({
+        total: 2, nextOffset: null,
+        items: [
+          expect.objectContaining({ triggerId: dropped, status: 'cancelled', decisionReason: 'missing_consent' }),
+          expect.objectContaining({ triggerId: sent, status: 'scheduled' }),
+        ],
+      });
+      const cancelled = await (await app(caps).request('/api/brands/store/followups?status=cancelled&limit=1', { headers })).json();
+      expect(cancelled).toMatchObject({ total: 1, items: [{ triggerId: dropped }] });
+      expect((await app(caps).request('/api/brands/store/followups?status=lost', { headers })).status).toBe(400);
+    } finally {
+      caps.close();
+    }
+  });
+
+  test('an opt-out sent by chat JID also covers the directory contact', async () => {
+    const caps = createCapabilities(':memory:', undefined, {
+      directoryContactId: (brandId, jid) => (brandId === 'store' && jid === JID ? CONTACT_ID : undefined),
+    });
+    try {
+      const pending = caps.followups.schedule({ brandId: 'store', contactId: CONTACT_ID, reason: 'quote', dueAt: 1, sourceWorkflowId: 'w1', consentRef: 'c', templateRef: 't' });
+      const response = await app(caps).request(`/api/brands/store/customers/${encodeURIComponent(JID)}/optout`, { method: 'POST', headers });
+      expect(response.status).toBe(200);
+      expect(caps.followups.get(pending)).toMatchObject({ status: 'cancelled', decisionReason: 'opted_out' });
+      expect(caps.followups.isOptedOut('store', CONTACT_ID)).toBe(true);
+      expect(caps.followups.isOptedOut('store', JID)).toBe(true);
     } finally {
       caps.close();
     }

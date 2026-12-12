@@ -130,13 +130,21 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
   let proactiveScheduler: ProactiveEngagementScheduler | undefined;
+  const directoryContactId = (directoryBrandId: string, jid: string): string | undefined => {
+    try {
+      const alias = recipientDirectory?.resolve({ brandId: directoryBrandId, jid });
+      return alias?.kind === 'direct' ? alias.contactId : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   // Sales follow-ups are only recorded where the proactive scheduler can deliver them.
   const resolveFollowUpContact: SalesFollowUpContactResolver = (salesBrandId, chatId) => {
     if (!proactiveScheduler || !recipientDirectory || salesBrandId !== brandId) return { unavailable: 'proactive_delivery_off' };
-    const alias = recipientDirectory.resolve({ brandId: salesBrandId, jid: chatId });
-    return alias?.kind === 'direct' ? { contactId: alias.contactId } : { unavailable: 'unknown_contact' };
+    const contactId = directoryContactId(salesBrandId, chatId);
+    return contactId ? { contactId } : { unavailable: 'unknown_contact' };
   };
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact });
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
   const rateLimiter = new HumanRateLimiter({
