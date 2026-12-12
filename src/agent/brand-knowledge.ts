@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
 import { openDatabase } from '../persistence/sqlite/datastore';
-import { dataFilePath } from '../persistence/sqlite/data-files';
+import { existingDataFilePath } from '../persistence/sqlite/data-files';
 
 export type SourceAuthority = 'official' | 'working' | 'external';
 export type SourceType = 'text' | 'faq' | 'csv';
@@ -86,7 +86,7 @@ export class BrandKnowledgeStore {
   private db: Database;
   private embed?: EmbeddingProvider;
   constructor(options: {dbPath?: string; embed?: EmbeddingProvider} = {}) {
-    const path = options.dbPath ?? dataFilePath('knowledge');
+    const path = options.dbPath ?? existingDataFilePath('knowledge');
     if (path !== ':memory:') mkdirSync(dirname(path), {recursive:true});
     this.db = openDatabase(path);
     this.embed = options.embed;

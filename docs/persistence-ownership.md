@@ -50,6 +50,7 @@ separate; the registry is what ties them together.
 | `inbound-planner.sqlite` | `src/agent/inbound-planner.ts` | planned inbound turns |
 | `contact-identity.sqlite` | `src/identity/contact-directory.ts` | contacts, their aliases and merges |
 | `rsi-ledger.sqlite` | `src/domain/rsi-ledger.ts` | self-improvement transitions and weights |
+
 State that is not SQLite: `session/` (the WhatsApp session keys; whoever has them can use the
 number), `learning/` (workbook and notebook) and `assistant-config/` (persona and policy). The
 session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
