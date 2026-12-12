@@ -203,6 +203,10 @@ const brandSourceType = oneOf('faq', 'text', 'csv');
 const brandSource = fields({sourceId:string,type:brandSourceType,locator:string,authority:brandAuthority,versionId:string,lastChecked:number});
 const brandEvidence = fields({sourceId:string,versionId:string,text:string,location:string,authority:brandAuthority,lastChecked:number,score:number});
 
+const compactionProposal = fields({
+  id: string, createdAt: number, originalRules: strings, proposedRules: strings, droppedRules: strings,
+});
+
 export const responseContracts = {
   brandSources: fields({sources:array(brandSource)}),
   brandTools: fields({tools:array(fields({name:string,kind:oneOf('read','write'),scope:string}))}),
@@ -213,6 +217,8 @@ export const responseContracts = {
   brandRetrieval: fields({evidence:array(brandEvidence),answerability:oneOf('supported','insufficient'),semanticEnabled:boolean,lexicalIndex:oneOf('fts5')}),
   brandResolution: fields({status:oneOf('answered','clarification','waiting_provider'),reply:string,workflowId:string,evidence:array(fields({kind:oneOf('brand','provider','web'),source:string,versionId:optionalString,observedAt:optionalNumber}))}),
   dashboardStatus: fields({ required: boolean, authenticated: boolean }),
+  learningCompaction: fields({ pendingCompaction: nullable(compactionProposal) }),
+  compactionResolution: fields({ status: oneOf('applied', 'rejected', 'stale', 'blocked', 'not_found') }),
   systemStatus,
   dossier: fields({ dossier }),
   updatedDossier: fields({ success: boolean, dossier }),

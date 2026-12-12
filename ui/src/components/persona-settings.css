@@ -796,3 +796,7 @@
 .wa-fp-snapshot-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .wa-fp-snapshot-copy strong { font-size: 13px; }
 .wa-fp-snapshot-copy span { font-size: 12px; color: var(--ps-muted); }
+.wa-ps-compaction h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.wa-ps-compaction-list { margin: 0 0 14px; padding-inline-start: 18px; font-size: 12px; line-height: 1.6; }
+.wa-ps-compaction-list.is-removed li { color: var(--ps-muted); text-decoration: line-through; }
+.wa-ps-compaction-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
