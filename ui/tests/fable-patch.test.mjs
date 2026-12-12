@@ -40,7 +40,7 @@ await test('FablePatchPanel renders export, AI generator, import preview, and ro
 });
 
 await test('PersonaSettingsPage renders Fable-Patch tab on /settings/patches', () => {
-  const prevWindow = globalThis.window;
+  const previousWindow = globalThis.window;
   try {
     globalThis.window = { location: { pathname: '/settings/patches' } };
     const html = render(
@@ -69,6 +69,9 @@ await test('PersonaSettingsPage renders Fable-Patch tab on /settings/patches', (
     assert.match(html, /aria-current="page"[^>]*>Fable-Patch/);
     assert.match(html, /Download \.fable-patch\.json/);
   } finally {
-    globalThis.window = prevWindow;
+    // Restore the global: bun test runs every file in one process, and a leaked
+    // window makes App render its client-only loading fallback in other files.
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 });
