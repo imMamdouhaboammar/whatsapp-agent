@@ -14,7 +14,8 @@ export interface CommercialClaim {
 }
 
 export interface ClaimEvidence {
-  amounts: Array<{ value: number; currency: string }>;
+  /** An amount with no currency backs the same number in any currency (a number the customer wrote). */
+  amounts: Array<{ value: number; currency?: string }>;
   percents: number[];
 }
 
@@ -116,5 +117,39 @@ export function verifyCommercialClaims(claims: CommercialClaim[], evidence: Clai
   return claims.filter((claim) => claim.kind === 'percent'
     ? !evidence.percents.includes(claim.value)
     : !evidence.amounts.some((amount) => sameAmount(amount.value, claim.value) &&
-      (!claim.currency || claim.currency === amount.currency.toUpperCase())));
+      (!claim.currency || !amount.currency || claim.currency === amount.currency.toUpperCase())));
+}
+
+/** #320: a promise in a reply that costs the business something if it is not true. */
+export type Commitment = 'free' | 'guarantee' | 'refund' | 'same_day';
+
+const COMMITMENTS: Array<[Commitment, RegExp]> = [
+  ['free', /مجان(?:ي|ا|اً|ًا|ية|يه)?(?![\p{L}])|ببلاش|(?<![\p{L}])free(?![\p{L}])/iu],
+  // "ضمانك" (your assurance) is not a warranty, so the word must end at "ضمان".
+  ['guarantee', /(?<![\p{L}])(?:ال)?ضمان(?![\p{L}])|(?<![\p{L}])(?:guarantee[ds]?|warrant(?:y|ies))(?![\p{L}])/iu],
+  ['refund', /استرجاع|استرداد|(?<![\p{L}])refund(?:s|ed)?(?![\p{L}])|money[- ]back|فلوسك\s+(?:هت)?ترجع/iu],
+  // "النهاردة" alone is too common; it counts with a delivery verb next to it.
+  ['same_day', /(?<![\p{L}])same[- ]day(?![\p{L}])|في\s+نفس\s+اليوم|(?:هت|هي|ت|ي)وصل\S*\s+(?:\S+\s+)?النهارد[هة]|توصيل\s+النهارد[هة]/iu],
+];
+
+/** The promises a reply makes, once per kind, with the words that make each one. */
+export function extractCommitments(text: string): Array<{ commitment: Commitment; text: string }> {
+  return COMMITMENTS.flatMap(([commitment, pattern]) => {
+    const match = pattern.exec(text);
+    return match ? [{ commitment, text: match[0] }] : [];
+  });
+}
+
+/**
+ * #320: what a reply states commercially that nothing in the turn backs up. Today the only evidence
+ * on the moderator path is the customer's own message: repeating their number is not a promise.
+ * Every promise (free, guarantee, refund, same-day) needs the owner until owner-approved values exist.
+ */
+export function unbackedCommercialClaims(replyText: string, customerText: string): string[] {
+  const customerNumbers = [...asciiDigits(customerText).matchAll(NUMBER)].map((match) => numberValue(match[1] ?? '0', match[2]));
+  const evidence: ClaimEvidence = { amounts: customerNumbers.map((value) => ({ value })), percents: customerNumbers };
+  return [
+    ...verifyCommercialClaims(extractCommercialClaims(replyText), evidence).map((claim) => claim.text),
+    ...extractCommitments(replyText).map((promise) => promise.text),
+  ];
 }

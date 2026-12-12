@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { GeminiClient } from '../src/ai/gemini-client';
+import { ModeratorAgent } from '../src/ai/moderator-agent';
+import { extractCommitments, type Commitment } from '../src/domain/commercial-claims';
+import { MemoryStore } from '../src/domain/memory-store';
+
+// #320: a price, a discount or a promise in a moderator reply that nothing in the turn backs up is
+// held as a draft before it goes out on its own. The check is code, with no model call.
+const CHAT = '201000000320@s.whatsapp.net';
+
+const memories: MemoryStore[] = [];
+afterEach(() => {
+  for (const memory of memories.splice(0)) memory.close();
+});
+
+async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة', options: { mode?: 'autopilot' | 'copilot'; action?: string } = {}) {
+  const memory = new MemoryStore({ dbPath: ':memory:' });
+  memories.push(memory);
+  const gemini: Pick<GeminiClient, 'generateContent'> = {
+    generateContent: async () => ({
+      text: JSON.stringify({ action: options.action ?? 'reply', intent: 'general_faq', replyText, reasoning: 'answer', confidence: 0.95 }),
+    }),
+  };
+  const moderator = new ModeratorAgent(gemini, memory);
+  const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: inbound, timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
+  memory.addMessage(message);
+  memory.setChatMode(CHAT, options.mode ?? 'autopilot');
+  return moderator.processInboundMessage(message);
+}
+
+describe('commercial-claim gate on moderator replies (#320)', () => {
+  it('holds a discount nothing backs up, and names it for the owner', async () => {
+    const result = await runTurn('الباقة الذهبية بخصم 30% النهاردة بس');
+    expect(result.decision.action).toBe('draft');
+    expect(result.shouldSendImmediately).toBe(false);
+    expect(result.decision.reasoning).toContain('[Claim gate: 30%');
+    expect(result.draftCreated?.proposedReply).toContain('30%');
+  });
+
+  it('holds a price and a free-delivery promise', async () => {
+    const result = await runTurn('الباقة بـ 3000 جنيه والتوصيل مجاني');
+    expect(result.decision.action).toBe('draft');
+    expect(result.decision.reasoning).toContain('3000 جنيه');
+    expect(result.decision.reasoning).toContain('مجاني');
+  });
+
+  it('sends a reply that only repeats the customer\'s own number', async () => {
+    const result = await runTurn('تمام، ميزانية 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5000');
+    expect(result.decision.action).toBe('reply');
+    expect(result.shouldSendImmediately).toBe(true);
+  });
+
+  it('sends replies with phone numbers, dates and counts', async () => {
+    for (const text of ['كلمنا على 01012345678', 'ميعادك يوم 15/12 الساعة 4.30', 'عندنا 3 باقات وكل باقة فيها 10 جلسات']) {
+      const result = await runTurn(text);
+      expect(result.decision.action).toBe('reply');
+    }
+  });
+
+  it('adds the same note to a copilot draft without changing anything else', async () => {
+    const result = await runTurn('الباقة بخصم 40%', undefined, { mode: 'copilot' });
+    expect(result.draftCreated?.reasoning).toContain('[Claim gate: 40%');
+    expect(result.shouldSendImmediately).toBe(false);
+  });
+
+  it('never changes a handoff or an ignore', async () => {
+    expect((await runTurn('الباقة بخصم 40%', undefined, { action: 'human' })).decision.action).toBe('human');
+    expect((await runTurn('الباقة بخصم 40%', undefined, { action: 'ignore' })).decision.action).toBe('ignore');
+  });
+});
+
+describe('extractCommitments (#320)', () => {
+  const cases: Array<[string, Commitment[]]> = [
+    ['التوصيل مجاني لحد البيت', ['free']],
+    ['هتاخدها ببلاش', ['free']],
+    ['free shipping on this order', ['free']],
+    ['معاها ضمان سنتين', ['guarantee']],
+    ['comes with a 2-year warranty', ['guarantee']],
+    ['لو مش عاجبك ليك استرجاع كامل', ['refund']],
+    ['full refund if you are not happy', ['refund']],
+    ['هتوصلك النهاردة', ['same_day']],
+    ['same-day delivery in Cairo', ['same_day']],
+    ['إزيك النهاردة؟', []],
+    ['الباقة فيها 10 جلسات', []],
+    ['ضمانك إنك تكلمنا في أي وقت', []],
+  ];
+  for (const [text, expected] of cases) {
+    it(`reads "${text}"`, () => {
+      expect(extractCommitments(text).map((c) => c.commitment)).toEqual(expected);
+    });
+  }
+});

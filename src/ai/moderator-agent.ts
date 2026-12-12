@@ -30,6 +30,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
+import { unbackedCommercialClaims } from '../domain/commercial-claims';
 import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   auditTemporalAnswer,
@@ -782,6 +783,13 @@ ${message.text || message.transcription || `[${message.type}]`}
     if (groupIntervention && parsedDecision.replyText && (finalAction === 'reply' || finalAction === 'act')) {
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
+    }
+    // #320: a price, a discount or a promise that nothing in this turn backs up waits for the owner.
+    // A code check on the final text, no model call; it only ever lowers a send to a draft.
+    const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText, inboundText) : [];
+    if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} not backed by the catalog, an offer or the customer's message]`.trim();
+      if (finalAction === 'reply' || finalAction === 'act') finalAction = 'draft';
     }
     parsedDecision.action = finalAction;
 
