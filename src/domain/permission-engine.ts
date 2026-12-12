@@ -74,13 +74,14 @@ export function evaluatePermission(
   const matchingRule = policy.rules.find((r) => r.intent === decision.intent || r.intent === '*');
 
   if (!matchingRule) {
-    const defaultAction = policy.defaultAction ?? 'human';
+    // The default is a ceiling like a rule's action: it never sends what the moderator chose to hold.
+    const ceiling = applyModelCeiling(policy.defaultAction ?? 'human', decision.requestedAction);
     return {
-      action: defaultAction,
-      allowed: (defaultAction as string) !== 'deny',
+      action: ceiling.action,
+      allowed: true,
       reason: 'no_matching_rule',
       matchedRuleId: null,
-      downgraded: false
+      downgraded: ceiling.downgraded
     };
   }
 

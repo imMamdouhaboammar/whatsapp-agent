@@ -54,6 +54,18 @@ describe('Permission Engine', () => {
     expect(result.action).toBe('ignore');
   });
 
+  it('never lets the default action for an unmatched intent go above what was asked for', () => {
+    const replyByDefault: PolicyConfig = { ...samplePolicy, defaultAction: 'reply' };
+    const held = evaluatePermission(replyByDefault, { intent: 'complaint', confidence: 0.95, requestedAction: 'draft' });
+    expect(held).toMatchObject({ action: 'draft', reason: 'no_matching_rule', downgraded: true });
+    const handedOff = evaluatePermission(replyByDefault, { intent: 'complaint', confidence: 0.95, requestedAction: 'human' });
+    expect(handedOff.action).toBe('human');
+    const asked = evaluatePermission(replyByDefault, { intent: 'complaint', confidence: 0.95, requestedAction: 'reply' });
+    expect(asked).toMatchObject({ action: 'reply', downgraded: false });
+    const draftByDefault = evaluatePermission(samplePolicy, { intent: 'complaint', confidence: 0.95, requestedAction: 'reply' });
+    expect(draftByDefault.action).toBe('human');
+  });
+
   it('applies model ceiling when model requested lower autonomy', () => {
     const ceiling = applyModelCeiling('reply', 'draft');
     expect(ceiling.action).toBe('draft');
