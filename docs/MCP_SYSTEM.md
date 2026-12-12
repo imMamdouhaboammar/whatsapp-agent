@@ -74,7 +74,7 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | Tool Name | Description | Key Parameters | Observed Modes |
 | :--- | :--- | :--- | :--- |
 | `whatsapp_delete_sales_product` | Delete a product from the brand sales catalog by SKU. | brandId, **sku*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
-| `whatsapp_get_sales_config` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, valueProposition, guaranteeStatement). | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_sales_config` | Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement). | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_get_sales_pipeline` | Get active sales deals and pipeline metrics for a brand. | brandId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_sales_catalog` | List or search products in the brand sales catalog. | brandId, query | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_simulate_sales` | Simulate a dry-run Sales Agent turn for a prospect message. | brandId, **text***, contactId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
