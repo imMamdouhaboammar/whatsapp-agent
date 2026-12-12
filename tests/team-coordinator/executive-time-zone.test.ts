@@ -20,7 +20,7 @@ function setup(nowMs: number, settings: Parameters<CeoExecutiveSettingsStore['up
   store.upsertFollowUpThread({ chatId: EMPLOYEE, taskSummary: 'Campaign B copy', ceoChatId: `${CEO_PHONE}@s.whatsapp.net`, nextNudgeAt: nowMs - 1000 }, nowMs - 60_000);
   const sent: string[] = [];
   const autopilot = new FollowUpAutopilot({
-    store, memoryStore: { saveDraft: () => {} }, publishSse: () => {}, now: () => nowMs,
+    store, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => nowMs,
     sendDirectMessage: async (chatId) => { sent.push(chatId); },
   });
   return { store, autopilot, sent };

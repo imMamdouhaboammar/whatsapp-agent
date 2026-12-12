@@ -32,7 +32,7 @@ function autopilotWith(store: CeoExecutiveSettingsStore, nudgeCount = 0) {
   if (nudgeCount) store.updateFollowUpThreadState(EMPLOYEE, { nudgeCount }, NOW - 60_000);
   const sent: { chatId: string; text: string }[] = [];
   const autopilot = new FollowUpAutopilot({
-    store, memoryStore: { saveDraft: () => {} }, publishSse: () => {}, now: () => NOW,
+    store, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => NOW,
     sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
   });
   return { autopilot, sent };

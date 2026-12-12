@@ -25,7 +25,7 @@ function setup(send: (chatId: string, text: string) => Promise<void>) {
   const events: Array<{ event: string; data: unknown }> = [];
   const autopilot = new FollowUpAutopilot({
     store,
-    memoryStore: { saveDraft: () => {} },
+    memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const },
     sendDirectMessage: send,
     publishSse: (event, data) => { events.push({ event, data }); },
     now: () => nowMs,

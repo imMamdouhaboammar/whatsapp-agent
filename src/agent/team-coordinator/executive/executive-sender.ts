@@ -1,5 +1,5 @@
 import type { SendIntentService, SendResult } from '../../../domain/send-intent-service';
-import { SendIntentConflictError, type SendIntentInput, type SendLedger } from '../../../domain/send-ledger';
+import { SENT_STATES, SendIntentConflictError, type SendIntentInput, type SendLedger } from '../../../domain/send-ledger';
 
 /**
  * #254 (WA-AUDIT-24): the Executive Assistant sends through the S01 ledger with a
@@ -14,8 +14,6 @@ export interface ExecutiveSenderDeps {
   getLedger: () => SendLedger;
   policyRevision: () => number;
 }
-
-const SENT_STATES = new Set(['accepted', 'delivered', 'read']);
 
 export function createExecutiveSenders(deps: ExecutiveSenderDeps): { sendText: ExecutiveSend; sendVoice: ExecutiveSend } {
   const send = async (actionKind: 'text' | 'voice', chatId: string, text: string, logicalId: string): Promise<void> => {

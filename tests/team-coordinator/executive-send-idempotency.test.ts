@@ -39,7 +39,7 @@ function setup() {
   store.updateSettings({ executionMode: 'direct', autoFollowUpEnabled: true, nudgeIntervalsMinutes: [60, 60], digestTimes: ['18:00'], timeZone: 'Africa/Cairo' });
   store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Campaign B copy', ceoChatId: CEO_CHAT, nextNudgeAt: NOW - 1000 }, NOW - 60_000);
   const autopilot = (target: CeoExecutiveSettingsStore = store) => new FollowUpAutopilot({
-    store: target, memoryStore: { saveDraft: () => {} }, publishSse: () => {}, now: () => NOW,
+    store: target, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => NOW,
     sendDirectMessage: senders.sendText,
   });
   return { memory, store, transport, senders, autopilot, setPolicy: (v: number) => { policyVersion = v; } };

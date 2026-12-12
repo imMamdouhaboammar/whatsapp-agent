@@ -24,6 +24,7 @@ function memoryDouble() {
     dossiers,
     getMessages: () => [] as ChatMessage[],
     saveDraft: () => {},
+    getDraftOutcome: () => 'waiting' as const,
     getDossier: (chatId: string) => dossiers.get(chatId),
     saveDossier: (dossier: ContactDossier) => { dossiers.set(dossier.chatId, dossier); },
     getChat: (chatId: string) => chats.get(chatId),
