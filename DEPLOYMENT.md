@@ -8,7 +8,7 @@ docker build -t whatsapp-agent .
 
 The image is reproducible: both stages run `bun install --frozen-lockfile`
 against the committed `bun.lock` / `ui/bun.lock`. There is no unlocked
-fallback; a dependency drift fails the build loudly. Base images are `oven/bun:1.4` / `oven/bun:1.4-slim`, matching `package.json` engines (`bun >=1.3.0`).
+fallback; a dependency drift fails the build loudly. Base images are `oven/bun:<version>` / `oven/bun:<version>-slim`, where `<version>` is the single pinned Bun version in `.bun-version` that every CI workflow also installs.
 
 ## Run
 
