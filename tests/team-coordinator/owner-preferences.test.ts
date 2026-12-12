@@ -130,6 +130,14 @@ describe('recording the owner\'s decision on a draft (#308)', () => {
     expect(f.store.preferences.listEdits()).toEqual([]);
   });
 
+  it('still counts a new line break as an edit', () => {
+    const f = stores();
+    const spy = feedbackSpy();
+    recordDraftDecision({ draft: customerDraft, outcome: 'approved', revisedReply: 'السعر\nفي الكتالوج', reflectionWorker: spy.worker });
+    expect(spy.calls).toEqual([expect.objectContaining({ feedbackType: 'edited' })]);
+    expect(f.store.preferences.listEdits()).toEqual([]);
+  });
+
   it('counts only a change of words as an edit, not spaces around them', async () => {
     const f = stores();
     const { draft } = await commandDraft(f);
@@ -179,6 +187,7 @@ describe('recording the owner\'s decision on a draft (#308)', () => {
 describe('the owner\'s preferences in the executive prompt (#308)', () => {
   it('puts the owner\'s tone and content preferences into the router prompt, and drops a deleted one', async () => {
     const f = stores();
+    f.store.upsertRosterMember({ name: 'Sara', role: 'Designer', phone: '+201000000002' });
     const tone = f.store.preferences.setPreference({ type: 'tone', text: 'Short messages, no greetings' });
     f.store.preferences.setPreference({ type: 'content', employeeChatId: EMPLOYEE, text: 'Never mention the deadline in the first message to Sara' });
     const prompts: string[] = [];
@@ -190,6 +199,17 @@ describe('the owner\'s preferences in the executive prompt (#308)', () => {
     const after: string[] = [];
     await commandDraft(f, after);
     expect(after[0]).not.toContain('Short messages, no greetings');
+  });
+
+  it('gives the router the preferences of employees on the roster only, after the team-wide ones', async () => {
+    const f = stores();
+    f.store.upsertRosterMember({ name: 'Sara', role: 'Designer', phone: '+201000000002' });
+    f.store.preferences.setPreference({ type: 'tone', employeeChatId: '201000000099@s.whatsapp.net', text: 'For someone who left' });
+    f.store.preferences.setPreference({ type: 'tone', employeeChatId: EMPLOYEE, text: 'Gentle with Sara' });
+    const prompts: string[] = [];
+    await commandDraft(f, prompts);
+    expect(prompts[0]).toContain('For Sara (tone): Gentle with Sara');
+    expect(prompts[0]).not.toContain('For someone who left');
   });
 
   it('tells the router the preferences never change who gets a message', async () => {
@@ -232,6 +252,8 @@ describe('preference routes (#308)', () => {
     const listed: unknown = await (await req('/preferences')).json();
     expect(listed).toMatchObject({ learning: true, preferences: [{ type: 'tone', text: 'Short messages' }] });
     expect((await req('/preferences', 'PUT', { type: 'mood', text: 'x' })).status).toBe(400);
+    // Nothing reads timing yet, so it is not offered.
+    expect((await req('/preferences', 'PUT', { type: 'timing', text: 'Never before 10' })).status).toBe(400);
     expect((await req('/preferences', 'PUT', { type: 'tone', employeeChatId: 'not a number', text: 'x' })).status).toBe(400);
     expect((await req('/preferences', 'PUT', { type: 'tone', employeeChatId: '+20 100 000 0002', text: 'Gentle' })).status).toBe(200);
     expect(f.store.preferences.listPreferences().find((p) => p.employeeChatId)?.employeeChatId).toBe(EMPLOYEE);
