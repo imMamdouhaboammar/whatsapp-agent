@@ -107,6 +107,14 @@ describe('detectClosingTurn (#333)', () => {
     expect(detectClosingTurn('ok', 'Please send the invoice number')).toBeNull();
   });
 
+  it('treats an agreement after an offer without a question mark as an answer', () => {
+    expect(detectClosingTurn('تمام', 'تحب أأكدلك الطلب')).toBeNull();
+    expect(detectClosingTurn('تمام', 'تحبي نحجزلك ميعاد بكرة')).toBeNull();
+    expect(detectClosingTurn('ok', 'Would you like me to place it')).toBeNull();
+    expect(detectClosingTurn('تمام', 'ممكن تبعتلي العنوان')).toBeNull();
+    expect(detectClosingTurn('تمام', 'لو سمحت تحول المبلغ النهارده')).toBeNull();
+  });
+
   it('leaves an "ok" after bad news from the agent to the model', () => {
     expect(detectClosingTurn('تمام', 'للأسف المنتج خلص ومش هيرجع قبل شهر')).toBeNull();
     expect(detectClosingTurn('تمام', 'الطلب اتأخر يومين')).toBeNull();
