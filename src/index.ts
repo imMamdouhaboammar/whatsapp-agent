@@ -357,24 +357,32 @@ export async function createFableWhatsAppAgent(options: {
 
         if (result.shouldSendImmediately && result.decision.replyText) {
           await rateLimiter.enqueue(fusedMsg.chatId, async () => {
-            // 1. Send out-of-band immediate reaction if suggested
-            if (result.decision.suggestedReaction) {
+            const sendIntents = deferredServices.sendIntents;
+            if (!sendIntents) throw new Error('SendIntentService not initialized');
+
+            // 1. #329: the reaction is a ledgered send; it is recorded only after the transport accepted it.
+            const emoji = result.decision.suggestedReaction;
+            if (emoji) {
               try {
-                await sendChatReaction(fusedMsg.chatId, fusedMsg.id, result.decision.suggestedReaction);
-                memoryStore.addReaction(fusedMsg.chatId, fusedMsg.id, result.decision.suggestedReaction);
-                sse.broadcast('message_reaction', {
+                const reaction = await sendIntents.sendReaction({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:reaction`,
+                  sourceRevision: 1,
+                  actionKind: 'reaction',
                   chatId: fusedMsg.chatId,
-                  messageId: fusedMsg.id,
-                  emoji: result.decision.suggestedReaction
+                  text: emoji,
+                  replyToMessageId: fusedMsg.id,
+                  policyRevision: moderatorAgent.getPolicy().version
                 });
+                if (reaction.intent.state !== 'accepted') {
+                  logEvent('warn', 'reaction_delivery_pending', { state: reaction.intent.state });
+                }
               } catch (err) {
                 logEvent('warn', 'reaction_delivery_failed', { error: describeError(err) });
               }
             }
 
             // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
-            const sendIntents = deferredServices.sendIntents;
-            if (!sendIntents) throw new Error('SendIntentService not initialized');
             const replyText = result.decision.replyText ?? '';
             if (result.decision.sendAsVoiceNote && voiceTransportReady) {
               const voiceResult = await sendIntents.sendVoice({
@@ -676,14 +684,12 @@ export async function createFableWhatsAppAgent(options: {
     .reduce((latest, message) => Math.max(latest, message.timestamp), 0);
   // #259: both transports can send voice replies and reactions.
   const voiceTransportReady = metaClient !== undefined || (transportMode === 'baileys' && whatsappClient !== undefined);
-  const sendChatReaction = async (chatId: string, messageId: string, emoji: string): Promise<void> => {
-    if (metaClient) {
-      await metaClient.sendReaction({ to: chatId, messageId, emoji, lastInboundAtMs: lastInboundAtMs(chatId) });
-      return;
-    }
-    if (!whatsappClient) throw new Error('No WhatsApp transport is enabled in this runtime profile');
-    await whatsappClient.sendReaction(chatId, messageId, emoji);
-  };
+  const sendChatReaction = metaClient
+    ? (chatId: string, messageId: string, emoji: string) =>
+      metaClient.sendReaction({ to: chatId, messageId, emoji, lastInboundAtMs: lastInboundAtMs(chatId) })
+    : whatsappClient
+      ? (chatId: string, messageId: string, emoji: string) => whatsappClient.sendReaction(chatId, messageId, emoji)
+      : undefined;
 
   // The template ledger rechecks fresh owner evidence after the durable intent is claimed.
   // A scheduled trigger, including its original consent reference, never proves eligibility.
@@ -755,6 +761,7 @@ export async function createFableWhatsAppAgent(options: {
       }
       return metaClient.sendText({ to: chatId, text, lastInboundAtMs: lastInboundAtMs(chatId) });
     },
+    sendReaction: sendChatReaction,
     sendSticker: transportMode === 'baileys' && whatsappClient
       ? (chatId, bytes, sendOptions) => whatsappClient.sendSticker(chatId, bytes, sendOptions)
       : undefined,
@@ -919,7 +926,6 @@ export async function createFableWhatsAppAgent(options: {
     registerRuntimeReadMcp: options.registerRuntimeReadMcp,
     memoryStore,
     whatsappClient,
-    sendReaction: sendChatReaction,
     moderatorAgent,
     sendIntents,
     diagnostics,

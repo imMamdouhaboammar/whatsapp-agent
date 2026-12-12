@@ -15,7 +15,13 @@ export interface PersistedSendSummary {
   states: Record<SendIntentState, number>;
   oldestUncertainAgeMs: number;
 }
-export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker';
+export type SendActionKind = 'text' | 'voice' | 'template' | 'sticker' | 'reaction';
+const SEND_ACTION_KINDS: readonly SendActionKind[] = ['text', 'voice', 'template', 'sticker', 'reaction'];
+const isSendActionKind = (value: unknown): value is SendActionKind => SEND_ACTION_KINDS.some((kind) => kind === value);
+
+/** #329: a reaction carries one emoji (no spaces, Meta's 32-unit limit) and the message it reacts to. */
+export const isValidReaction = (text: string, targetMessageId: string | undefined): boolean =>
+  text.length > 0 && text.length <= 32 && !/\s/.test(text) && Boolean(targetMessageId?.trim());
 
 export interface SendTemplateComponent {
   type: 'header' | 'body';
@@ -308,9 +314,7 @@ export class SendLedger {
     if (sourceKind !== 'ui' && sourceKind !== 'mcp' && sourceKind !== 'autopilot' && sourceKind !== 'draft' && sourceKind !== 'team') {
       throw new Error('Invalid send intent source kind');
     }
-    if (actionKind !== 'text' && actionKind !== 'voice' && actionKind !== 'template' && actionKind !== 'sticker') {
-      throw new Error('Invalid send intent action kind');
-    }
+    if (!isSendActionKind(actionKind)) throw new Error('Invalid send intent action kind');
     const data: unknown = JSON.parse(readText(row, 'payload_json'));
     if (!isRecord(data)) throw new Error('Invalid send intent payload');
     const { text, stickerBase64, replyToMessageId, simulatedDelayMs, recipientBinding, template, templateEligibility, team } = data;
@@ -322,7 +326,8 @@ export class SendLedger {
         (recipientBinding !== undefined && !isRecipientBinding(recipientBinding)) ||
         (template !== undefined && !isTemplate(template)) ||
         (templateEligibility !== undefined && !isTemplateEligibility(templateEligibility)) ||
-        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined)) {
+        (sourceKind === 'team' ? !isTeamSendProvenance(team) : team !== undefined) ||
+        (actionKind === 'reaction' && !isValidReaction(text, typeof replyToMessageId === 'string' ? replyToMessageId : undefined))) {
       throw new Error('Invalid send intent payload');
     }
     const intent: SendIntent = {
@@ -376,7 +381,10 @@ export class SendLedger {
     if (!input.sourceId.trim() || (input.actionKind !== 'template' && !input.text.trim()) || !validJid) {
       throw new Error('Invalid send intent identity, recipient, or text');
     }
-    if (!['text', 'voice', 'template', 'sticker'].includes(input.actionKind)) throw new Error('Unsupported send action');
+    if (!isSendActionKind(input.actionKind)) throw new Error('Unsupported send action');
+    if (input.actionKind === 'reaction' && !isValidReaction(input.text, input.replyToMessageId)) {
+      throw new Error('Invalid reaction intent payload');
+    }
     if (input.actionKind === 'sticker' ? (input.sourceKind !== 'ui' || !decodeStickerBase64(input.stickerBase64)) : input.stickerBase64 !== undefined) {
       throw new Error('Invalid sticker intent payload');
     }

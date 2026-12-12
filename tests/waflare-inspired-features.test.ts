@@ -299,7 +299,7 @@ describe('Waflare-inspired clean-room capabilities', () => {
     const whatsappClient: Parameters<typeof createWhatsAppMcpServer>[0]['whatsappClient'] = {
       getState: () => ({ state: 'disconnected', updatedAt: 0 }),
       sendMessage: async () => ({ messageId: 'sent_1' }),
-      sendReaction: async () => {},
+      sendReaction: async () => ({ messageId: 'reaction_1' }),
     };
     const server = createWhatsAppMcpServer({
       memoryStore: store,
