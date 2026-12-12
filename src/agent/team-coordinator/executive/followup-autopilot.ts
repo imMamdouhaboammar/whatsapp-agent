@@ -1,5 +1,5 @@
 import type { MemoryStore } from '../../../domain/memory-store';
-import { saveExecutiveDraft } from './executive-drafts';
+import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 import type { SSEEventType } from '../../../server/sse';
 import { describeError, describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import type { CeoExecutiveSettings, CeoExecutiveSettingsStore, CeoFollowUpThread, ExecutiveExecutionMode } from './ceo-settings';
@@ -8,7 +8,7 @@ import { executiveMessages, type ExecutiveMessages } from './message-templates';
 
 export interface FollowUpAutopilotDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'saveDraft'>;
+  memoryStore: Pick<MemoryStore, 'saveDraft' | 'getDraftOutcome'>;
   /** #254: logicalId names the message, so a retry of the same nudge or digest is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
@@ -94,6 +94,7 @@ export class FollowUpAutopilot {
     this.isTicking = true;
     try {
       const nowMs = this.now();
+      startSentCommandFollowUps(this.deps);
       const settings = this.deps.store.getSettings();
       const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
       let nudged = 0;

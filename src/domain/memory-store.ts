@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { AssistantSettingsStore } from './assistant-settings-store';
 import { SqliteStore } from './db';
 import type { InboundMessageOptions } from './inbound-job-ledger';
+import type { DraftOutcome } from './send-ledger';
 import { resolveDataDir } from './data-dir';
 import type { EntityGraphStore, Bounded1HopContext, Bounded1HopOptions, PreResolvedContext } from './entity-graph';
 import { computePredictiveScore, type PredictiveChatScore, type PredictiveScoreStore } from '../sales/predictive-scorer';
@@ -166,6 +167,10 @@ export class MemoryStore {
 
   getDraft(id: string): AgentDraft | undefined {
     return this.sqlite.getDraft(id);
+  }
+
+  getDraftOutcome(id: string): DraftOutcome {
+    return this.getSendLedger().draftOutcome(id);
   }
 
   getPendingDrafts(chatId?: string): AgentDraft[] {
