@@ -107,6 +107,9 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
+/** #333: how many recent messages a closing turn may look back over to read the agent's last turn. */
+const ACKNOWLEDGEMENT_LOOKBACK = 30;
+
 /**
  * #333: the texts of the last run of messages from the agent or the owner at the end of `entries`.
  * Media reads as a placeholder such as "[image]", which the closing detector leaves to the model.
@@ -345,7 +348,7 @@ export class ModeratorAgent {
     const agentMode = storedMode === 'autopilot' && !this.isPersonaConfigured() ? 'copilot' : storedMode;
 
     // #333: thanks, "تمام", "ثواني وهرد عليك" or a friendly emoji answered in code, with no model call.
-    const acknowledgement = this.acknowledgementTurn(message, inboundText, history, agentMode, Boolean(options.dryRun));
+    const acknowledgement = this.acknowledgementTurn(message, inboundText, agentMode, Boolean(options.dryRun));
     if (acknowledgement) return acknowledgement;
 
     // 2. Build Gemini prompt with history and persona (applying CCR for oversized content)
@@ -891,16 +894,22 @@ ${message.text || message.transcription || `[${message.type}]`}
   private acknowledgementTurn(
     message: ChatMessage,
     inboundText: string,
-    history: ChatMessage[],
     agentMode: AgentMode,
     dryRun: boolean
   ): { decision: AgentDecision; draftCreated?: AgentDraft; shouldSendImmediately: boolean } | undefined {
     const preference = this.persona.acknowledgements ?? 'off';
     if (preference === 'off' || agentMode !== 'autopilot' || message.chatId.endsWith('@g.us')) return undefined;
     if (message.quotedMessage || message.replyToId) return undefined;
+    // Its own look back, wider than the prompt window, so the agent turn is read whole.
+    const history = this.memoryStore.getMessages(message.chatId, ACKNOWLEDGEMENT_LOOKBACK);
     // Only what was said before the customer's message; an automation or a phone reply saved during
     // the burst window is not what the customer answered.
+    // Someone already wrote after the customer (the owner from the phone, an automation): the model
+    // sees that and decides; answering here could reply twice.
+    if (history.some((entry) => entry.isFromMe && entry.timestamp > message.timestamp)) return undefined;
     const earlier = history.filter((entry) => entry.id !== message.id && entry.timestamp <= message.timestamp);
+    // With no customer message in a full look back, the agent turn may be cut off before its question.
+    if (history.length >= ACKNOWLEDGEMENT_LOOKBACK && !earlier.some((entry) => !entry.isFromMe)) return undefined;
     let agentTurn = agentTurnAtEnd(earlier);
     // The agent (or the owner) reacted to the customer's previous closing and wrote nothing, so this
     // closing follows that one and the agent turn before it decides.
@@ -910,15 +919,20 @@ ${message.text || message.transcription || `[${message.type}]`}
     if (reactedToClosing) {
       agentTurn = agentTurnAtEnd(earlier.slice(0, -1));
       const previousText = previous.text || previous.transcription || '';
-      if (!detectClosingTurn(previousText, agentTurn.join('\n') || undefined)) return undefined;
+      const previousKind = detectClosingTurn(previousText, agentTurn.join('\n') || undefined);
+      // After a hold the customer comes back with the answer, which the model reads.
+      if (!previousKind || previousKind === 'hold') return undefined;
     }
     const kind = detectClosingTurn(inboundText, agentTurn.length > 0 ? agentTurn.join('\n') : undefined);
     if (!kind) return undefined;
 
-    const permitted = (intent: string) => evaluatePermission(this.policy, { intent, confidence: 1, requestedAction: 'reply', inboundText });
-    const byAcknowledgementRule = permitted(ACKNOWLEDGEMENT_INTENT);
-    const ruled = byAcknowledgementRule.matchedRuleId !== null;
-    const action = ruled ? byAcknowledgementRule.action : permitted('casual_chat').action;
+    // Only a rule written for acknowledgements decides them; a catch-all "*" does not outrank the
+    // owner's casual_chat rule, which is what these turns are without the setting.
+    const ownRules = this.policy.rules.filter((rule) => rule.intent === ACKNOWLEDGEMENT_INTENT);
+    const ruled = ownRules.length > 0;
+    const action = evaluatePermission(ruled ? { ...this.policy, rules: ownRules } : this.policy, {
+      intent: ruled ? ACKNOWLEDGEMENT_INTENT : 'casual_chat', confidence: 1, requestedAction: 'reply', inboundText
+    }).action;
     if (!ruled && action !== 'reply') return undefined;
 
     const disclosure = resolveDisclosurePolicy(this.persona.disclosure);
