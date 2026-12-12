@@ -246,8 +246,6 @@ describe('Agentic Harness & MCP Context-DB Tools', () => {
         memoryStore: store,
         whatsappClient: {
           getState: () => ({ state: 'connected', updatedAt: Date.now(), qr: null, phoneNumber: null, name: null }),
-          sendMessage: async () => ({ messageId: 'm1' }),
-          sendReaction: async () => ({ messageId: 'r1' }),
         },
         moderatorAgent: moderator,
         getDelivery: () => {

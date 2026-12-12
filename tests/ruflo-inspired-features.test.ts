@@ -178,6 +178,7 @@ describe('Ruflo-Inspired Backend, AI Harness & Agentic Tools', () => {
       dbPath: ':memory:',
       sendDirectMessage: async (chatId, text) => {
         sent.push({ chatId, text });
+        return 'sent';
       },
     });
     try {
@@ -256,7 +257,7 @@ describe('Ruflo-Inspired Backend, AI Harness & Agentic Tools', () => {
     const taskEngine = new TaskSwitchEngine({ dbPath: ':memory:' });
     const ceoSettings = new CeoExecutiveSettingsStore(':memory:');
     const consensusEngine = new TeamConsensusEngine({ dbPath: ':memory:' });
-    const initiator = new ConversationInitiator({ dbPath: ':memory:', sendDirectMessage: async () => {} });
+    const initiator = new ConversationInitiator({ dbPath: ':memory:', sendDirectMessage: async () => 'sent' });
 
     try {
       registerRufloHarnessTools(registry, 'default', {

@@ -20,6 +20,23 @@ function isContextDomain(value: unknown): value is ContextDomain {
   return value === 'memory' || value === 'dossier' || value === 'fold' || value === 'experience';
 }
 
+/**
+ * A phone number in international form (+20…, 0020… or 20…) becomes its WhatsApp chat id; a JID is
+ * canonicalized when the transport can. A local number (leading 0) is refused rather than guessed.
+ */
+async function recipientJid(ctx: McpToolContext, raw: string): Promise<string> {
+  const value = raw.trim();
+  let jid = value;
+  if (!value.includes('@')) {
+    const digits = value.replace(/[\s().-]/g, '').replace(/^\+|^00/, '');
+    if (!/^[1-9]\d{7,14}$/.test(digits)) {
+      throw new Error('chatId must be a WhatsApp JID or a phone number with its country code, for example +201001234567');
+    }
+    jid = `${digits}@s.whatsapp.net`;
+  }
+  return ctx.whatsappClient.canonicalizeJid ? ctx.whatsappClient.canonicalizeJid(jid) : jid;
+}
+
 function resolveDbPath(ctx: McpToolContext, filename: string): string | undefined {
   return ctx.dataDir ? join(ctx.dataDir, filename) : undefined;
 }
@@ -196,14 +213,25 @@ export const teamAndTaskMcpTools: McpToolDefinition[] = [
     handler: async (args, ctx) => {
       const initiator = new ConversationInitiator({
         dbPath: resolveDbPath(ctx, 'initiated-conversations.sqlite'),
-        sendDirectMessage: async (chatId, text) => {
-          await ctx.whatsappClient.sendMessage(chatId, text);
+        // #246: through the send ledger, keyed by the initiation, never the raw socket.
+        sendDirectMessage: async (chatId, text, initiationId) => {
+          const { intent } = await ctx.getDelivery().sendText({
+            sourceKind: 'mcp', sourceId: `initiate:${initiationId}`, sourceRevision: 1,
+            actionKind: 'text', chatId, text, policyRevision: 1,
+          });
+          if (['accepted', 'delivered', 'read'].includes(intent.state)) return 'sent';
+          if (intent.state === 'uncertain') return 'pending';
+          // Nothing reached WhatsApp. An outreach that misses its moment is not queued for later.
+          const ledger = ctx.memoryStore.getSendLedger();
+          if (intent.state === 'queued') ledger.failQueued(intent.id, 'initiation_not_sent');
+          const reason = ledger.getEvents(intent.id).at(-1)?.reason ?? intent.state;
+          throw new Error(`Opening message was not sent (${reason})`);
         },
       });
       try {
         return await initiator.initiate({
           brandId: resolveBrandId(args.brandId),
-          chatId: requiredString(args.chatId, 'chatId'),
+          chatId: await recipientJid(ctx, requiredString(args.chatId, 'chatId')),
           recipientName: optionalString(args.recipientName, 'recipientName'),
           purpose: toPurpose(requiredString(args.purpose, 'purpose')),
           goal: requiredString(args.goal, 'goal'),

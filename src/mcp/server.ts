@@ -11,7 +11,7 @@ import { auditKeyTransparency } from '../security/key-transparency';
 import { getReplyWindowStatus } from '../crm/compliance-guard';
 import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
-import { jsonContent, type McpToolContext } from './tool-registry';
+import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -32,7 +32,9 @@ const READ_ONLY_TOOLS = new Set([
   'whatsapp_audit_key_transparency', 'whatsapp_check_reply_window', 'whatsapp_get_usage_summary', 'whatsapp_query_sql_readonly'
 ]);
 
-export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery'> & {
+export type WhatsAppMcpServerDeps = Omit<McpToolContext, 'getDelivery' | 'whatsappClient'> & {
+  /** The full transport stays here, behind the delivery service; tools see only McpToolConnection. */
+  whatsappClient: McpToolTransport;
   sendIntents?: SendIntentService;
   /** Trusted owner-side discovery and invocation restriction, never caller supplied. */
   allowedTools?: ReadonlySet<string>;
@@ -50,8 +52,16 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
     sendText: (chatId, text, options) => deps.whatsappClient.sendMessage(chatId, text, options),
     sendReaction: (chatId, messageId, emoji) => deps.whatsappClient.sendReaction(chatId, messageId, emoji)
   });
+  // #246: tools get the connection only; every send goes through getDelivery and the ledger.
+  const connection = deps.whatsappClient;
   const toolCtx: McpToolContext = {
     ...deps,
+    whatsappClient: {
+      getState: () => connection.getState(),
+      canonicalizeJid: connection.canonicalizeJid?.bind(connection),
+      start: connection.start?.bind(connection),
+      disconnect: connection.disconnect?.bind(connection),
+    },
     getDelivery,
   };
   const server = new Server(
