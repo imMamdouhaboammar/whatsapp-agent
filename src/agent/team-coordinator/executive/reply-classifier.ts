@@ -16,6 +16,8 @@ export interface ClassifiedEmployeeReply {
   peerNameOrRole: string | null;
   /** #306: one line for the CEO about the reply's effect on the task, in the CEO's language. */
   ceoSummary: string | null;
+  /** #306: true when the model failed or answered outside the contract; the intent is then a placeholder. */
+  unreadable?: true;
 }
 
 const MAX_SUMMARY_LENGTH = 280;
@@ -25,6 +27,7 @@ const FALLBACK: ClassifiedEmployeeReply = {
   blockerReason: null,
   peerNameOrRole: null,
   ceoSummary: null,
+  unreadable: true,
 };
 
 const VALID_INTENTS: readonly EmployeeReplyIntent[] = [
@@ -78,7 +81,7 @@ export async function classifyEmployeeReply(
     'Return ONLY valid JSON with:',
     '- intent: one of "done" | "eta_committed" | "blocked" | "sick_leave" | "waiting_on_peer" | "general_update"',
     '- etaMinutesFromNow: positive integer if employee promised a time/deadline (e.g. "بعد ساعتين"=120, "بكرة"=1440), else null',
-    '- blockerReason: short reason in Arabic/English if blocked/sick/waiting, else null',
+    '- blockerReason: short operational reason if blocked/sick/waiting, else null. For a health, family or other personal reason write only "personal reason".',
     '- peerNameOrRole: name or role of teammate they are waiting on if intent="waiting_on_peer", else null',
     `- ceoSummary: one short line in ${input.ceoLanguage} telling the manager what the reply means for the task (status, new time, what is blocked and what decision is needed). Never quote the employee. Never mention health, family or other personal details; say only the effect, such as "unavailable today".`,
     '',

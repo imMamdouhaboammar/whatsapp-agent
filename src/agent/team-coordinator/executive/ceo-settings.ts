@@ -53,8 +53,13 @@ export interface ReplyRoutingRecord {
   routing: ReplyRouting;
   reason: ReplyRoutingReason;
   messagedCeo: boolean;
+  /** The classifier's line for the CEO, already free of the employee's words; null for an absence. */
+  summary: string | null;
   createdAt: number;
 }
+
+/** Routing records older than this are pruned as new ones arrive. */
+const REPLY_ROUTING_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export interface CeoFollowUpThread {
   chatId: string;
@@ -272,9 +277,12 @@ export class CeoExecutiveSettingsStore {
         routing TEXT NOT NULL CHECK (routing IN ('ignore', 'digest', 'notify', 'decide')),
         reason TEXT NOT NULL,
         messaged_ceo INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
+        summary TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (chat_id, message_id)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_chat ON ceo_reply_routing(chat_id, id);
+      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_task ON ceo_reply_routing(chat_id, task_key, id);
+      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_created ON ceo_reply_routing(created_at);
     `);
     this.ensureColumns();
   }
@@ -461,18 +469,39 @@ export class CeoExecutiveSettingsStore {
     return this.getSettings();
   }
 
-  /** #306: keeps the outcome of an employee reply, without its text, for the task log. */
+  /**
+   * #306: keeps the outcome of an employee reply, without its text, for the task log.
+   * The first record for a message stands; records older than 30 days are pruned.
+   */
   recordReplyRouting(record: Omit<ReplyRoutingRecord, 'createdAt'>, now = Date.now()): void {
     this.db
-      .prepare(`INSERT INTO ceo_reply_routing (chat_id, task_key, message_id, routing, reason, messaged_ceo, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(record.chatId, record.taskKey, record.messageId, record.routing, record.reason, record.messagedCeo ? 1 : 0, now);
+      .prepare(`INSERT OR IGNORE INTO ceo_reply_routing (chat_id, task_key, message_id, routing, reason, messaged_ceo, summary, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(record.chatId, record.taskKey, record.messageId, record.routing, record.reason, record.messagedCeo ? 1 : 0, record.summary, now);
+    this.db.prepare('DELETE FROM ceo_reply_routing WHERE created_at < ?').run(now - REPLY_ROUTING_RETENTION_MS);
+  }
+
+  /** #306: the newest reply summary on each chat's current task, for the digest. */
+  latestReplySummaries(): Map<string, string> {
+    const rows = this.db
+      .query(`SELECT r.chat_id AS chat_id, r.summary AS summary
+              FROM ceo_reply_routing r
+              JOIN ceo_followup_threads t ON t.chat_id = r.chat_id
+                AND COALESCE(NULLIF(t.task_key, ''), 'legacy-' || t.created_at) = r.task_key
+              WHERE r.id = (SELECT MAX(id) FROM ceo_reply_routing n
+                            WHERE n.chat_id = r.chat_id AND n.task_key = r.task_key AND n.summary IS NOT NULL)`)
+      .all();
+    const summaries = new Map<string, string>();
+    for (const row of rows) {
+      if (isRecord(row) && typeof row.chat_id === 'string' && typeof row.summary === 'string') summaries.set(row.chat_id, row.summary);
+    }
+    return summaries;
   }
 
   /** Oldest first. */
   listReplyRoutings(chatId: string, limit = 200): ReplyRoutingRecord[] {
     const rows = this.db
-      .query(`SELECT chat_id, task_key, message_id, routing, reason, messaged_ceo, created_at
+      .query(`SELECT chat_id, task_key, message_id, routing, reason, messaged_ceo, summary, created_at
               FROM ceo_reply_routing WHERE chat_id = ? ORDER BY id DESC LIMIT ?`)
       .all(chatId, limit);
     return rows.flatMap((row) => {
@@ -876,7 +905,7 @@ export class CeoExecutiveSettingsStore {
 
 const REPLY_ROUTINGS: readonly ReplyRouting[] = ['ignore', 'digest', 'notify', 'decide'];
 const REPLY_ROUTING_REASONS: readonly ReplyRoutingReason[] = [
-  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update'
+  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update', 'unreadable'
 ];
 
 function toReplyRoutingRecord(row: unknown): ReplyRoutingRecord | null {
@@ -891,6 +920,7 @@ function toReplyRoutingRecord(row: unknown): ReplyRoutingRecord | null {
     routing,
     reason,
     messagedCeo: row.messaged_ceo === 1,
+    summary: typeof row.summary === 'string' ? row.summary : null,
     createdAt: row.created_at,
   };
 }

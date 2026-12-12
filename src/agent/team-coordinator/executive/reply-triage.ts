@@ -27,22 +27,29 @@ export type ReplyRoutingReason =
   | 'blocker'
   | 'waiting_on_peer'
   | 'new_time'
-  | 'progress_update';
+  | 'progress_update'
+  | 'unreadable';
 
 const tokens = (text: string) => defaultArabicNormalizer.tokenizeForSearch(text);
 
 // Stored normalized, the same way a reply is read, so spelling variants (أ/ا, ة/ه) match.
+// A yes or no ("أيوه", "آه", "sure", "إن شاء الله") stays out: the last reminder asks a yes-or-no
+// question, so it is an answer for the classifier.
 const ACK_WORDS = new Set([
-  'ok', 'okay', 'okk', 'kk', 'sure', 'thanks', 'thank', 'thx', 'ty', 'noted', 'np', 'alright', 'cool',
+  'ok', 'okay', 'okk', 'kk', 'thanks', 'thank', 'thx', 'ty', 'noted', 'np', 'alright', 'cool',
   'تمام', 'ماشي', 'حاضر', 'اوك', 'اوكي', 'طيب', 'شكرا', 'مشكور', 'مشكوره', 'تسلم', 'تسلمي', 'تسلمين',
-  'ايوه', 'اه', 'ابشر', 'زين', 'اكيد', 'متشكر', 'متشكره', 'الف', 'مرسي',
+  'ابشر', 'زين', 'متشكر', 'متشكره', 'مرسي',
 ].flatMap(tokens));
-const ACK_PHRASES = ['on it', 'will do', 'got it', 'ان شاء الله', 'يعطيك العافية', 'تسلم ايدك'].map(tokens);
+const ACK_PHRASES = ['on it', 'will do', 'got it', 'يعطيك العافية', 'تسلم ايدك'].map(tokens);
 const FILLERS = new Set([
   'you', 'so', 'much', 'very', 'sir', 'boss', 'يا', 'فندم', 'باشا', 'حبيبي', 'استاذ', 'بيه', 'سيدي', 'جزيلا', 'كتير',
 ].flatMap(tokens));
 const MAX_ACK_TOKENS = 6;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+/** Emoji that only acknowledge; any other emoji-only reply (✅, ❌, 🤒, ?) goes to the classifier. */
+const ACK_EMOJI = /[\u{1F44D}\u{1F44C}\u{1F64F}\u{1F44F}\u{1F4AA}\u{1FAE1}\u{2764}\u{1F642}\u{1F60A}\u{1F339}]/gu;
+/** Variation selector, joiner, skin tones and spaces that can sit beside an acknowledgement emoji. */
+const EMOJI_MODIFIERS = /\u{FE0F}|\u{200D}|\u{1F3FB}|\u{1F3FC}|\u{1F3FD}|\u{1F3FE}|\u{1F3FF}|\s/gu;
 
 function phraseAt(words: string[], index: number): number {
   for (const phrase of ACK_PHRASES) {
@@ -55,7 +62,10 @@ function phraseAt(words: string[], index: number): number {
 export function isAcknowledgementOnly(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (!LETTER_OR_DIGIT.test(trimmed)) return true;
+  if (!LETTER_OR_DIGIT.test(trimmed)) {
+    const ackEmoji = trimmed.match(ACK_EMOJI)?.length ?? 0;
+    return ackEmoji > 0 && trimmed.replace(ACK_EMOJI, '').replace(EMOJI_MODIFIERS, '') === '';
+  }
   const words = tokens(trimmed);
   if (words.length === 0 || words.length > MAX_ACK_TOKENS) return false;
   let acknowledged = false;
@@ -83,9 +93,9 @@ const ROUTE_BY_INTENT: Record<EmployeeReplyIntent, { routing: ReplyRouting; reas
   general_update: { routing: 'digest', reason: 'progress_update' },
 };
 
-/** One routing outcome per classified reply; a classifier failure reads as a progress update. */
-export function routeEmployeeReply(intent: EmployeeReplyIntent): { routing: ReplyRouting; reason: ReplyRoutingReason } {
-  return ROUTE_BY_INTENT[intent];
+/** One routing outcome per classified reply. A reply the classifier could not read goes to the CEO. */
+export function routeEmployeeReply(intent: EmployeeReplyIntent, unreadable = false): { routing: ReplyRouting; reason: ReplyRoutingReason } {
+  return unreadable ? { routing: 'notify', reason: 'unreadable' } : ROUTE_BY_INTENT[intent];
 }
 
 /** Whether the CEO hears about this reply right away under the owner's policy. */

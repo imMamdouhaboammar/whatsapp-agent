@@ -336,6 +336,18 @@ export class CeoCommandHandler {
     return isStaff ? staffTurn('executive_staff_message') : null;
   }
 
+  /** Returns whether the CEO's copy went out. */
+  private async forwardToCeo(thread: CeoFollowUpThread, message: ChatMessage, text: string): Promise<boolean> {
+    try {
+      await this.deps.sendDirectMessage(thread.ceoChatId, text, `reply_forward:${message.chatId}:${message.id}`);
+      this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
+      return true;
+    } catch (err) {
+      logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
+      return false;
+    }
+  }
+
   private async handleEmployeeReply(message: ChatMessage, thread: CeoFollowUpThread): Promise<void> {
     const now = Date.now();
     const phone = thread.chatId.replace(/@.*/, '');
@@ -355,7 +367,19 @@ export class CeoCommandHandler {
       });
     const route: { routing: ReplyRouting; reason: ReplyRoutingReason } = acknowledgement
       ? { routing: 'ignore', reason: 'acknowledgement' }
-      : routeEmployeeReply(classified.intent);
+      : routeEmployeeReply(classified.intent, classified.unreadable === true);
+    const summary = classified.intent === 'sick_leave' ? null : classified.ceoSummary;
+    const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({
+      chatId: thread.chatId, taskKey: thread.taskKey, messageId: message.id, routing: route.routing, reason: route.reason, messagedCeo, summary,
+    }, now);
+
+    if (acknowledgement) {
+      // An acknowledgement keeps the task as it stands: the agreed time, the nudges and any open check-in.
+      this.deps.store.updateFollowUpThreadState(thread.chatId, { lastEmployeeReplyAt: now }, now);
+      const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
+      record(messageCeo && await this.forwardToCeo(thread, message, `📩 رد جديد من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`));
+      return;
+    }
 
     let nextState: FollowUpThreadState = 'replied';
     let nextStatus: 'active' | 'completed' = 'active';
@@ -407,34 +431,20 @@ export class CeoCommandHandler {
     }, now);
 
     const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
-    this.deps.store.recordReplyRouting({
-      chatId: thread.chatId,
-      taskKey: thread.taskKey,
-      messageId: message.id,
-      routing: route.routing,
-      reason: route.reason,
-      messagedCeo: messageCeo,
-    }, now);
-    if (messageCeo) {
-      // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
-      const notifyText = settings.notifyPolicy === 'all'
-        ? `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`
-        : executiveMessages(settings.messageLocale).employeeReply({
-          label,
-          task: thread.taskSummary,
-          kind: classified.intent === 'sick_leave' ? 'absence'
-            : classified.intent === 'done' || classified.intent === 'waiting_on_peer' ? classified.intent : 'other',
-          summary: classified.intent === 'sick_leave' ? null : classified.ceoSummary,
-          blocker: classified.intent === 'sick_leave' ? null : classified.blockerReason,
-          decisionNeeded: route.routing === 'decide',
-        });
-      try {
-        await this.deps.sendDirectMessage(thread.ceoChatId, notifyText, `reply_forward:${message.chatId}:${message.id}`);
-        this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
-      } catch (err) {
-        logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
-      }
-    }
+    // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
+    const notifyText = settings.notifyPolicy === 'all'
+      ? `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`
+      : executiveMessages(settings.messageLocale).employeeReply({
+        label,
+        task: thread.taskSummary,
+        kind: route.reason === 'unreadable' ? 'unreadable'
+          : classified.intent === 'sick_leave' ? 'absence'
+          : classified.intent === 'done' || classified.intent === 'waiting_on_peer' ? classified.intent : 'other',
+        summary,
+        blocker: classified.intent === 'sick_leave' ? null : classified.blockerReason,
+        decisionNeeded: route.routing === 'decide',
+      });
+    record(messageCeo && await this.forwardToCeo(thread, message, notifyText));
 
     if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
       await this.deps.conflictMediator.mediate({

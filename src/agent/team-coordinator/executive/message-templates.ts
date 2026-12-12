@@ -49,6 +49,7 @@ interface ExecutiveCatalog {
   replyDone: string;
   replyWaitingOnPeer: string;
   replyUnavailable: string;
+  replyUnreadable: string;
 }
 
 const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
@@ -75,7 +76,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'قال إن المهمة خلصت.',
     replyWaitingOnPeer: 'مستني حد من الفريق عشان يكمل.',
-    replyUnavailable: '{label} مش متاح النهاردة، فوقفت متابعة "{task}" 24 ساعة.'
+    replyUnavailable: '{label} مش متاح النهاردة، فوقفت متابعة "{task}" 24 ساعة.',
+    replyUnreadable: 'ماقدرتش أفهم رده، شوف المحادثة من الداشبورد.'
   },
   'ar-SA': {
     fallbackName: 'يا الغالي',
@@ -100,7 +102,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyHeadline: '📩 {label} بخصوص "{task}":',
     replyDone: 'يقول إن المهمة خلصت.',
     replyWaitingOnPeer: 'ينتظر أحد من الفريق عشان يكمل.',
-    replyUnavailable: '{label} مو متاح اليوم، فوقفت متابعة "{task}" 24 ساعة.'
+    replyUnavailable: '{label} مو متاح اليوم، فوقفت متابعة "{task}" 24 ساعة.',
+    replyUnreadable: 'ما قدرت أفهم رده، شوف المحادثة من لوحة التحكم.'
   },
   ar: {
     fallbackName: 'زميلنا',
@@ -125,7 +128,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyHeadline: '📩 {label} بشأن "{task}":',
     replyDone: 'يفيد بأن المهمة أُنجزت.',
     replyWaitingOnPeer: 'ينتظر أحد أعضاء الفريق ليكمل.',
-    replyUnavailable: '{label} غير متاح اليوم، فأوقفت متابعة "{task}" لمدة 24 ساعة.'
+    replyUnavailable: '{label} غير متاح اليوم، فأوقفت متابعة "{task}" لمدة 24 ساعة.',
+    replyUnreadable: 'تعذر عليّ فهم رده، يمكنك مراجعة المحادثة من لوحة التحكم.'
   },
   en: {
     fallbackName: 'team',
@@ -150,7 +154,8 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     replyHeadline: '📩 {label} on "{task}":',
     replyDone: 'Says the task is done.',
     replyWaitingOnPeer: 'Waiting on a teammate to continue.',
-    replyUnavailable: '{label} is unavailable today, so I paused the follow-up on "{task}" for 24 hours.'
+    replyUnavailable: '{label} is unavailable today, so I paused the follow-up on "{task}" for 24 hours.',
+    replyUnreadable: 'I could not read this reply. You can open the chat on the dashboard.'
   }
 };
 
@@ -237,7 +242,7 @@ export interface ExecutiveMessages {
 export interface EmployeeReplyFacts {
   label: string;
   task: string;
-  kind: 'done' | 'absence' | 'waiting_on_peer' | 'other';
+  kind: 'done' | 'absence' | 'waiting_on_peer' | 'unreadable' | 'other';
   /** One line from the classifier, written for the CEO; null when it gave none. */
   summary: string | null;
   blocker: string | null;
@@ -286,7 +291,9 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
     },
     employeeReply({ label, task, kind, summary, blocker, decisionNeeded }) {
       if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });
-      const fallback = kind === 'done' ? catalog.replyDone : kind === 'waiting_on_peer' ? catalog.replyWaitingOnPeer : null;
+      const fallback = kind === 'done' ? catalog.replyDone
+        : kind === 'waiting_on_peer' ? catalog.replyWaitingOnPeer
+        : kind === 'unreadable' ? catalog.replyUnreadable : null;
       const body = summary ?? (blocker ? renderTemplate(catalog.briefBlocker, { reason: blocker }) : fallback);
       return [
         renderTemplate(catalog.replyHeadline, { label, task }),

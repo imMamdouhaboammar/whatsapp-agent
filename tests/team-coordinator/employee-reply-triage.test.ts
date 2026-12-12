@@ -3,6 +3,8 @@ import { Hono } from 'hono';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
 import { isAcknowledgementOnly } from '../../src/agent/team-coordinator/executive/reply-triage';
+import { FollowUpAutopilot } from '../../src/agent/team-coordinator/executive/followup-autopilot';
+import { zonedSlot } from '../../src/domain/zoned-time';
 import type { ChatMessage, ChatSummary } from '../../src/domain/types';
 import { registerCeoExecutiveSettingsRoutes } from '../../src/server/team-coordinator-executive-routes';
 
@@ -22,6 +24,7 @@ function fixture(classification: unknown = { intent: 'general_update' }, options
   const chats = new Map<string, ChatSummary>();
   const sent: Array<{ chatId: string; text: string }> = [];
   const prompts: string[] = [];
+  let sendsFail = false;
   const handler = new CeoCommandHandler({
     store,
     memoryStore: {
@@ -39,14 +42,19 @@ function fixture(classification: unknown = { intent: 'general_update' }, options
         return { text: JSON.stringify(classification) };
       },
     },
-    sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+    sendDirectMessage: async (chatId, text) => {
+      if (sendsFail) throw new Error('socket closed');
+      sent.push({ chatId, text });
+    },
     publishSse: () => {},
   });
+  const handleRaw = (m: ChatMessage) => handler.tryHandle(m);
+  const failSends = () => { sendsFail = true; };
   const reply = async (text: string) => {
     const result = await handler.tryHandle(message(text));
     expect(result?.decision).toMatchObject({ action: 'ignore', intent: 'executive_employee_reply' });
   };
-  return { store, sent, prompts, reply };
+  return { store, sent, prompts, reply, handleRaw, failSends };
 }
 
 describe('employee reply triage (#306)', () => {
@@ -73,9 +81,24 @@ describe('employee reply triage (#306)', () => {
   });
 
   it('tells acknowledgements apart from short replies that carry news', () => {
-    for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم']) expect(isAcknowledgementOnly(text)).toBe(true);
-    for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '']) {
+    for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم', '🙏🏽']) expect(isAcknowledgementOnly(text)).toBe(true);
+    // A yes or no answers the last reminder's question, and a status emoji is news.
+    for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '', 'أيوه', 'آه', 'اكيد', 'sure', 'ان شاء الله', '✅', '❌', '🤒', '?']) {
       expect(isAcknowledgementOnly(text)).toBe(false);
+    }
+  });
+
+  it('leaves the task as it stands when the reply only acknowledges', async () => {
+    const f = fixture();
+    try {
+      const eta = Date.now() + 2 * 60 * 60_000;
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000 });
+      await f.reply('تمام');
+      const thread = f.store.getFollowUpThread(EMPLOYEE);
+      expect(thread).toMatchObject({ state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000 });
+      expect(thread?.lastEmployeeReplyAt).not.toBeNull();
+    } finally {
+      f.store.close();
     }
   });
 
@@ -133,12 +156,14 @@ describe('employee reply triage (#306)', () => {
     }
   });
 
-  it('keeps a reply for the digest when the classifier fails', async () => {
+  it('tells the CEO a reply needs a look when the classifier fails, without quoting it', async () => {
     const f = fixture(undefined, { failModel: true });
     try {
-      await f.reply('في مشكلة كبيرة');
-      expect(f.sent).toEqual([]);
-      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['digest']);
+      await f.reply('العميل رافض، محتاج قرارك');
+      expect(f.sent).toHaveLength(1);
+      expect(f.sent[0]?.text).toContain('Sara');
+      expect(f.sent[0]?.text).not.toContain('العميل رافض');
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['notify', 'unreadable']]);
     } finally {
       f.store.close();
     }
@@ -152,6 +177,7 @@ describe('employee reply triage (#306)', () => {
       expect(f.prompts[0]).toContain('ceoSummary');
       expect(f.prompts[0]).toContain('English');
       expect(f.prompts[0]).toMatch(/never quote/i);
+      expect(f.prompts[0]).toMatch(/blockerReason[^\n]*personal reason/);
     } finally {
       f.store.close();
     }
@@ -176,6 +202,42 @@ describe('employee reply triage (#306)', () => {
       await f.reply('مش قادرة أفتح الملفات');
       expect(f.sent).toEqual([]);
       expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['decide']);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('reply routing log (#306)', () => {
+  it('records whether the CEO was really told, once per message', async () => {
+    const f = fixture({ intent: 'done', ceoSummary: 'Sara says the deck is finished.' });
+    try {
+      const done = message('خلصت');
+      f.failSends();
+      await f.handleRaw(done);
+      await f.handleRaw(done);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.messagedCeo])).toEqual([['notify', false]]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('puts the latest digest summary and the agreed time in the digest', async () => {
+    const f = fixture({ intent: 'eta_committed', etaMinutesFromNow: 120, ceoSummary: 'Sara will send the deck in two hours.' });
+    try {
+      await f.reply('هبعته كمان ساعتين');
+      expect(f.sent).toEqual([]);
+      const now = Date.now();
+      f.store.updateSettings({ timeZone: 'UTC', digestTimes: [zonedSlot(now, 'UTC').hhmm] });
+      const digests: string[] = [];
+      const autopilot = new FollowUpAutopilot({
+        store: f.store, memoryStore: { saveDraft: () => {}, getDraftOutcome: () => 'waiting' as const }, publishSse: () => {}, now: () => now,
+        sendDirectMessage: async (_chatId, text) => { digests.push(text); },
+      });
+      expect((await autopilot.tick()).digestSent).toBe(true);
+      const eta = f.store.getFollowUpThread(EMPLOYEE)?.etaAt ?? 0;
+      expect(digests[0]).toContain('Sara will send the deck in two hours.');
+      expect(digests[0]).toContain(zonedSlot(eta, 'UTC').hhmm);
     } finally {
       f.store.close();
     }
