@@ -1,17 +1,19 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+
 async function createStandaloneRuntime() {
   // Keep datastore/provider modules out of the attached client's startup path.
-  const { GeminiClient } = await import('../ai/gemini-client');
+  const { createGeminiClient } = await import('../ai/provider-config');
   const { ModeratorAgent } = await import('../ai/moderator-agent');
   const { MemoryStore } = await import('../domain/memory-store');
   const { resolveDataDir, resolveDataPath } = await import('../domain/data-dir');
   const { WhatsAppSocketClient } = await import('../transport/whatsapp-socket');
   const { createMcpRuntime } = await import('./runtime');
   const { resolveRuntimeDatastore } = await import('../persistence/postgres/runtime-selection');
+
   resolveRuntimeDatastore();
   const dataDir = resolveDataDir();
   const memoryStore = new MemoryStore({ dataDir });
-  const geminiClient = new GeminiClient({ provider: 'vertex' });
+  const geminiClient = createGeminiClient(process.env);
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore);
 
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.

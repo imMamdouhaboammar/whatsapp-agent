@@ -20,7 +20,8 @@ import { registerOperationalHarnessTools } from './agent/harness-tools';
 import { registerContextHarnessTools } from './agent/context-harness-tools';
 import type { FollowUpTrigger } from './agent/follow-ups';
 import { AudioTranscriber } from './ai/audio-transcriber';
-import { GeminiClient } from './ai/gemini-client';
+import type { GeminiClient } from './ai/gemini-client';
+import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
@@ -115,10 +116,12 @@ export async function createFableWhatsAppAgent(options: {
   const sse = new SSEBroadcaster();
   const memoryStore = new MemoryStore({ dataDir, brandId });
   const diagnostics = new DiagnosticsCore();
-  const geminiClient = new GeminiClient({provider:'vertex'});
+  // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
+  const modelProvider = resolveGeminiProviderConfig(process.env);
+  const geminiClient = createGeminiClient(process.env);
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient);
   const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly:true}) : undefined;
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
   const rateLimiter = new HumanRateLimiter({
     minDelayMs: 1500,
     maxDelayMs: 4500

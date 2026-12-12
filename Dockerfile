@@ -21,6 +21,8 @@ ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3000
 ENV DATA_DIR=/app/data
+# The slim runtime has no gcloud CLI: authenticate model calls with GEMINI_API_KEY (WA-AUDIT-01).
+ENV GEMINI_PROVIDER=api_key
 
 # Install dependencies strictly from the committed lockfile.
 COPY package.json bun.lock patch-baileys.mjs ./

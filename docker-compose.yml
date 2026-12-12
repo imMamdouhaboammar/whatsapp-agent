@@ -40,6 +40,8 @@ services:
       - AGENT_DASHBOARD_TOKEN=${AGENT_DASHBOARD_TOKEN:?Set AGENT_DASHBOARD_TOKEN in .env (min 24 chars, see .env.example)}
       - AGENT_ALLOWED_ORIGINS=${AGENT_ALLOWED_ORIGINS:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env (see .env.example)}
+      # The slim image ships no gcloud, so the container authenticates with the API key.
+      - GEMINI_PROVIDER=${GEMINI_PROVIDER:-api_key}
       - GEMINI_MODEL=${GEMINI_MODEL:-}
       - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
       - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-us-central1}
