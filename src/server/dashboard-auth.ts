@@ -1,6 +1,8 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { getConnInfo } from 'hono/bun';
+import { hashChatId, logEvent } from '../observability/safe-log';
 
 const SESSION_COOKIE = 'wa_owner_session';
 const SESSION_SECONDS = 12 * 60 * 60;
@@ -8,6 +10,23 @@ const SESSION_SECONDS = 12 * 60 * 60;
 const SESSION_EPOCH_SPACE = 2 ** 21;
 const SESSION_EPOCH_BASE = randomInt(0, 2 ** 32) * SESSION_EPOCH_SPACE;
 let sessionEpochSequence = 0;
+
+const FAILURE_LIMIT = 5;
+const FAILURE_IDLE_MS = 15 * 60_000;
+const MAX_FAILURE_PEERS = 1024;
+const BASE_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 5 * 60_000;
+interface LoginFailures { count: number; lastFailure: number; blockedUntil: number }
+
+function loginPeer(c: Context): string {
+  // Only trust the actual transport peer. Forwarded headers are caller input
+  // unless a deployment separately establishes a trusted proxy boundary.
+  try {
+    return getConnInfo(c).remote.address ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 interface BrowserSession { expiresAt: number; epoch: number }
 
@@ -63,6 +82,34 @@ export function isAppOpenLocal(app: Hono): boolean {
 export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   const sessions = new Map<string, BrowserSession>();
   const verifiedOwners = new WeakSet<Context>();
+  const loginFailures = new Map<string, LoginFailures>();
+
+  function readFailures(peer: string, now: number): LoginFailures | undefined {
+    const record = loginFailures.get(peer);
+    if (record && now - record.lastFailure >= FAILURE_IDLE_MS) {
+      loginFailures.delete(peer);
+      return undefined;
+    }
+    return record;
+  }
+
+  function retryAfter(peer: string, now: number): number {
+    const record = readFailures(peer, now);
+    if (record) return Math.max(0, Math.ceil((record.blockedUntil - now) / 1000));
+    if (loginFailures.size < MAX_FAILURE_PEERS) return 0;
+    for (const key of loginFailures.keys()) readFailures(key, now);
+    // Do not evict a live restriction to admit an unbounded set of new peers.
+    return loginFailures.size >= MAX_FAILURE_PEERS ? BASE_BACKOFF_MS / 1000 : 0;
+  }
+
+  function recordFailure(peer: string, now: number): void {
+    const count = Math.min((readFailures(peer, now)?.count ?? 0) + 1, FAILURE_LIMIT + 4);
+    const delay = count < FAILURE_LIMIT ? 0
+      : Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (count - FAILURE_LIMIT));
+    loginFailures.set(peer, { count, lastFailure: now, blockedUntil: now + delay });
+    logEvent('warn', 'dashboard_login_failed', { peer: hashChatId(peer), failures: count });
+  }
+
 
   function readSession(cookie: string | undefined): BrowserSession | undefined {
     if (!cookie) return undefined;
@@ -94,12 +141,27 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
   });
 
   app.post('/api/auth/session', async (c) => {
+    c.header('Cache-Control', 'no-store');
     if (!token) return c.json({ authenticated: true });
+    const peer = loginPeer(c);
+    const throttled = (seconds: number) => {
+      c.header('Retry-After', String(seconds));
+      return c.json({ error: 'Too many login attempts. Try again later.' }, 429);
+    };
+    const initialRetry = retryAfter(peer, Date.now());
+    if (initialRetry > 0) return throttled(initialRetry);
     const payload = await c.req.json().catch(() => null);
+    // Recheck after the asynchronous body read, so concurrent requests cannot
+    // all pass the threshold before recording their failed attempts.
+    const now = Date.now();
+    const retry = retryAfter(peer, now);
+    if (retry > 0) return throttled(retry);
     if (!payload || typeof payload.token !== 'string' || payload.token.length > 512 ||
         !matchesToken(payload.token, token)) {
+      recordFailure(peer, now);
       return c.json({ error: 'Invalid owner access token' }, 401);
     }
+    loginFailures.delete(peer);
 
     if (sessionEpochSequence >= SESSION_EPOCH_SPACE - 1) {
       c.header('Cache-Control', 'no-store');

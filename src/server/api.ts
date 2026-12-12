@@ -1,3 +1,4 @@
+import { secureHeaders } from 'hono/secure-headers';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -131,6 +132,32 @@ export interface ApiDependencies {
 
 export function createApiServer(deps: ApiDependencies): Hono {
   const app = new Hono();
+  app.use('*', secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      scriptSrcAttr: ["'none'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      fontSrc: ["'self'", 'data:'],
+      connectSrc: ["'self'"],
+      workerSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"],
+      frameSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'self'"],
+      manifestSrc: ["'self'"],
+    },
+    xFrameOptions: 'DENY',
+    referrerPolicy: 'no-referrer',
+    // Keep existing cross-origin API compatibility and local HTTP development.
+    strictTransportSecurity: false,
+    crossOriginResourcePolicy: false,
+    crossOriginOpenerPolicy: false,
+    originAgentCluster: false,
+  }));
   const getWorkspaceDataDir = () => deps.dataDir ?? deps.memoryStore.getDataDir?.() ?? resolveDataDir();
   let delivery = deps.sendIntents;
   const getDelivery = () => delivery ??= new SendIntentService({
