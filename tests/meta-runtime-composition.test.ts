@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { InboundJobLedger } from '../src/domain/inbound-job-ledger';
@@ -89,10 +90,7 @@ describe('B2 Meta runtime composition', () => {
       const connect = await agent.app.request('/api/connect', { method: 'POST', body: '{}' });
       expect(connect.status).toBe(409);
     } finally {
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
-      agent.recipientDirectory?.close();
+      await closeTestRuntime(agent);
     }
   });
 

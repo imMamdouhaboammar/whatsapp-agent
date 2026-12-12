@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import { describe, expect, test } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
 
@@ -19,9 +20,7 @@ describe('B2 inbound planner startup wiring', () => {
       expect(agent.coordinator).toBeDefined();
     } finally {
       agent.inboundPlanner?.close();
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
+      await closeTestRuntime(agent);
     }
   });
 
@@ -40,9 +39,7 @@ describe('B2 inbound planner startup wiring', () => {
     try {
       expect(agent.inboundPlanner).toBeUndefined();
     } finally {
-      agent.burstAccumulator.destroy();
-      agent.capabilities.close();
-      agent.memoryStore.close();
+      await closeTestRuntime(agent);
     }
   });
 });

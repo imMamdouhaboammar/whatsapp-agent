@@ -1,3 +1,4 @@
+import { closeTestRuntime } from './helpers/close-test-runtime';
 import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { createFableWhatsAppAgent } from '../src/index';
@@ -48,7 +49,7 @@ test('A05 authenticated owner executes a scoped read-and-ticket workflow with re
     expect((await invoke(agent, { ...request, contactId: 'bad' + String.fromCharCode(10) + 'contact' })).status).toBe(400);
     expect((await invoke(agent, { ...request, brandId: 'other', workflowId: 'cross-brand' })).status).toBe(200);
     expect(calls).toHaveLength(2);
-  } finally { agent.capabilities.close(); agent.memoryStore.close(); }
+  } finally { await closeTestRuntime(agent); }
 });
 
 test('A05 owner API requires provider model and rejects malformed owner scopes', async () => {
