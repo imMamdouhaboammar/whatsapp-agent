@@ -3,7 +3,7 @@ import { MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
-import { HumanRateLimiter } from '../domain/rate-limiter';
+import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
 import type { GeminiClient } from './gemini-client';
@@ -30,7 +30,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
-import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ParsedModeratorOutput } from './moderator-decision';
+import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ModeratorOutput, type ParsedModeratorOutput } from './moderator-decision';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -105,10 +105,19 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
+/** Keeps the first answer's group flag on a retried answer that left it out. */
+function withGroupFlagOf(first: ModeratorOutput, retried: ParsedModeratorOutput & { ok: true }): ParsedModeratorOutput {
+  const groupIntervention = retried.value.groupIntervention ?? first.groupIntervention;
+  return { ok: true, value: { ...retried.value, groupIntervention } };
+}
+
+/** #292: asked of the model in group chats only; any flag but null holds the reply for the owner. */
+const GROUP_INTERVENTION_FIELD = `,
+  "groupIntervention": null // للجروب بس، واحدة من دول بالظبط أو null: "correction" لو ردك بيصحح كلام عضو، "dispute" لو بتدخل في خلاف بين أعضاء أو بتاخد صف حد، "personal" لو بيلمس موضوع شخصي لعضو. أي قيمة غير null بتروح لصاحب الحساب كمسودة وما بتتبعتش في الجروب`;
+
 export class ModeratorAgent {
   private persona: ModeratorPersona;
   private policy: PolicyConfig;
-  private rateLimiter: HumanRateLimiter;
   private dualMemoryManager?: DualMemoryManager;
   private contextFoldEngine?: ContextFoldEngine;
   private router: (input: JevRouteRequest) => Promise<RoutingDecision>;
@@ -128,7 +137,6 @@ export class ModeratorAgent {
     options: {
       persona?: Partial<ModeratorPersona>;
       policy?: Partial<PolicyConfig>;
-      rateLimiter?: HumanRateLimiter;
       dualMemoryManager?: DualMemoryManager;
       contextFoldEngine?: ContextFoldEngine;
       router?: (input: JevRouteRequest) => Promise<RoutingDecision>;
@@ -150,11 +158,6 @@ export class ModeratorAgent {
     this.personaConfigured = stored !== undefined;
     this.persona = { ...DEFAULT_MODERATOR_PERSONA, ...options.persona, ...config?.persona };
     this.policy = { ...DEFAULT_POLICY_CONFIG, ...options.policy, ...config?.policy };
-    this.rateLimiter = options.rateLimiter ?? new HumanRateLimiter({
-      minDelayMs: this.persona.minTypingDelayMs,
-      maxDelayMs: this.persona.maxTypingDelayMs
-    });
-    this.rateLimiter.setTypingDelayRange(this.persona.minTypingDelayMs,this.persona.maxTypingDelayMs);
     this.dualMemoryManager = options.dualMemoryManager;
     this.router = options.router ?? routeTurnModel;
     this.worldModel = options.worldModel;
@@ -224,7 +227,6 @@ export class ModeratorAgent {
     this.personaConfigured = true;
     this.persona = persona;
     this.policy = policy;
-    this.rateLimiter.setTypingDelayRange(persona.minTypingDelayMs,persona.maxTypingDelayMs);
   }
 
   /**
@@ -502,7 +504,7 @@ ${message.text || message.transcription || `[${message.type}]`}
   "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
   "extractedFacts": ["أي معلومة جديدة مفيدة عن الشخص أو متطلباته، مثل: ميزانيته، طبيعة عمله"],
   "extractedCommitments": ["أي وعد أو التزام قدمه أحد الطرفين، مثل: وعدته بالتواصل غداً"],
-  "contactStage": "lead | qualified | negotiation | customer | vip"
+  "contactStage": "lead | qualified | negotiation | customer | vip"${isGroup ? GROUP_INTERVENTION_FIELD : ''}
 }`;
 
     const systemInstruction = `${STRICT_PERSONA_LOCK_HIERARCHY}\n\n${this.persona.systemPrompt}\nDefault response language (adapt to explicit customer language requests): ${this.persona.language}\n${dialectStyleFragment(this.persona.language)}\nالنبرة المطلوبة: ${this.persona.tone}\n${styleDirective}\n\n${humanRealismLayer}\n\nالقواعد:\n${this.persona.rules.map((r) => `- ${r}`).join('\n')}${workbookRulesPrompt}\n\n${compileDisclosureRules(disclosure, this.persona)}`;
@@ -695,7 +697,8 @@ ${message.text || message.transcription || `[${message.type}]`}
               const retried = parseModeratorDecision(
                 (await generate(`${prompt}\n\n[NOWGUARD AUDIT REMEDIATION]\n${initialAudit.remediation}`)).result.text
               );
-              if (retried.ok) parsed = retried;
+              // #292: a group flag on the first answer still holds the reply if the retry drops it.
+              if (retried.ok) parsed = withGroupFlagOf(parsed.value, retried);
             } catch {
               // Keep the first decision if the retry fails; the final audit below fails safe to draft.
             }
@@ -771,12 +774,21 @@ ${message.text || message.transcription || `[${message.type}]`}
       inboundText
     });
 
-    const finalAction: AutonomyAction = evalResult.action;
+    // #292: a group reply that corrects a member, steps into a dispute or touches a member's personal
+    // matter goes to the owner as a draft. It runs after the policy so no rule or default can post it,
+    // and the flag means nothing outside a group.
+    const groupIntervention = isGroup ? parsedDecision.groupIntervention : undefined;
+    let finalAction: AutonomyAction = evalResult.action;
+    if (groupIntervention && parsedDecision.replyText && (finalAction === 'reply' || finalAction === 'act')) {
+      finalAction = 'draft';
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
+    }
     parsedDecision.action = finalAction;
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).
-    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore') {
+    // A flagged group turn saves nothing about the group, where later replies could repeat it.
+    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && !groupIntervention) {
       await this.persistDossierExtracts(message, parsedDecision);
     }
 
@@ -829,6 +841,11 @@ ${message.text || message.transcription || `[${message.type}]`}
       void this.contextFoldEngine.triggerFoldCheck(message.chatId);
     }
 
+    // #330: the wait text delivery will apply to this reply, as sent (after disclosure is added).
+    parsedDecision.simulatedDelayMs = shouldSendImmediately && !parsedDecision.sendAsVoiceNote && parsedDecision.replyText
+      ? planReplyBubbles(parsedDecision.replyText, this.persona, message.id).reduce((total, bubble) => total + bubble.simulatedDelayMs, 0)
+      : 0;
+
     return {
       decision: parsedDecision,
       draftCreated,
@@ -870,11 +887,12 @@ ${message.text || message.transcription || `[${message.type}]`}
       sendAsVoiceNote: output.sendAsVoiceNote,
       reasoning: `${context.trace} ${output.reasoning}`.trim(),
       confidence: output.confidence,
-      simulatedDelayMs: this.persona.simulateTypingDelay ? this.rateLimiter.calculateTypingDelay(replyText ?? '') : 500,
+      simulatedDelayMs: 0,
       suggestedReaction: 'emoji' in reaction ? reaction.emoji : undefined,
       extractedFacts: output.extractedFacts,
       extractedCommitments: output.extractedCommitments,
       contactStage: output.contactStage,
+      groupIntervention: output.groupIntervention,
       modelRouting: context.routing,
       externalToolCalls: context.externalToolCalls
     };

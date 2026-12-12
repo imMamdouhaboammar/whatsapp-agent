@@ -1,42 +1,16 @@
 import { describeError, hashChatId, logEvent } from '../observability/safe-log';
 export interface RateLimiterOptions {
-  minDelayMs?: number;
-  maxDelayMs?: number;
-  charPerSecond?: number;
   maxMessagesPerMinute?: number;
 }
 
 export class HumanRateLimiter {
-  private minDelayMs: number;
-  private maxDelayMs: number;
-  private charPerSecond: number;
   private maxMessagesPerMinute: number;
   private chatSendTimestamps: Map<string, number[]> = new Map();
   private sentMessageHashes: Map<string, number> = new Map();
   private sendQueues: Map<string, Promise<void>> = new Map();
 
   constructor(options: RateLimiterOptions = {}) {
-    this.minDelayMs = options.minDelayMs ?? 1500;
-    this.maxDelayMs = options.maxDelayMs ?? 4500;
-    this.charPerSecond = options.charPerSecond ?? 30;
     this.maxMessagesPerMinute = options.maxMessagesPerMinute ?? 20;
-  }
-
-  setTypingDelayRange(minDelayMs: number, maxDelayMs: number): void {
-    this.minDelayMs = minDelayMs;
-    this.maxDelayMs = maxDelayMs;
-  }
-
-  /**
-   * Calculates realistic human reading + typing delay in milliseconds
-   */
-  calculateTypingDelay(text: string): number {
-    const chars = text?.trim().length || 10;
-    const baseTime = (chars / this.charPerSecond) * 1000;
-    // Add realistic cognitive pause between 800ms and 2000ms
-    const cognitivePause = Math.random() * 1200 + 800;
-    const total = baseTime + cognitivePause;
-    return Math.min(Math.max(Math.round(total), this.minDelayMs), this.maxDelayMs);
   }
 
   /**
