@@ -1,5 +1,5 @@
-import { Database } from 'bun:sqlite';
-import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
+import { constants, Database } from 'bun:sqlite';
+import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { readSchemaVersions, type SchemaVersion } from './migrations';
 
@@ -9,6 +9,8 @@ export interface DataFileStatus {
   file: string;
   /** Empty for a file that records no schema version. */
   stores: SchemaVersion[];
+  /** Set when the file could not be read; the other files are still reported. */
+  error?: string;
 }
 
 const SQLITE_HEADER = 'SQLite format 3\0';
@@ -26,11 +28,18 @@ function isSqliteFile(path: string): boolean {
 
 /** Data files under the directory, sorted; WAL and shared-memory side files are not databases. */
 function dataFiles(dataDir: string): string[] {
+  if (!existsSync(dataDir)) return [];
   const entries = readdirSync(dataDir, { recursive: true, withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile() && DATA_FILE.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
-    .filter(isSqliteFile)
+    .filter((path) => {
+      try {
+        return isSqliteFile(path);
+      } catch {
+        return true; // Unreadable: listed with its error below rather than hidden.
+      }
+    })
     .toSorted();
 }
 
@@ -42,14 +51,29 @@ function teamCoordinatorVersion(db: Database): SchemaVersion[] {
   return row?.version ? [{ store: 'team_coordinator', version: row.version }] : [];
 }
 
+/**
+ * A file with no write-ahead log is complete on disk, so it is opened immutable, which creates no
+ * -wal or -shm side files. With a log present (the app is running, or stopped without a checkpoint)
+ * the side files already exist and a plain read-only open sees the log's newest rows.
+ */
+function openForStatus(path: string): Database {
+  if (existsSync(`${path}-wal`)) return new Database(path, { readonly: true });
+  return new Database(`file:${path.split('/').map(encodeURIComponent).join('/')}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+}
+
 /** Reads every data file read-only; nothing is created or migrated. */
 export function collectSchemaStatus(dataDir: string): DataFileStatus[] {
   return dataFiles(dataDir).map((path) => {
-    const db = new Database(path, { readonly: true });
+    const file = relative(dataDir, path);
     try {
-      return { file: relative(dataDir, path), stores: [...readSchemaVersions(db), ...teamCoordinatorVersion(db)] };
-    } finally {
-      db.close();
+      const db = openForStatus(path);
+      try {
+        return { file, stores: [...readSchemaVersions(db), ...teamCoordinatorVersion(db)] };
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      return { file, stores: [], error: error instanceof Error ? error.message : String(error) };
     }
   });
 }
@@ -57,7 +81,11 @@ export function collectSchemaStatus(dataDir: string): DataFileStatus[] {
 export function formatSchemaStatus(dataDir: string, status: readonly DataFileStatus[]): string {
   if (status.length === 0) return `No data files in ${dataDir} yet.`;
   const lines = [`Schema versions in ${dataDir}:`, ''];
-  for (const { file, stores } of status) {
+  for (const { file, stores, error } of status) {
+    if (error) {
+      lines.push(`${file}: could not be read (${error})`);
+      continue;
+    }
     if (stores.length === 0) {
       lines.push(`${file}: no schema version recorded`);
       continue;

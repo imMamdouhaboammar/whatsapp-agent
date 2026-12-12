@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectSchemaStatus, formatSchemaStatus } from '../src/persistence/sqlite/db-status';
@@ -43,12 +43,15 @@ describe('db status (#248)', () => {
     expect(text).toMatch(/old-store\.sqlite[^\n]*no schema version recorded/);
   });
 
-  it('reads the files without changing them', () => {
+  it('reads the files without changing them or leaving side files', () => {
     const dir = dataDir();
     const legacy = new Database(join(dir, 'old-store.sqlite'));
     legacy.run('CREATE TABLE notes (id TEXT)');
     legacy.close();
+    new ConnectorSettings({ dbPath: join(dir, 'agent-connectors.sqlite') }).close();
+    const before = readdirSync(dir).toSorted();
     collectSchemaStatus(dir);
+    expect(readdirSync(dir).toSorted()).toEqual(before);
     const check = new Database(join(dir, 'old-store.sqlite'), { readonly: true });
     expect(check.query("SELECT name FROM sqlite_master WHERE name = 'schema_migrations'").get()).toBeNull();
     check.close();
@@ -65,9 +68,20 @@ describe('db status (#248)', () => {
     ]);
   });
 
-  it('says so when the data directory has no data files yet', () => {
+  it('says so when the data directory has no data files yet, or does not exist', () => {
     const dir = dataDir();
     expect(collectSchemaStatus(dir)).toEqual([]);
+    expect(collectSchemaStatus(join(dir, 'never-started'))).toEqual([]);
     expect(formatSchemaStatus(dir, [])).toContain('No data files');
+  });
+
+  it('reports a file it cannot read on that file\'s line and goes on', () => {
+    const dir = dataDir();
+    writeFileSync(join(dir, 'broken.db'), Buffer.concat([Buffer.from('SQLite format 3\0', 'latin1'), Buffer.alloc(200, 7)]));
+    new ConnectorSettings({ dbPath: join(dir, 'agent-connectors.sqlite') }).close();
+    const status = collectSchemaStatus(dir);
+    expect(status.map((s) => s.file)).toEqual(['agent-connectors.sqlite', 'broken.db']);
+    expect(status[1]?.error).toBeString();
+    expect(formatSchemaStatus(dir, status)).toMatch(/broken\.db[^\n]*could not be read/);
   });
 });

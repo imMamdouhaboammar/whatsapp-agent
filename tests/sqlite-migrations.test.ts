@@ -179,3 +179,19 @@ describe('stores that change their schema record a version', () => {
     expect(stores).toEqual(['executive', 'followups', 'sales.pipeline']);
   });
 });
+
+describe('runMigrations waits for a lock (#248)', () => {
+  it('gives a connection with no busy timeout one before taking the write lock', () => {
+    const db = new Database(':memory:');
+    try {
+      db.run('PRAGMA busy_timeout = 0');
+      runMigrations(db, 'demo', [{ version: 1, name: 'baseline', up: () => {} }]);
+      expect(db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout).toBe(5000);
+      db.run('PRAGMA busy_timeout = 1234');
+      runMigrations(db, 'demo', [{ version: 1, name: 'baseline', up: () => {} }]);
+      expect(db.query<{ timeout: number }, []>('PRAGMA busy_timeout').get()?.timeout).toBe(1234);
+    } finally {
+      db.close();
+    }
+  });
+});

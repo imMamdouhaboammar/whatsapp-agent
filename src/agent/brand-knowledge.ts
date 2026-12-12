@@ -97,9 +97,10 @@ export class BrandKnowledgeStore {
       db.run('CREATE TABLE IF NOT EXISTS knowledge_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, version_id TEXT NOT NULL, content TEXT NOT NULL, location TEXT NOT NULL, embedding_json TEXT)');
       db.run('CREATE INDEX IF NOT EXISTS idx_knowledge_scope ON knowledge_chunks(source_id,version_id)');
       db.run("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(normalized_content, tokenize='unicode61')");
-      // Legacy chunks are indexed without touching their version/retirement history.
-      db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
     } }]);
+    // A repair, so it runs on every open: chunks written without a search row (by a release before the
+    // index, or one rolled back to) are indexed without touching their version or retirement history.
+    this.db.run('INSERT INTO knowledge_fts(rowid,normalized_content) SELECT c.id,lower(c.content) FROM knowledge_chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge_fts f WHERE f.rowid=c.id)');
   }
 
   async ingest(input: KnowledgeInput): Promise<{sourceId:string; versionId:string; changed:boolean}> {

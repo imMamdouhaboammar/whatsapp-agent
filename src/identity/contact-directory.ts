@@ -214,8 +214,6 @@ export class ContactIdentityDirectory {
         'prior_verified_at INTEGER, verified_at INTEGER NOT NULL,',
         'active INTEGER NOT NULL DEFAULT 1, undone_at INTEGER)',
       ].join(' '));
-      // Earlier forest-based snapshots may carry a one-parent constraint.
-      db.run('DROP INDEX IF EXISTS idx_identity_merges_active_child');
       db.run([
         'CREATE INDEX IF NOT EXISTS idx_identity_merges_components',
         'ON identity_merges(brand_id, active, primary_contact_id, related_contact_id)',
@@ -228,6 +226,9 @@ export class ContactIdentityDirectory {
       ].join(' '));
       db.run('CREATE INDEX IF NOT EXISTS idx_identity_reviews_pending ON identity_reviews(brand_id, state, created_at)');
     } }]);
+    // A repair, so it runs on every open: earlier forest-based snapshots, or a release rolled back to,
+    // may carry a one-parent constraint.
+    this.db.run('DROP INDEX IF EXISTS idx_identity_merges_active_child');
   }
 
   private atomic<T>(run: () => T): T {

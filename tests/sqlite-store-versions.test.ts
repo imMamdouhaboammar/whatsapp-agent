@@ -108,3 +108,29 @@ describe('every runtime store records its schema version (#248)', () => {
     }
   });
 });
+
+describe('repairs that run on every open (#248)', () => {
+  it('re-indexes knowledge chunks that have no search row, after the baseline', () => {
+    const path = tempFile();
+    new BrandKnowledgeStore({ dbPath: path }).close();
+    const db = new Database(path);
+    db.run("INSERT INTO knowledge_chunks (source_id, version_id, content, location) VALUES ('s', 'v', 'Refund Policy', 'section:1')");
+    db.close();
+    new BrandKnowledgeStore({ dbPath: path }).close();
+    const check = new Database(path, { readonly: true });
+    expect(check.query("SELECT COUNT(*) AS n FROM knowledge_fts WHERE knowledge_fts MATCH 'refund'").get()).toEqual({ n: 1 });
+    check.close();
+  });
+
+  it('drops the old one-parent merge index if an older release put it back', () => {
+    const path = tempFile();
+    new ContactIdentityDirectory({ dbPath: path }).close();
+    const db = new Database(path);
+    db.run('CREATE UNIQUE INDEX idx_identity_merges_active_child ON identity_merges(brand_id, related_contact_id)');
+    db.close();
+    new ContactIdentityDirectory({ dbPath: path }).close();
+    const check = new Database(path, { readonly: true });
+    expect(check.query("SELECT name FROM sqlite_master WHERE name = 'idx_identity_merges_active_child'").get()).toBeNull();
+    check.close();
+  });
+});
