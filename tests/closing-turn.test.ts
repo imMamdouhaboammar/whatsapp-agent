@@ -45,6 +45,7 @@ const CLOSINGS: ReadonlyArray<[string, ClosingKind]> = [
   ['ثواني', 'hold'],
   ['لحظة', 'hold'],
   ['هرد عليك بعدين', 'hold'],
+  ['هكلمك بعدين', 'hold'],
   ['will get back to you', 'hold'],
   // emoji only
   ['👍', 'emoji_only'],
@@ -73,6 +74,7 @@ const NEAR_MISSES: readonly string[] = [
   'الطلب رقم ٤٥',
   'تمام 👍 ابعت العنوان',
   'شكرا شكرا شكرا شكرا شكرا شكرا شكرا شكرا شكرا',
+  'بعدين',
   '   ',
 ];
 
@@ -119,6 +121,13 @@ describe('detectClosingTurn (#333)', () => {
     expect(detectClosingTurn('تمام', 'نقدر نوصلهولك النهارده بالليل')).toBeNull();
     expect(detectClosingTurn('اكيد', 'ينفع نحجزلك الساعة خمسة')).toBeNull();
     expect(detectClosingTurn('تمام', 'لو محتاج اي حاجة احنا موجودين')).toBeNull();
+  });
+
+  it('treats an agreement after a price, an offer or a list of choices as an answer', () => {
+    expect(detectClosingTurn('تمام', 'السعر 500 جنيه والشحن مجاني')).toBeNull();
+    expect(detectClosingTurn('ماشي', 'عندنا عرض النهارده: القطعة التانية بنص السعر')).toBeNull();
+    expect(detectClosingTurn('ok sure', 'The blue one costs 300 EGP and ships today.')).toBeNull();
+    expect(detectClosingTurn('👍', 'المقاسات المتاحة M و L')).toBeNull();
   });
 
   it('reads polite requests and request nouns as requests', () => {

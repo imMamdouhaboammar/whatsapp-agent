@@ -28,6 +28,7 @@ interface TurnOptions {
   agentType?: ChatMessage['type'];
   /** A bubble of the agent's reply is still waiting to be sent. */
   pendingBubble?: string;
+  pendingState?: 'queued' | 'uncertain';
   mode?: 'autopilot' | 'copilot' | 'human';
   chatId?: string;
 }
@@ -70,10 +71,17 @@ async function turn(text: string, options: TurnOptions = {}) {
   memory.addMessage(message);
   memory.setChatMode(chatId, options.mode ?? 'autopilot');
   if (options.pendingBubble) {
-    memory.getSendLedger().createIntentWithStatus({
+    const ledger = memory.getSendLedger();
+    const { intent } = ledger.createIntentWithStatus({
       sourceKind: 'autopilot', sourceId: `${chatId}:earlier:part-2-of-2`, sourceRevision: 1, actionKind: 'text',
       chatId, text: options.pendingBubble, policyRevision: 1,
     });
+    if (options.pendingState === 'uncertain') {
+      const claimed = ledger.claim(intent.id, 'test');
+      if (!claimed) throw new Error('Expected a claimed attempt');
+      ledger.tryMarkNetworkStarted(intent.id, claimed.attempt.id);
+      ledger.uncertain(intent.id, claimed.attempt.id, 'ambiguous_transport_failure');
+    }
   }
   const result = await agent.processInboundMessage(message);
   return { ...result, modelCalls, routerCalls, chatMode: memory.getChat(chatId)?.agentMode };
@@ -423,6 +431,13 @@ describe('acknowledgement-only turns (#333)', () => {
 
   it('leaves the turn to the model while a bubble of the agent reply is still waiting to go out', async () => {
     const result = await turn('تمام', { persona: reactionFirst, lastAgentMessage: 'الطلب اتشحن', pendingBubble: 'تحب أبعتلك رقم التتبع؟' });
+    expect(result.modelCalls).toBe(1);
+  });
+
+  it('leaves the turn to the model when a bubble of the agent reply may have arrived unconfirmed', async () => {
+    const result = await turn('تمام', {
+      persona: reactionFirst, lastAgentMessage: 'تم شحن طلبك', pendingBubble: 'تحب نبعتلك الفاتورة؟', pendingState: 'uncertain',
+    });
     expect(result.modelCalls).toBe(1);
   });
 

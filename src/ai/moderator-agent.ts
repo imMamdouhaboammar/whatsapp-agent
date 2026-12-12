@@ -908,11 +908,14 @@ ${message.text || message.transcription || `[${message.type}]`}
     // Someone already wrote after the customer (the owner from the phone, an automation): the model
     // sees that and decides; answering here could reply twice.
     if (history.some((entry) => entry.isFromMe && entry.timestamp > message.timestamp)) return undefined;
-    // A bubble of the agent's reply is still waiting to go out and may hold the question.
-    if (this.memoryStore.getSendLedger().getOutstanding(message.chatId).some((intent) => intent.state === 'queued' || intent.state === 'attempting')) {
-      return undefined;
-    }
     const earlier = history.filter((entry) => entry.id !== message.id && entry.timestamp <= message.timestamp);
+    // A bubble of the agent's last turn is still waiting to go out, or may have arrived unconfirmed
+    // and so is not in the history; either may hold the question. Older unsettled sends belong to
+    // earlier turns the customer has already answered.
+    const turnStart = earlier.findLast((entry) => !entry.isFromMe)?.timestamp ?? 0;
+    const unsettled = this.memoryStore.getSendLedger().getOutstanding(message.chatId)
+      .some((intent) => intent.state !== 'failed' && intent.createdAt >= turnStart);
+    if (unsettled) return undefined;
     // With no customer message in a full look back, the agent turn may be cut off before its question.
     if (history.length >= ACKNOWLEDGEMENT_LOOKBACK && !earlier.some((entry) => !entry.isFromMe)) return undefined;
     // The owner's disclosure line is the same on every reply; it says nothing about this turn.
@@ -928,7 +931,9 @@ ${message.text || message.transcription || `[${message.type}]`}
     const reactedToClosing = agentTurn.length === 0 && previous !== undefined && !previous.isFromMe &&
       (previous.reactions?.length ?? 0) > 0;
     if (reactedToClosing) {
-      agentTurn = withoutSignature(agentTurnAtEnd(earlier.slice(0, -1)));
+      const beforePrevious = earlier.slice(0, -1);
+      if (history.length >= ACKNOWLEDGEMENT_LOOKBACK && !beforePrevious.some((entry) => !entry.isFromMe)) return undefined;
+      agentTurn = withoutSignature(agentTurnAtEnd(beforePrevious));
       const previousText = previous.text || previous.transcription || '';
       const previousKind = detectClosingTurn(previousText, agentTurn.join('\n') || undefined);
       // After a hold the customer comes back with the answer, which the model reads.
