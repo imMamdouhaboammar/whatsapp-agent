@@ -3,10 +3,11 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import { isRecord } from '../../../domain/sqlite-values';
 import type { CeoExecutiveSettingsStore, CeoFollowUpThread, TeamConflict } from './ceo-settings';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
+import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from './executive-drafts';
 
-export interface ConflictMediatorDeps {
+export interface ConflictMediatorDeps extends ExecutiveDraftDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'getMessages'>;
+  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDraft'>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
   /** #254: logicalId names the message, so a retry of the same mediation is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
@@ -62,7 +63,7 @@ export class ConflictMediator {
     const prompt = [
       'You are an agency cross-team conflict mediator.',
       'Employee A claims they are waiting on Peer B. Check Peer B\'s recent messages below.',
-      '- If Peer B already delivered/sent the deliverable/link/answer in their chat, set outcome="auto_resolved" and write a polite, factual messageToEmployee quoting/pointing to what Peer B already sent (never share unrelated private messages).',
+      '- If Peer B already delivered/sent the deliverable/link/answer in their chat, set outcome="auto_resolved" and write a polite, factual messageToEmployee saying Peer B reports it was sent. You may include a link Peer B shared for this task, but never quote or repeat Peer B\'s words: their chat is private.',
       '- If Peer B has NOT delivered it or there is a genuine deadlock/priority clash, set outcome="escalate_to_ceo", summarize neutrally in 1 sentence, and propose two concrete short options: optionA and optionB.',
       'Return ONLY valid JSON: { "outcome": "auto_resolved"|"escalate_to_ceo", "summary": "...", "messageToEmployee"?: "...", "optionA"?: "...", "optionB"?: "..." }.',
       '',
@@ -90,16 +91,34 @@ export class ConflictMediator {
       };
     }
 
-    if (analysis.outcome === 'auto_resolved' && analysis.messageToEmployee?.trim()) {
-      await this.deps.sendDirectMessage(input.thread.chatId, analysis.messageToEmployee.trim(), `conflict_auto:${logicalBase}`).catch((err) => {
-        logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) });
-      });
+    const messageToEmployee = analysis.outcome === 'auto_resolved' ? analysis.messageToEmployee?.trim() : undefined;
+    if (messageToEmployee) {
+      // The CEO approves it first in approval mode, or when it repeats Peer B's private words.
+      const needsApproval = this.deps.store.getSettings().executionMode === 'approval' || revealsPrivateChat(messageToEmployee, peerMsgs);
+      const draftId = `conflict_auto:${logicalBase}`;
+      if (!needsApproval) {
+        await this.deps.sendDirectMessage(input.thread.chatId, messageToEmployee, draftId).catch((err) => {
+          logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) });
+        });
+      } else if (!this.deps.memoryStore.getDraft(draftId)) {
+        // A repeated run of the same mediation never reopens a draft the CEO already handled.
+        saveExecutiveDraft(this.deps, {
+          id: draftId,
+          chatId: input.thread.chatId,
+          incomingMessageId: input.sourceMessageId,
+          incomingText: input.employeeMessageText,
+          proposedReply: messageToEmployee,
+          reasoning: `وساطة بين الفريق: ${analysis.summary}`,
+          confidence: 0.9,
+          createdAt: Date.now(),
+        });
+      }
       return this.deps.store.createConflict({
         threadChatId: input.thread.chatId,
         peerChatId: peer?.chatId ?? null,
         summary: analysis.summary,
         status: 'auto_resolved',
-        resolution: analysis.messageToEmployee.trim(),
+        resolution: needsApproval ? `(draft for the CEO) ${messageToEmployee}` : messageToEmployee,
       });
     }
 

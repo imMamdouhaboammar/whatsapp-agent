@@ -245,6 +245,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     geminiClient,
     sendDirectMessage: sendExecutiveText,
+    publishSse: (event, data) => sse.broadcast(event, data),
   });
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
