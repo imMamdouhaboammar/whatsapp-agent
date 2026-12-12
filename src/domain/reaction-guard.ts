@@ -27,6 +27,7 @@ const NEGATIVE_ARABIC = [
   'ناقص', 'ناقصة', 'متأخر', 'متأخرة', 'متأخرين', 'اتأخر', 'اتأخرت', 'اتأخروا', 'تأخير', 'نصب', 'نصاب',
   'قسط', 'أقساط', 'اقساط', 'فلوسي', 'مديون', 'ديون', 'مفلس', 'اترفضت', 'اترفض', 'مرفوضة', 'ماليش فلوس',
   'مش قادر ادفع', 'مش قادر أدفع', 'مقدرش ادفع', 'مقدرش أدفع',
+  'ما وصلش', 'ما وصليش', 'ما وصل', 'ما جاش', 'ما جاشي', 'ما جا', 'ما استلمتش', 'ما استلمناش',
   'استرجاع', 'استرداد', 'رجعولي', 'ألغي', 'الغي', 'إلغاء', 'الغاء', 'اتلغى', 'اتلغت', 'اتلغي', 'ملغي', 'كنسل', 'اكنسل', 'اتكنسل',
   'تعبان', 'تعبانة', 'عيان', 'عيانة', 'مريض', 'مريضة', 'مستشفى',
   'وفاة', 'توفى', 'توفي', 'توفت', 'اتوفى', 'اتوفت', 'مات', 'ماتت', 'البقاء لله', 'الله يرحمه', 'عزاء',
@@ -35,6 +36,7 @@ const NEGATIVE_ARABIC = [
 const NEGATIVE_ENGLISH = [
   'complaint', 'complain', 'broke', 'broken', 'damage', 'late', 'delay', 'missing', 'refund', 'cancel',
   "can't pay", 'cannot pay', 'overdue', 'decline', 'sick', 'ill', 'hospital', 'died', 'death', 'passed away', 'funeral',
+  "didn't arrive", 'did not arrive', "didn't deliver", 'did not deliver', 'not delivered', 'not arrived',
 ];
 
 /** Optional Arabic prefixes (و، ف، ب، ل، ال and their combinations) that attach to a word. */

@@ -60,6 +60,15 @@ describe('selectReaction (#329)', () => {
     expect(sent('الطلب وصل مكسور', clear('🙏'))).toBe('🙏');
     expect(sent('والدي اتوفى امبارح', clear('🙏'))).toBe('🙏');
   });
+
+  it('drops ironic laughter on non-delivery and missing arrival messages', () => {
+    expect(selectReaction({ proposal: clear('😂'), inboundText: 'الطلب ما جاش 😂', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
+    expect(selectReaction({ proposal: clear('😂'), inboundText: 'the order did not arrive 😂', enabled: true }))
+      .toEqual({ dropped: 'negative_context' });
+    expect(sent('الطلب ما جاش لو سمحت', clear('🙏'))).toBe('🙏');
+    expect(sent('الطلب وصل الحمد لله هههههه', clear('😂'))).toBe('😂');
+  });
 });
 
 /** The guard over a labelled evaluation set; expectSent is what a careful person would send. */
