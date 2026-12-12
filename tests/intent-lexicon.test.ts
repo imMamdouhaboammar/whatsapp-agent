@@ -202,3 +202,50 @@ describe('intent lexicon: review findings', () => {
     expect(cues('في الضمان مكتوب انه سنتين')).not.toContain('assurance');
   });
 });
+
+describe('intent lexicon: second review round', () => {
+  it('ends a clause at a line break', () => {
+    expect(cues('مش فاهم\nعايز اطلب اتنين')).toContain('purchase_intent');
+    expect(cues('مش فاهم\r\nعايز اطلب اتنين')).not.toContain('soft_exit');
+  });
+
+  it.each([['مفيش مشكلة، شكرا'], ['ما فيه مشكلة'], ['لا توجد مشكلة'], ['مافي مشكله'], ['no worries'], ['no problem at all']])(
+    'reads "no problem" as no complaint: %s',
+    (text) => {
+      expect(cues(text)).not.toContain('complaint');
+    }
+  );
+
+  it.each([["I don't want to cancel my order, just asking about delivery"], ['مش عايز الغي الطلب']])(
+    'a negated cancellation is neither a cancellation nor a withdrawal: %s',
+    (text) => {
+      expect(cues(text)).not.toContain('cancellation');
+      expect(cues(text)).not.toContain('soft_exit');
+    }
+  );
+
+  it('does not read "not too expensive" as a price objection', () => {
+    expect(cues('it is not too expensive')).not.toContain('price_objection');
+  });
+
+  it.each([['انا مش خايف خالص'], ["it's not a scam right?"]])('lets a negation cancel a trust concern: %s', (text) => {
+    expect(cues(text)).not.toContain('trust_concern');
+  });
+
+  it.each([['وحشتنا يا فندم والله'], ['اتاخرت عليك معلش'], ['see you later'], ['take it easy']])(
+    'leaves friendly small talk alone: %s',
+    (text) => {
+      expect(extractIntentEvidence(text)).toEqual([]);
+    }
+  );
+
+  it('still reads the complaint forms those words were meant for', () => {
+    expect(cues('الخدمة وحشة جدا')).toContain('complaint');
+    expect(cues('انتو اتأخرتوا جدا')).toContain('complaint');
+    expect(cues('الطلب تأخر أسبوعا')).toContain('complaint');
+  });
+
+  it('reports the real line number of a bad fixture row after blank lines', () => {
+    expect(() => parseFixture('{"text":"a","label":"buy"}\n\n{"text":"b","label":"x"}', 'f.jsonl')).toThrow('f.jsonl:3');
+  });
+});

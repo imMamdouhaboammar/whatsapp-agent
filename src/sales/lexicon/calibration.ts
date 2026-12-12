@@ -58,9 +58,9 @@ function emptyConfusion(): Record<IntentLabel, Record<IntentLabel, number>> {
 export function parseFixture(raw: string, source: string): LabeledUtterance[] {
   return raw
     .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, index) => {
+    .map((line, index) => ({ line: line.trim(), index }))
+    .filter(({ line }) => line.length > 0)
+    .map(({ line, index }) => {
       const parsed: unknown = JSON.parse(line);
       if (typeof parsed !== 'object' || parsed === null) throw new Error(`${source}:${index + 1} is not an object`);
       const text: unknown = Reflect.get(parsed, 'text');

@@ -50,21 +50,36 @@ const CUE_WEIGHTS: Readonly<Record<IntentCue, readonly CueWeight[]>> = {
 const AMPLIFIER_CUES: ReadonlySet<IntentCue> = new Set(['urgency']);
 /** A negation before these turns the order into a withdrawal ("مش عايز اطلب"). */
 const FLIP_ON_NEGATION: ReadonlySet<IntentCue> = new Set(['purchase_intent']);
-/** A negation right before these cancels them ("مش غالي", "مش متوفر"). */
-const DROP_ON_NEGATION: ReadonlySet<IntentCue> = new Set(['evaluation', 'price_objection', 'complaint', 'competitor', 'deferral', 'cancellation']);
+/** A negation before these cancels them ("مش غالي", "not a scam", "I don't want to cancel"). */
+const DROP_ON_NEGATION: ReadonlySet<IntentCue> = new Set([
+  'evaluation', 'price_objection', 'complaint', 'trust_concern', 'competitor', 'deferral', 'cancellation'
+]);
 const CONCERN_CUES: ReadonlySet<IntentCue> = new Set(['complaint', 'trust_concern', 'cancellation']);
 
 const NEGATORS: ReadonlySet<string> = new Set([
-  'مش', 'مو', 'مب', 'ما', 'لا', 'لم', 'لن', 'ليس', 'مافي', 'not', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'never', 'no'
+  'مش', 'مو', 'مب', 'ما', 'لا', 'لم', 'لن', 'ليس', 'مافي', 'مفيش', 'مافيش', 'مافيه',
+  'not', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'never', 'no'
 ]);
 /**
- * Negations that sit before a modal and its verb ("مش عايز اطلب", "ما ابي
- * اطلب") reach two words ahead; the rest ("لا", "no", "dont") only negate the
- * word right after them, so "لا خلاص عايز اطلب" stays an order.
+ * Negations that can also reach past one more word before an order ("مش
+ * هقدر اطلب"). The rest ("لا", "no") only negate what follows them, so "لا
+ * خلاص عايز اطلب" stays an order.
  */
 const WIDE_NEGATORS: ReadonlySet<string> = new Set(['مش', 'مو', 'مب', 'ما', 'لم', 'لن', 'ليس']);
-/** "no problem", "no worries": the "no" negates nothing that follows. */
-const SET_PHRASES_AFTER_NO: ReadonlySet<string> = new Set(['problem', 'problems', 'worries', 'prob']);
+/**
+ * Words a negation reaches through: wanting, articles and intensifiers ("مش
+ * عايز الغي", "don't want to cancel", "not a scam", "not too expensive").
+ */
+const PASS_THROUGH: ReadonlySet<string> = new Set([
+  'عايز', 'عاوز', 'عايزه', 'عاوزه', 'حابب', 'ناوي', 'ابي', 'ابغى', 'ابغي', 'اريد', 'اود',
+  'want', 'wanna', 'to', 'need', 'a', 'an', 'the', 'too', 'so', 'very', 'really', 'that', 'be', 'going'
+]);
+/** Set phrases that only say "no problem"; they are cut out before matching. */
+const NO_PROBLEM_PHRASES: readonly string[] = [
+  'مفيش مشكله', 'مافيش مشكله', 'ما فيه مشكله', 'مافيه مشكله', 'ما في مشكله', 'مافي مشكله', 'لا مشكله',
+  'لا توجد مشكله', 'لا يوجد مشكله', 'مش مشكله', 'مو مشكله', 'no problem', 'no problems', 'not a problem',
+  'no worries', 'no prob'
+];
 /** Clause punctuation is kept as this token so a negation never reaches across it. */
 const BOUNDARY = ',';
 const QUESTION_OPENERS: ReadonlySet<string> = new Set([
@@ -78,10 +93,11 @@ const QUESTION_OPENERS: ReadonlySet<string> = new Set([
  */
 export function normalizeIntentText(text: string): string {
   return defaultArabicNormalizer
-    .normalizeForSearch(text)
+    // A line break ends a clause; the search normalizer would fold it into a space.
+    .normalizeForSearch(text.replace(/[\r\n]+/g, ` ${BOUNDARY} `))
     .replace(/['’]/g, '')
     .replace(/(\p{L})\1{2,}/gu, '$1')
-    .replace(/[.,!;:\n]+/g, ` ${BOUNDARY} `)
+    .replace(/[.,!;:]+/g, ` ${BOUNDARY} `)
     .replace(/[^\p{L}\p{N}?,]+/gu, ' ')
     .replace(/\?/g, ' ? ')
     .replace(/\s+/g, ' ')
@@ -143,30 +159,47 @@ function compilePacks(packs: readonly DialectPack[]): CompiledCue[] {
 }
 
 const COMPILED = compilePacks(DIALECT_PACKS);
+const NO_PROBLEM = new RegExp(
+  `(?<=^| )(?:${NO_PROBLEM_PHRASES.map((phrase) => escapeRegExp(normalizeIntentText(phrase))).join('|')})(?= |$)`,
+  'gu'
+);
 
 /** Words after which "ما" means "before/until/whenever", not "not" ("قبل ما اطلب"). */
 const MA_CONJUNCTIONS: ReadonlySet<string> = new Set(['قبل', 'بعد', 'لحد', 'لغايه', 'زي', 'كل', 'اول']);
 
-function isNegator(tokens: readonly string[], position: number, question: boolean): boolean {
-  const token = tokens[position] ?? '';
-  if (!NEGATORS.has(token)) return false;
-  if (token === 'no' && position + 1 < tokens.length && SET_PHRASES_AFTER_NO.has(tokens[position + 1] ?? '')) return false;
-  if (token !== 'ما') return true;
-  // "ما" opening a question asks "what" ("ما رقم الحساب؟").
-  if (position === 0 && question) return false;
-  return !MA_CONJUNCTIONS.has(tokens[position - 1] ?? '');
+interface Token {
+  readonly text: string;
+  readonly start: number;
 }
 
-/** The negation word that governs the match at `index`, if any. */
-function negationBefore(normalized: string, index: number, window: number): string | undefined {
-  const tokens = normalized.slice(0, index).trim().split(' ').filter(Boolean);
-  const clauseStart = Math.max(tokens.lastIndexOf(BOUNDARY), tokens.lastIndexOf('?')) + 1;
+function isNegator(tokens: readonly Token[], position: number, question: boolean): boolean {
+  const token = tokens[position]?.text ?? '';
+  if (!NEGATORS.has(token)) return false;
+  if (token !== 'ما') return true;
+  // "ما" opening a question asks "what" ("ما رقم الحساب؟"), as does "ما" before a
+  // noun with the article ("ما الفرق", "ما السعر"); a negated verb takes no article.
+  if (position === 0 && question) return false;
+  if ((tokens[position + 1]?.text ?? '').startsWith('ال')) return false;
+  return !MA_CONJUNCTIONS.has(tokens[position - 1]?.text ?? '');
+}
+
+/**
+ * The negation that governs the match at `index`, if any: the word right
+ * before it once wanting, articles and intensifiers are passed, or, for an
+ * order, a wide negation one word further back. Never across a clause.
+ */
+function negationBefore(normalized: string, index: number, reachFurther: boolean): Token | undefined {
+  const tokens: Token[] = [...normalized.slice(0, index).matchAll(/\S+/g)].map((match) => ({ text: match[0], start: match.index }));
+  const clauseStart = tokens.findLastIndex((token) => token.text === BOUNDARY || token.text === '?') + 1;
   const clause = tokens.slice(clauseStart);
   const question = isQuestion(normalized);
-  for (let position = Math.max(0, clause.length - window); position < clause.length; position += 1) {
-    const reach = clause.length - position;
-    if (reach > 1 && !WIDE_NEGATORS.has(clause[position] ?? '')) continue;
-    if (isNegator(clause, position, question)) return clause[position];
+  let position = clause.length - 1;
+  while (position >= 0 && PASS_THROUGH.has(clause[position]?.text ?? '')) position -= 1;
+  if (position < 0) return undefined;
+  if (isNegator(clause, position, question)) return clause[position];
+  const further = position - 1;
+  if (reachFurther && further >= 0 && WIDE_NEGATORS.has(clause[further]?.text ?? '') && isNegator(clause, further, question)) {
+    return clause[further];
   }
   return undefined;
 }
@@ -196,29 +229,46 @@ function evidenceFor(hit: CueHit): IntentEvidence[] {
  * Signed evidence for one customer message. Each cue counts once per message,
  * through its longest matching phrase.
  */
+interface RawMatch {
+  readonly cue: IntentCue;
+  readonly dialect: LexiconDialect;
+  readonly phrase: string;
+  readonly start: number;
+  readonly ownNegation: boolean;
+  readonly negation?: Token;
+}
+
 export function extractIntentEvidence(text: string): IntentEvidence[] {
-  const normalized = normalizeIntentText(text);
+  const normalized = normalizeIntentText(text).replace(NO_PROBLEM, BOUNDARY);
   if (!normalized) return [];
+
+  const matches: RawMatch[] = [];
+  for (const { dialect, cue, pattern } of COMPILED) {
+    for (const match of normalized.matchAll(pattern)) {
+      const ownNegation = startsWithNegator(match[0]);
+      const negation = ownNegation ? undefined : negationBefore(normalized, match.index, FLIP_ON_NEGATION.has(cue));
+      matches.push({ cue, dialect, phrase: match[0], start: match.index, ownNegation, negation });
+    }
+  }
+  // "مش عايز الغي": the negation belongs to the cancel, so "مش عايز" is no withdrawal either.
+  const spentNegations = new Set(
+    matches.filter((match) => match.negation && DROP_ON_NEGATION.has(match.cue)).map((match) => match.negation?.start)
+  );
+
   const hits = new Map<IntentCue, CueHit>();
   const record = (hit: CueHit): void => {
     const current = hits.get(hit.cue);
     // The longest phrase is the most specific one, and its pack names the dialect.
     if (!current || hit.phrase.length > current.phrase.length) hits.set(hit.cue, hit);
   };
-
-  for (const { dialect, cue, pattern } of COMPILED) {
-    for (const match of normalized.matchAll(pattern)) {
-      const phrase = match[0];
-      const index = match.index;
-      const ownNegation = startsWithNegator(phrase);
-      const negation = ownNegation ? undefined : negationBefore(normalized, index, FLIP_ON_NEGATION.has(cue) ? 2 : 1);
-      if (negation && FLIP_ON_NEGATION.has(cue)) {
-        record({ cue: 'soft_exit', dialect, phrase: `${negation} ${phrase}` });
-        continue;
-      }
-      if (negation && DROP_ON_NEGATION.has(cue)) continue;
-      record({ cue, dialect, phrase });
+  for (const match of matches) {
+    if (match.cue === 'soft_exit' && match.ownNegation && spentNegations.has(match.start)) continue;
+    if (match.negation && DROP_ON_NEGATION.has(match.cue)) continue;
+    if (match.negation && FLIP_ON_NEGATION.has(match.cue)) {
+      record({ cue: 'soft_exit', dialect: match.dialect, phrase: `${match.negation.text} ${match.phrase}` });
+      continue;
     }
+    record({ cue: match.cue, dialect: match.dialect, phrase: match.phrase });
   }
 
   // Warranty and returns: a question is evaluation; next to a complaint it is a concern.

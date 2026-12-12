@@ -13,7 +13,8 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { INTENT_THRESHOLDS } from '../src/sales/lexicon';
+import { INTENT_THRESHOLDS, type IntentLabel } from '../src/sales/lexicon';
+import { computePredictiveScore, type PredictiveClassification } from '../src/sales/predictive-scorer';
 import {
   GRID_MAX,
   GRID_MIN,
@@ -74,6 +75,32 @@ function printReport(dialect: string, report: DialectReport, showMisses: boolean
   console.log('');
 }
 
+const CLASSIFICATION_LABEL: Readonly<Record<PredictiveClassification, IntentLabel>> = {
+  hot_lead: 'buy',
+  warm: 'buy',
+  churn_risk: 'churn',
+  neutral: 'neutral'
+};
+
+/**
+ * What the dashboard would show for a chat whose only customer message is the
+ * fixture, an hour old: the scorer adds recency and its own chat cutoffs
+ * (0.65 and 0.4) on top of the evidence, so this differs from the message label.
+ */
+function scorerAgreement(rows: readonly LabeledUtterance[]): number {
+  const now = 1_700_000_000_000;
+  let agreed = 0;
+  for (const row of rows) {
+    const score = computePredictiveScore({
+      chat: { id: 'fixture', name: 'fixture', unreadCount: 1, isGroup: false, agentMode: 'copilot', lastTimestamp: now - 3_600_000 },
+      messages: [{ id: 'fixture', chatId: 'fixture', sender: 'fixture', text: row.text, timestamp: now - 3_600_000, isFromMe: false, type: 'text' }],
+      now
+    });
+    if (CLASSIFICATION_LABEL[score.classification] === row.label) agreed += 1;
+  }
+  return Math.round((agreed / rows.length) * 1000) / 1000;
+}
+
 function main(): number {
   const mode = process.argv.includes('--write') ? 'write' : process.argv.includes('--check') ? 'check' : 'report';
   const showMisses = process.argv.includes('--misses');
@@ -110,6 +137,10 @@ function main(): number {
       failed = true;
     }
   }
+
+  console.log('Dashboard view: share of fixtures where computePredictiveScore lands on the same label (reported only)');
+  for (const [dialect, rows] of Object.entries(datasets)) console.log(`  ${dialect.padEnd(6)} ${scorerAgreement(rows)}`);
+  console.log('');
 
   if (mode === 'write') {
     writeFileSync(THRESHOLDS_FILE, thresholdsSource(calibrated.thresholds.buy, calibrated.thresholds.churn));
