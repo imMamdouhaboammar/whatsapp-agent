@@ -1,5 +1,5 @@
 import { describeError } from '../observability/safe-log';
-import type {ChatMessage} from '../domain/types';
+import type {AgentDecision, AgentDraft, ChatMessage} from '../domain/types';
 import type {ModeratorAgent} from '../ai/moderator-agent';
 import type {MemoryStore} from '../domain/memory-store';
 import type {AutonomousOperator} from './autonomous-operator';
@@ -13,7 +13,8 @@ import {hashChatId, logEvent} from '../observability/safe-log';
 type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
   moderator:Pick<ModeratorAgent,'processInboundMessage'>;
-  memory:Pick<MemoryStore,'getChat'>;
+  /** saveDraft keeps a held sales reply for the owner; without it a held reply is only dropped. */
+  memory:Pick<MemoryStore,'getChat'>&Partial<Pick<MemoryStore,'saveDraft'>>;
   operator:Pick<AutonomousOperator,'resolve'>;
   /** Explicit owner opt-in supplied by createInboundPlanner. */
   planner?:Pick<InboundPlanner,'process'>;
@@ -90,6 +91,31 @@ export class AgentTurnCoordinator {
       if (turnTimer) clearTimeout(turnTimer);
     }
   }
+  /**
+   * #318: a sales reply the agent held is kept as a draft for the owner. If the draft cannot
+   * be saved the turn ends with nothing sent; it never falls through to another reply path.
+   */
+  private salesOutcome(message:ChatMessage, decision:AgentDecision, shouldSendImmediately:boolean):DecisionResult{
+    if (decision.action !== 'draft' || !this.deps.memory.saveDraft) return { decision, shouldSendImmediately };
+    const draftCreated:AgentDraft = {
+      id: `draft_sales_${crypto.randomUUID()}`,
+      chatId: message.chatId,
+      incomingMessageId: message.id,
+      incomingText: message.text ?? '',
+      proposedReply: decision.replyText ?? '',
+      reasoning: decision.reasoning,
+      confidence: decision.confidence,
+      status: 'pending',
+      createdAt: Date.now()
+    };
+    try {
+      this.deps.memory.saveDraft(draftCreated);
+    } catch (err: unknown) {
+      logEvent('warn', 'sales_draft_save_failed', { error: describeError(err) });
+      return { decision, shouldSendImmediately: false };
+    }
+    return { decision, draftCreated, shouldSendImmediately: false };
+  }
   private async process(message:ChatMessage):Promise<DecisionResult>{
     if (this.deps.ceoCommand && !message.isFromMe && (message.type === 'text' || message.type === 'audio') && message.text.trim()) {
       try {
@@ -114,19 +140,17 @@ export class AgentTurnCoordinator {
     if(this.deps.salesAgent && validBrand && this.deps.brandId && activeMode!=='human' &&
        !message.isFromMe && message.type==='text' && !message.chatId.endsWith('@g.us') &&
        this.deps.salesAgent.shouldHandleTurn(this.deps.brandId, message.chatId, message.text ?? '')) {
+      let salesResult: Awaited<ReturnType<SalesAgent['handleTurn']>> | undefined;
       try {
-        const salesResult = await this.deps.salesAgent.handleTurn({
+        salesResult = await this.deps.salesAgent.handleTurn({
           brandId: this.deps.brandId,
           message,
           agentMode: activeMode
         });
-        return {
-          decision: salesResult.decision,
-          shouldSendImmediately: salesResult.shouldSendImmediately
-        };
       } catch {
         // Fall back to standard moderator policy if sales turn fails.
       }
+      if (salesResult) return this.salesOutcome(message, salesResult.decision, salesResult.shouldSendImmediately);
     }
     const readOnlyStock=/\bSKU[-_][A-Za-z0-9_-]{1,80}\b/i.test(message.text??'');
     const permitted=this.deps.enabled && validBrand && activeMode==='autopilot' &&

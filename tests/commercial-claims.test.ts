@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'bun:test';
+import { extractCommercialClaims, verifyCommercialClaims } from '../src/domain/commercial-claims';
+
+// #318 / #320: prices and discounts in a reply are checked against the turn's evidence.
+const claims = (text: string) => extractCommercialClaims(text).map(({ kind, value }) => `${kind}:${value}`);
+
+describe('extractCommercialClaims (#318)', () => {
+  const cases: Array<[string, string[]]> = [
+    ['الباقة الذهبية ليك بـ 3000 جنيه بس بخصم 40%', ['amount:3000', 'percent:40']],
+    ['السعر 5,000 جنيه', ['amount:5000']],
+    ['السعر ٥٠٠٠ ج.م', ['amount:5000']],
+    ['خصم ١٠٪ والإجمالي ٤٥٠٠ جنيه', ['percent:10', 'amount:4500']],
+    ['خصم 15 في المية النهاردة بس', ['percent:15']],
+    ['هتبقى بـ 5 آلاف جنيه', ['amount:5000']],
+    ['the total is 4.5k EGP', ['amount:4500']],
+    ['السعر 1.5 مليون جنيه', ['amount:1500000']],
+    ['الباقة بـ 199 ريال شهريا', ['amount:199']],
+    ['Price: $49.99 per month', ['amount:49.99']],
+    ['عندنا عرض بـ 250 درهم', ['amount:250']],
+    ['السعر 120 ر.س', ['amount:120']],
+    ['الإجمالي 7500', ['amount:7500']],
+    ['كلمنا على 01012345678 أو 0100 123 4567', []],
+    ['ميعادك يوم 15/12 الساعة 4.30', []],
+    ['رقم الطلب 48213 هيوصلك خلال 3 أيام', []],
+    ['عندنا 3 باقات وكل باقة فيها 10 جلسات', []],
+    ['الباقة ليك بـ 3000 ج بس', ['amount:3000']],
+    ['هتبقى بـ 3000 جنية', ['amount:3000']],
+    ['3000 egp only', ['amount:3000']],
+    ['بـ 250 دراهم بس', ['amount:250']],
+    ['الباقة بـ 3000 بس', ['amount:3000']],
+    ['بخصم بنسبة 40 النهاردة', ['percent:40']],
+  ];
+  for (const [text, expected] of cases) {
+    it(`reads "${text}"`, () => {
+      expect(claims(text)).toEqual(expected);
+    });
+  }
+});
+
+describe('verifyCommercialClaims (#318)', () => {
+  it('returns the claims that the evidence does not hold', () => {
+    const found = extractCommercialClaims('الباقة الذهبية ليك بـ 3000 جنيه بس بخصم 40%');
+    const unverified = verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }], percents: [] });
+    expect(unverified.map((c) => c.text)).toEqual(['3000 جنيه', '40%']);
+  });
+
+  it('rejects a matching number in another currency', () => {
+    const found = extractCommercialClaims('السعر 5000 دولار');
+    expect(verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }], percents: [] })).toHaveLength(1);
+  });
+
+  it('accepts amounts and percents that match the evidence exactly', () => {
+    const found = extractCommercialClaims('بعد خصم ١٠٪ هتبقى بـ 4,500 جنيه بدل 5000 جنيه');
+    expect(verifyCommercialClaims(found, { amounts: [{ value: 5000, currency: 'EGP' }, { value: 4500, currency: 'EGP' }], percents: [10] })).toEqual([]);
+  });
+});
