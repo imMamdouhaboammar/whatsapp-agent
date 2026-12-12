@@ -1,6 +1,7 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataDir } from '../domain/data-dir';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 
 export interface WorkspaceCleanResult {
   success: boolean;
@@ -27,13 +28,13 @@ function calculateDirSize(dirPath: string, depth = 0): number {
         }
       } catch (err: unknown) {
         if (!isMissingFile(err)) {
-          console.warn(`[WorkspaceCleaner] Error inspecting ${fullPath}:`, err);
+          logEvent('warn', 'workspace_clean_inspect_failed', { error: describeErrorDetail(err) });
         }
       }
     }
   } catch (err: unknown) {
     if (!isMissingFile(err)) {
-      console.warn(`[WorkspaceCleaner] Error reading dir ${dirPath}:`, err);
+      logEvent('warn', 'workspace_clean_read_failed', { error: describeErrorDetail(err) });
     }
   }
   return total;
@@ -66,14 +67,14 @@ export function cleanWorkspaceData(dataDir = resolveDataDir()): WorkspaceCleanRe
           freedBytes += itemSize;
         } catch (err: unknown) {
           if (!isMissingFile(err)) {
-            console.warn(`[WorkspaceCleaner] Failed to remove ${fullPath}:`, err);
+            logEvent('warn', 'workspace_clean_remove_failed', { error: describeErrorDetail(err) });
           }
         }
       }
     }
   } catch (err: unknown) {
     if (!isMissingFile(err)) {
-      console.warn(`[WorkspaceCleaner] Failed to clean workspace data in ${dataDir}:`, err);
+      logEvent('warn', 'workspace_clean_failed', { error: describeErrorDetail(err) });
     }
     return { success: false, freedBytes, cleanedItems };
   }

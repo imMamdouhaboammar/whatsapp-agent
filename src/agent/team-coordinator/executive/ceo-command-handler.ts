@@ -7,6 +7,7 @@ import { isRecord } from '../../../domain/sqlite-values';
 import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply } from './reply-classifier';
 import type { ConflictMediator } from './conflict-mediator';
+import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
@@ -96,7 +97,7 @@ export class CeoCommandHandler {
         await this.deps.sendDirectMessage(
           openConflict.threadChatId,
           `📌 تحديث قرار من الـ CEO بخصوص "${openConflict.summary}":\n${resolutionText}`
-        ).catch((err) => console.warn('[CeoCommandHandler] Failed to notify employee of conflict resolution:', err));
+        ).catch((err: unknown) => logEvent('warn', 'executive_conflict_notify_failed', { error: describeErrorDetail(err) }));
         return buildReplyDecision(`✅ تم تنفيذ قرار (${choice}) وإبلاغ الفريق:\n"${resolutionText}"`, 'executive_conflict_resolution');
       }
     }
@@ -342,7 +343,7 @@ export class CeoCommandHandler {
       await this.deps.sendDirectMessage(thread.ceoChatId, notifyText);
       this.deps.publishSse('chat_updated', { chatId: thread.ceoChatId });
     } catch (err) {
-      console.warn('[CeoCommandHandler] Failed to forward employee reply to CEO:', err);
+      logEvent('warn', 'executive_forward_failed', { error: describeErrorDetail(err) });
     }
 
     if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
@@ -351,7 +352,7 @@ export class CeoCommandHandler {
         employeeMessageText: message.text.trim(),
         peerNameOrRole: classified.peerNameOrRole,
       }).catch((err) => {
-        console.warn('[CeoCommandHandler] Conflict mediation failed:', err);
+        logEvent('warn', 'executive_mediation_failed', { error: describeErrorDetail(err) });
       });
     }
   }

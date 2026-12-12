@@ -21,7 +21,7 @@ import { SessionOwnership } from './session-ownership';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
-import { hashChatId } from '../observability/safe-log';
+import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 
 const VALID_PINO_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -404,7 +404,7 @@ export class WhatsAppSocketClient {
     let releaseMutex!: () => void;
     this.startMutex = new Promise<void>((resolve) => { releaseMutex = resolve; });
     await priorMutex.catch((err) => {
-      console.warn('[WhatsAppSocket] Prior startMutex invocation settled with error:', err);
+      logEvent('warn', 'whatsapp_start_previous_failed', { error: describeErrorDetail(err) });
     });
 
     try {
@@ -450,7 +450,7 @@ export class WhatsAppSocketClient {
 
     // Clean up any existing socket before reconnecting to prevent session conflicts
     if (this.sock) {
-      await this.endCurrentSocket('[WhatsApp] Error during socket listener cleanup:');
+      await this.endCurrentSocket('whatsapp_socket_cleanup_failed');
       if (generation !== this.socketGeneration) return;
     }
 
@@ -506,7 +506,7 @@ export class WhatsAppSocketClient {
       // A factory may synchronously re-enter disconnect(). Never attach or leak
       // a socket whose generation lost ownership during construction.
       if (!this.adoptSocket(sock, generation)) {
-        await this.retireSocket(sock, '[WhatsApp] Error during stale socket cleanup:');
+        await this.retireSocket(sock, 'whatsapp_stale_socket_cleanup_failed');
         return;
       }
 
@@ -516,7 +516,7 @@ export class WhatsAppSocketClient {
         try {
           await saveCreds();
         } catch (err) {
-          console.warn('[WhatsApp] Failed to save credentials:', err);
+          logEvent('error', 'whatsapp_credentials_save_failed', { error: describeErrorDetail(err) });
         }
       });
 
@@ -653,7 +653,7 @@ export class WhatsAppSocketClient {
       const publishStatus = (remoteJid: string, messageId: string, status: NonNullable<ChatMessage['status']>) => {
         void this.canonicalizeJid(remoteJid)
           .then((chatId) => this.onMessageStatusCallback?.({ chatId, messageId, status }))
-          .catch((error) => console.warn('[WhatsApp] Could not resolve receipt JID:', error));
+          .catch((error: unknown) => logEvent('warn', 'whatsapp_receipt_jid_unresolved', { error: describeErrorDetail(error) }));
       };
 
       sock.ev.on('messages.update', (updates) => {
@@ -681,7 +681,7 @@ export class WhatsAppSocketClient {
         for (const raw of messages) {
           if (!raw.message) {
             if (raw.messageStubType) {
-              console.warn(`[WhatsApp] Message without payload (type=${type}, stubType=${raw.messageStubType}, chatHash=${hashChatId(raw.key?.remoteJid ?? 'unknown')})`);
+              logEvent('warn', 'whatsapp_message_without_payload', { type, stubType: raw.messageStubType, chat: hashChatId(raw.key?.remoteJid ?? 'unknown') });
             }
             continue;
           }
@@ -701,7 +701,7 @@ export class WhatsAppSocketClient {
               this.onMessageCallback?.(parsed, { historical: type !== "notify" });
             }
           } catch {
-            console.warn('[WhatsApp] Failed to parse incoming message');
+            logEvent('warn', 'whatsapp_inbound_parse_failed');
           }
         }
       });
@@ -724,7 +724,7 @@ export class WhatsAppSocketClient {
               this.onMessageCallback?.(parsed, { historical: true });
             }
           } catch (err) {
-            console.warn('[WhatsApp] Failed to parse historical incoming message:', err);
+            logEvent('warn', 'whatsapp_history_parse_failed', { error: describeErrorDetail(err) });
           }
         }
       });
@@ -773,7 +773,7 @@ export class WhatsAppSocketClient {
           return canonical;
         }
       } catch (err) {
-        console.warn('[WhatsApp] Failed to resolve reverse LID mapping:', err);
+        logEvent('warn', 'whatsapp_lid_mapping_failed', { error: describeErrorDetail(err) });
       }
     }
 
@@ -857,7 +857,7 @@ export class WhatsAppSocketClient {
       const fileLength = Number(message.audioMessage.fileLength ?? 0);
       const MAX_AUDIO_BYTES = 16 * 1024 * 1024; // 16 MB limit to prevent low-spec VPS OOM
       if (fileLength > MAX_AUDIO_BYTES) {
-        console.warn(`[WhatsApp] Audio attachment exceeds 16MB limit (${fileLength} bytes). Skipping download.`);
+        logEvent('warn', 'whatsapp_audio_too_large', { declaredBytes: fileLength, capBytes: MAX_AUDIO_BYTES });
         text = '🎵 [رسالة صوتية - الحجم يتجاوز 16 ميجابايت]';
       } else {
         try {
@@ -877,7 +877,7 @@ export class WhatsAppSocketClient {
           }
         } catch (err) {
           if (err instanceof MediaTooLargeError) {
-            console.warn('[WhatsApp] Audio download exceeded the 16MB cap during transfer. Discarding.');
+            logEvent('warn', 'whatsapp_audio_too_large', { capBytes: MAX_AUDIO_BYTES, duringTransfer: true });
             text = '🎵 [رسالة صوتية - الحجم يتجاوز 16 ميجابايت]';
           } else {
             text = '🎵 [رسالة صوتية]';
@@ -1001,7 +1001,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('composing', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send composing presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'composing', error: describeErrorDetail(err) });
     }
 
     if (options.simulatedDelayMs && options.simulatedDelayMs > 0) {
@@ -1014,7 +1014,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('paused', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send paused presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'paused', error: describeErrorDetail(err) });
     }
 
     // Safely resolve quoted message: only pass if raw message is cached with authentic proto.IMessage
@@ -1053,7 +1053,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('recording', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send recording presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'recording', error: describeErrorDetail(err) });
     }
 
     const recordingDelay = options.simulatedRecordingDurationMs ?? 2500;
@@ -1067,7 +1067,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('paused', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send paused presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'paused', error: describeErrorDetail(err) });
     }
 
     // Safely resolve quoted message if available
@@ -1172,7 +1172,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('composing', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send composing presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'composing', error: describeErrorDetail(err) });
     }
 
     if (options.simulatedDelayMs && options.simulatedDelayMs > 0) {
@@ -1184,7 +1184,7 @@ export class WhatsAppSocketClient {
     try {
       await socketAtEntry.sendPresenceUpdate('paused', targetJid);
     } catch (err) {
-      console.warn('[WhatsApp] Failed to send paused presence update:', err);
+      logEvent('warn', 'whatsapp_presence_failed', { presence: 'paused', error: describeErrorDetail(err) });
     }
 
     let quoted: WAMessage | undefined = undefined;
@@ -1223,14 +1223,14 @@ export class WhatsAppSocketClient {
     return true;
   }
 
-  private async endCurrentSocket(warning: string): Promise<void> {
+  private async endCurrentSocket(failureEvent: string): Promise<void> {
     const socket = this.sock;
     if (!socket) return;
     this.sock = null;
-    await this.retireSocket(socket, warning);
+    await this.retireSocket(socket, failureEvent);
   }
 
-  private async retireSocket(socket: WhatsAppSocketPort, warning: string): Promise<void> {
+  private async retireSocket(socket: WhatsAppSocketPort, failureEvent: string): Promise<void> {
     this.activeTeardowns++;
     try {
       socket.ev.removeAllListeners('connection.update');
@@ -1242,7 +1242,7 @@ export class WhatsAppSocketClient {
       await socket.end(undefined);
     } catch (err) {
       this.uncertainTeardown = true;
-      console.warn(warning, err);
+      logEvent('warn', failureEvent, { error: describeErrorDetail(err) });
     } finally {
       this.activeTeardowns--;
       this.releaseSessionIfIdle();
@@ -1264,7 +1264,7 @@ export class WhatsAppSocketClient {
     }
 
     try {
-      await this.endCurrentSocket('[WhatsApp] Error during socket disconnect:');
+      await this.endCurrentSocket('whatsapp_socket_disconnect_failed');
       if (generation !== this.socketGeneration) {
         if (clearSession) throw new Error('Session cleanup superseded by a newer lifecycle request');
         return;

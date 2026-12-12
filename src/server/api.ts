@@ -58,6 +58,7 @@ import { AiUsageLedger } from '../ai/usage-ledger';
 import { AiTrafficRadar } from './ai-traffic-radar';
 import { registerOpsSecurityRoutes } from './ops-security-routes';
 import { registerFounderRoutes } from './founder-routes';
+import { describeErrorDetail, logEvent } from '../observability/safe-log';
 import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { registerFablePatchRoutes } from './fable-patch-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
@@ -298,7 +299,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     try {
       dbAvailable = Boolean(deps.memoryStore);
     } catch (err) {
-      console.warn('[API] Healthcheck datastore probe failed:', err);
+      logEvent('warn', 'health_datastore_probe_failed', { error: describeErrorDetail(err) });
       dbAvailable = false;
     }
     const isHealthy = dbAvailable;
@@ -321,7 +322,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       chatsCount = deps.memoryStore.listChats().length;
       dbOk = true;
     } catch (err) {
-      console.warn('[API] Readiness probe database verification failed:', err);
+      logEvent('warn', 'readiness_database_check_failed', { error: describeErrorDetail(err) });
       dbOk = false;
     }
 
@@ -1283,7 +1284,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
                 }
               }
             } catch (spawnErr) {
-              console.warn('[StickerStudio] cwebp spawn failed:', spawnErr);
+              logEvent('warn', 'sticker_cwebp_failed', { error: describeErrorDetail(spawnErr) });
               return null;
             }
           }
@@ -1310,7 +1311,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         } catch (err: unknown) {
           const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined;
           if (code !== 'ENOENT') {
-            console.warn('[StickerStudio] Failed to remove temp input file:', err instanceof Error ? err.message : err);
+            logEvent('warn', 'sticker_temp_cleanup_failed', { file: 'input', error: describeErrorDetail(err) });
           }
         }
         try {
@@ -1318,7 +1319,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
         } catch (err: unknown) {
           const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined;
           if (code !== 'ENOENT') {
-            console.warn('[StickerStudio] Failed to remove temp output file:', err instanceof Error ? err.message : err);
+            logEvent('warn', 'sticker_temp_cleanup_failed', { file: 'output', error: describeErrorDetail(err) });
           }
         }
       }

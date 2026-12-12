@@ -46,7 +46,7 @@ export class ProcessLifecycleCoordinator {
     this.signalAttached = true;
 
     const handleSignal = (signal: string) => {
-      console.log(`\n🛑 [Lifecycle] Received ${signal}. Initiating graceful shutdown...`);
+      logEvent('info', 'shutdown_started', { signal });
       void this.shutdown(signal).then((exitCode) => {
         process.exit(exitCode);
       });
@@ -68,7 +68,7 @@ export class ProcessLifecycleCoordinator {
 
     // Hard emergency exit timeout in case an uncooperative connection hangs
     const forceExitTimer = setTimeout(() => {
-      console.error('⚠️ [Lifecycle] Graceful shutdown timed out. Forcing process exit.');
+      logEvent('error', 'shutdown_timed_out');
       process.exit(1);
     }, this.timeoutMs);
     if (typeof forceExitTimer === 'object' && 'unref' in forceExitTimer) {
@@ -81,7 +81,7 @@ export class ProcessLifecycleCoordinator {
         const phaseTasks = this.tasks.filter((t) => t.phase === phase);
         if (phaseTasks.length === 0) continue;
 
-        console.log(`[Lifecycle] Executing phase: ${phase} (${phaseTasks.length} task(s))...`);
+        logEvent('info', 'shutdown_phase', { phase, tasks: phaseTasks.length });
         await Promise.all(
           phaseTasks.map(async (task) => {
             try {
@@ -90,21 +90,21 @@ export class ProcessLifecycleCoordinator {
               // WA-006: a failed teardown task must fail the exit code; the
               // remaining phases still run so other resources close.
               failedTasks += 1;
-              console.warn(`⚠️ [Lifecycle] Task "${task.name}" failed during ${phase}:`, describeError(err));
+              logEvent('warn', 'shutdown_task_failed', { task: task.name, phase, error: describeError(err) });
             }
           })
         );
       }
       clearTimeout(forceExitTimer);
       if (failedTasks > 0) {
-        console.error(`❌ [Lifecycle] Graceful shutdown completed with ${failedTasks} failed task(s).`);
+        logEvent('error', 'shutdown_completed', { failedTasks });
         return 1;
       }
-      console.log('✅ [Lifecycle] Graceful shutdown completed cleanly.');
+      logEvent('info', 'shutdown_completed', { failedTasks: 0 });
       return 0;
     } catch (err) {
       clearTimeout(forceExitTimer);
-      console.error('❌ [Lifecycle] Error during graceful shutdown:', describeError(err));
+      logEvent('error', 'shutdown_failed', { error: describeError(err) });
       return 1;
     }
   }

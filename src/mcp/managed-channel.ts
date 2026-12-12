@@ -29,7 +29,8 @@ export interface ManagedChannel<C extends ManagedChannelClient> {
 export async function startManagedChannel<C extends ManagedChannelClient>(
   options: ManagedChannelOptions<C>
 ): Promise<ManagedChannel<C>> {
-  const log = options.log ?? ((m: string) => console.error(m));
+  // Operator guidance for the stdio MCP runner: stderr only, stdout carries the protocol.
+  const log = options.log ?? ((m: string) => { process.stderr.write(`${m}\n`); });
   const timeoutMs = options.connectTimeoutMs ?? 20_000;
   let resolveConnected: ((value: true) => void) | undefined;
   const connectedSignal = new Promise<true>((resolve) => {
