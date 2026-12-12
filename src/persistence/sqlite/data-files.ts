@@ -123,14 +123,19 @@ const registered: Readonly<Record<DataFileId, DataFileSpec>> = DATA_FILES;
 
 /**
  * Like `dataFilePath`, but a store that was built on its own before #247 may have written its data
- * under its older name: while only that file exists, it stays in use.
+ * under its older name: while only that file exists, it stays in use. With both, neither is chosen
+ * silently, the same rule the PostgreSQL importer applies.
  */
 export function existingDataFilePath(id: DataFileId, dataDir?: string): string {
   const path = dataFilePath(id, dataDir);
-  const legacyName = registered[id].legacyName;
-  if (path === ':memory:' || !legacyName || existsSync(path)) return path;
+  const { file, legacyName } = registered[id];
+  if (path === ':memory:' || !legacyName) return path;
   const legacy = resolveDataPath(legacyName, dataDir);
-  return existsSync(legacy) ? legacy : path;
+  if (!existsSync(legacy)) return path;
+  if (existsSync(path)) {
+    throw new Error(`Both ${file} and ${legacyName} exist in the data directory; inspect and consolidate them before starting`);
+  }
+  return legacy;
 }
 
 const BY_NAME = new Map<string, DataFileId>(

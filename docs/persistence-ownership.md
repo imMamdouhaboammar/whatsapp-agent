@@ -27,14 +27,15 @@ One authoritative store per domain. Configuration can never silently switch owne
 
 ## Data files
 
-`src/persistence/sqlite/data-files.ts` is the one list of runtime data files (#247). Every store
-resolves its file through `dataFilePath`, and a test fails when a source or script file names a data
-file itself, so a backup, a privacy export and `db status` see the whole data directory. The files stay
-separate; the registry is what ties them together.
+`src/persistence/sqlite/data-files.ts` is the one list of runtime data files (#247). Every file name
+and state directory comes from it, and a test fails when a source or script file names one itself, so
+a backup, a privacy export and `db status` see the whole data directory. The files stay separate; the
+registry is what ties them together. A store built on its own keeps using its older file name while
+only that file exists, and refuses to start when both names exist.
 
 | File | Owner | Holds |
 | --- | --- | --- |
-| `fable_whatsapp.db` | `src/domain/db.ts` (MemoryStore), the CRM and the Team Coordinator | chats, messages, drafts, contact dossiers, the send and inbound ledgers, CRM, broadcasts, memory and Team Coordinator tables |
+| `fable_whatsapp.db` | `src/domain/db.ts` (SqliteStore, through MemoryStore), the CRM and the Team Coordinator | chats, messages, drafts, contact dossiers, the send and inbound ledgers, CRM, broadcasts, memory and Team Coordinator tables |
 | `executive-ceo.sqlite` | `src/agent/team-coordinator/executive/ceo-settings.ts` | executive assistant settings, team threads and follow-ups, reply routing and mediation decisions |
 | `team-consensus.sqlite` | `src/agent/team-coordinator/executive/team-consensus-engine.ts` | team proposals and votes |
 | `agent-knowledge.sqlite` (was `brand-knowledge.sqlite`) | `src/agent/brand-knowledge.ts` | brand sources and knowledge chunks |
