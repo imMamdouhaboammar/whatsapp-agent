@@ -2,13 +2,12 @@ import { isInsideWorkingHours } from '../../../domain/zoned-time';
 import type { CeoFollowUpThread } from './ceo-settings';
 
 /**
- * #295: whether an employee who says they are waiting on a colleague needs the mediator now, later, or
- * not at all. Rules only, no model call; the mediator records the answer before it does anything else.
+ * #295: whether an employee who says they are waiting on a colleague needs the mediator now or later.
+ * Rules only, no model call; the mediator records the answer before it does anything else.
  */
 export type WhenDecision =
-  | { kind: 'intervene_now'; reason: 'circular_wait' | 'peer_eta_passed' | 'no_peer_commitment' }
-  | { kind: 'wait'; until: number; reason: 'peer_eta' | 'peer_away' | 'peer_off_hours' | 'too_recent' }
-  | { kind: 'not_a_conflict'; reason: 'peer_done' };
+  | { kind: 'intervene_now'; reason: 'circular_wait' | 'peer_done' | 'peer_eta_passed' | 'no_peer_commitment' }
+  | { kind: 'wait'; until: number; reason: 'peer_eta' | 'peer_away' | 'peer_off_hours' | 'too_recent' };
 
 export interface WhenContext {
   now: number;
@@ -28,7 +27,8 @@ export function decideWhen(context: WhenContext): WhenDecision {
   const { now, peerThread } = context;
   // Two people waiting on each other never clears up by itself.
   if (context.circular) return { kind: 'intervene_now', reason: 'circular_wait' };
-  if (peerThread?.status === 'completed') return { kind: 'not_a_conflict', reason: 'peer_done' };
+  // The colleague's own task is done: their messages may show the delivery, which the model checks.
+  if (peerThread?.status === 'completed') return { kind: 'intervene_now', reason: 'peer_done' };
   if (peerThread?.snoozedUntil && peerThread.snoozedUntil > now) {
     return { kind: 'wait', until: peerThread.snoozedUntil, reason: 'peer_away' };
   }

@@ -13,6 +13,8 @@ export interface FollowUpAutopilotDeps {
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
   now?: () => number;
+  /** #295: runs the mediator again on waits whose time has passed. */
+  resumeMediations?: () => Promise<number>;
 }
 
 /** A failed digest is retried on later ticks inside its window, at most this many sends per slot. */
@@ -90,6 +92,9 @@ export class FollowUpAutopilot {
     try {
       const nowMs = this.now();
       startSentCommandFollowUps(this.deps);
+      await this.deps.resumeMediations?.().catch((err: unknown) => {
+        logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });
+      });
       const settings = this.deps.store.getSettings();
       const messages = executiveMessages(settings.messageLocale, settings.messageTemplates);
       let nudged = 0;

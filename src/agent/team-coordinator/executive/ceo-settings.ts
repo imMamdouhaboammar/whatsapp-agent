@@ -69,7 +69,8 @@ const isMinWait = (value: unknown): value is number =>
 
 /**
  * #295: each "when" decision the mediator takes on a reported wait, and the owner's minimum wait.
- * A decision to step in names the conflict it opened.
+ * A decision to step in names the conflict it opened. A wait is closed once the mediator steps in on
+ * it or the employee reports anything else, and a colleague off the roster is known by the name given.
  */
 const MEDIATION_TIMING_SCHEMA = `
   ALTER TABLE ceo_executive_settings ADD COLUMN mediation_min_wait_minutes INTEGER NOT NULL DEFAULT 0;
@@ -77,15 +78,19 @@ const MEDIATION_TIMING_SCHEMA = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_chat_id TEXT NOT NULL,
     peer_chat_id TEXT,
+    peer_name TEXT NOT NULL,
+    peer_key TEXT NOT NULL,
     source_message_id TEXT NOT NULL,
-    decision TEXT NOT NULL CHECK (decision IN ('intervene_now', 'wait', 'not_a_conflict')),
+    decision TEXT NOT NULL CHECK (decision IN ('intervene_now', 'wait')),
     reason TEXT NOT NULL,
     wait_until INTEGER,
     conflict_id TEXT REFERENCES team_conflicts(id),
+    closed_at INTEGER,
     created_at INTEGER NOT NULL,
     UNIQUE (thread_chat_id, source_message_id)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS idx_team_mediation_decisions_wait ON team_mediation_decisions(thread_chat_id, peer_chat_id, id);
+  CREATE INDEX IF NOT EXISTS idx_team_mediation_decisions_peer ON team_mediation_decisions(thread_chat_id, peer_key, id);
+  CREATE INDEX IF NOT EXISTS idx_team_mediation_decisions_due ON team_mediation_decisions(wait_until) WHERE decision = 'wait' AND closed_at IS NULL;
 `;
 
 /** #306: the employee-reply routing log and the owner's notify policy. */
@@ -151,26 +156,56 @@ export interface TeamRosterMember {
   updatedAt: number;
 }
 
+/** #295: the colleague an employee waits on: their roster chat, or only the name the employee gave. */
+export interface MediationPeer {
+  chatId: string | null;
+  name: string;
+}
+
 export interface MediationDecision {
+  id: number;
   threadChatId: string;
   peerChatId: string | null;
+  peerName: string;
   sourceMessageId: string;
-  decision: 'intervene_now' | 'wait' | 'not_a_conflict';
+  decision: 'intervene_now' | 'wait';
   reason: string;
   waitUntil: number | null;
   conflictId: string | null;
+  closedAt: number | null;
   createdAt: number;
 }
 
 interface MediationDecisionRow {
+  id: number;
   thread_chat_id: string;
   peer_chat_id: string | null;
+  peer_name: string;
   source_message_id: string;
   decision: MediationDecision['decision'];
   reason: string;
   wait_until: number | null;
   conflict_id: string | null;
+  closed_at: number | null;
   created_at: number;
+}
+
+const mediationPeerKey = (peer: MediationPeer): string => peer.chatId ?? `name:${peer.name.trim().toLowerCase()}`;
+
+function mapMediationDecision(row: MediationDecisionRow): MediationDecision {
+  return {
+    id: row.id,
+    threadChatId: row.thread_chat_id,
+    peerChatId: row.peer_chat_id,
+    peerName: row.peer_name,
+    sourceMessageId: row.source_message_id,
+    decision: row.decision,
+    reason: row.reason,
+    waitUntil: row.wait_until,
+    conflictId: row.conflict_id,
+    closedAt: row.closed_at,
+    createdAt: row.created_at,
+  };
 }
 
 export interface TeamConflict {
@@ -954,7 +989,7 @@ export class CeoExecutiveSettingsStore {
   /** #295: records a "when" decision once per employee message; a repeat of the same message keeps the first. */
   recordMediationDecision(input: {
     threadChatId: string;
-    peerChatId: string | null;
+    peer: MediationPeer;
     sourceMessageId: string;
     decision: MediationDecision['decision'];
     reason: string;
@@ -962,40 +997,59 @@ export class CeoExecutiveSettingsStore {
     conflictId: string | null;
   }, now = Date.now()): void {
     this.db.query(`
-      INSERT OR IGNORE INTO team_mediation_decisions
-        (thread_chat_id, peer_chat_id, source_message_id, decision, reason, wait_until, conflict_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(input.threadChatId, input.peerChatId, input.sourceMessageId, input.decision, input.reason,
-      input.waitUntil, input.conflictId, now);
+      INSERT OR IGNORE INTO team_mediation_decisions (thread_chat_id, peer_chat_id, peer_name, peer_key,
+        source_message_id, decision, reason, wait_until, conflict_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.threadChatId, input.peer.chatId, input.peer.name, mediationPeerKey(input.peer), input.sourceMessageId,
+      input.decision, input.reason, input.waitUntil, input.conflictId, now);
+  }
+
+  getMediationDecision(threadChatId: string, sourceMessageId: string): MediationDecision | undefined {
+    const row = this.db.query<MediationDecisionRow, [string, string]>(
+      'SELECT * FROM team_mediation_decisions WHERE thread_chat_id = ? AND source_message_id = ?'
+    ).get(threadChatId, sourceMessageId);
+    return row ? mapMediationDecision(row) : undefined;
   }
 
   /** #295: the decisions on one employee's reported waits, oldest first. */
   listMediationDecisions(threadChatId: string, limit = 50): MediationDecision[] {
     return this.db.query<MediationDecisionRow, [string, number]>(
       'SELECT * FROM team_mediation_decisions WHERE thread_chat_id = ? ORDER BY id ASC LIMIT ?'
-    ).all(threadChatId, limit).map((row) => ({
-      threadChatId: row.thread_chat_id,
-      peerChatId: row.peer_chat_id,
-      sourceMessageId: row.source_message_id,
-      decision: row.decision,
-      reason: row.reason,
-      waitUntil: row.wait_until,
-      conflictId: row.conflict_id,
-      createdAt: row.created_at,
-    }));
+    ).all(threadChatId, limit).map(mapMediationDecision);
   }
 
   /**
-   * #295: when this employee began waiting on this colleague: the first decision on that wait since
-   * their last report of anything else, or undefined when this is the first report.
+   * #295: when this employee began waiting on this colleague: the first open decision on that wait
+   * since `since` (the start of the current task), or undefined when this is the first report.
    */
-  waitingSince(threadChatId: string, peerChatId: string | null, since: number): number | undefined {
-    const row = this.db.query<{ created_at: number }, [string, string | null, number]>(`
+  waitingSince(threadChatId: string, peer: MediationPeer, since: number): number | undefined {
+    const row = this.db.query<{ created_at: number }, [string, string, number]>(`
       SELECT created_at FROM team_mediation_decisions
-      WHERE thread_chat_id = ? AND peer_chat_id IS ? AND created_at >= ?
+      WHERE thread_chat_id = ? AND peer_key = ? AND closed_at IS NULL AND created_at >= ?
       ORDER BY id ASC LIMIT 1
-    `).get(threadChatId, peerChatId, since);
+    `).get(threadChatId, mediationPeerKey(peer), since);
     return row?.created_at;
+  }
+
+  /** #295: ends the open waits of one employee, on one colleague or on all of them. */
+  closeMediationWaits(threadChatId: string, now: number, peer?: MediationPeer): void {
+    if (peer) {
+      this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND peer_key = ? AND closed_at IS NULL')
+        .run(now, threadChatId, mediationPeerKey(peer));
+    } else {
+      this.db.query('UPDATE team_mediation_decisions SET closed_at = ? WHERE thread_chat_id = ? AND closed_at IS NULL').run(now, threadChatId);
+    }
+  }
+
+  /** #295: open waits whose time has passed and that no later decision on the same wait replaced. */
+  listDueMediationWaits(now: number, limit = 20): MediationDecision[] {
+    return this.db.query<MediationDecisionRow, [number, number]>(`
+      SELECT * FROM team_mediation_decisions AS d
+      WHERE d.decision = 'wait' AND d.closed_at IS NULL AND d.wait_until <= ?
+        AND NOT EXISTS (SELECT 1 FROM team_mediation_decisions AS later
+          WHERE later.thread_chat_id = d.thread_chat_id AND later.peer_key = d.peer_key AND later.id > d.id)
+      ORDER BY d.wait_until ASC, d.id ASC LIMIT ?
+    `).all(now, limit).map(mapMediationDecision);
   }
 
   getConflict(id: string): TeamConflict | undefined {

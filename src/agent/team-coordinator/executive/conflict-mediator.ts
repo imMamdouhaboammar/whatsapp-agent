@@ -1,7 +1,7 @@
 import type { GeminiClient } from '../../../ai/gemini-client';
 import type { MemoryStore } from '../../../domain/memory-store';
 import { isRecord } from '../../../domain/sqlite-values';
-import type { CeoExecutiveSettingsStore, CeoFollowUpThread, TeamConflict, TeamRosterMember } from './ceo-settings';
+import type { CeoExecutiveSettingsStore, CeoFollowUpThread, MediationPeer, TeamConflict, TeamRosterMember } from './ceo-settings';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { revealsPrivateChat, saveExecutiveDraft, type ExecutiveDraftDeps } from './executive-drafts';
 import { zonedSlot } from '../../../domain/zoned-time';
@@ -50,6 +50,7 @@ export class ConflictMediator {
   private decideWhen(
     thread: CeoFollowUpThread,
     peer: TeamRosterMember | undefined,
+    peerRef: MediationPeer,
     peerThread: CeoFollowUpThread | undefined,
     now: number,
   ): WhenDecision {
@@ -58,7 +59,7 @@ export class ConflictMediator {
     const clock = zonedSlot(now, settings.timeZone);
     return decideWhen({
       now,
-      waitingSince: this.deps.store.waitingSince(thread.chatId, peer?.chatId ?? null, thread.createdAt) ?? now,
+      waitingSince: this.deps.store.waitingSince(thread.chatId, peerRef, thread.createdAt) ?? now,
       minWaitMinutes: settings.mediationMinWaitMinutes,
       circular: !!employee && peerThread?.status === 'active' && peerThread.waitingOnMemberId === employee.id,
       peerThread,
@@ -74,23 +75,33 @@ export class ConflictMediator {
     sourceMessageId: string;
   }): Promise<TeamConflict | null> {
     const logicalBase = `${input.thread.chatId}:${input.sourceMessageId}`;
-    const peer = this.deps.store.resolveRosterMember(input.peerNameOrRole);
+    // #295: the same employee message gets the decision it got the first time.
+    const earlier = this.deps.store.getMediationDecision(input.thread.chatId, input.sourceMessageId);
+    if (earlier) return earlier.conflictId ? this.deps.store.getConflict(earlier.conflictId) ?? null : null;
+    const match = this.deps.store.resolveRosterMember(input.peerNameOrRole);
+    // A loose name or role match can land on the employee who is waiting; they never wait on themselves.
+    const peer = match?.chatId === input.thread.chatId ? undefined : match;
+    const peerRef: MediationPeer = { chatId: peer?.chatId ?? null, name: input.peerNameOrRole };
     const peerMsgs = peer ? this.deps.memoryStore.getMessages(peer.chatId, 12) : [];
     const peerThread = peer ? this.deps.store.getFollowUpThread(peer.chatId) : undefined;
 
-    // #295: rules decide first whether to step in at all, and the decision is recorded either way.
+    // #295: rules decide first whether to step in now, and the decision is recorded either way.
     const now = this.deps.now?.() ?? Date.now();
-    const when = this.decideWhen(input.thread, peer, peerThread, now);
-    const record = (conflictId: string | null) => this.deps.store.recordMediationDecision({
-      threadChatId: input.thread.chatId,
-      peerChatId: peer?.chatId ?? null,
-      sourceMessageId: input.sourceMessageId,
-      decision: when.kind,
-      reason: when.reason,
-      waitUntil: when.kind === 'wait' ? when.until : null,
-      conflictId,
-    }, now);
-    if (when.kind !== 'intervene_now') {
+    const when = this.decideWhen(input.thread, peer, peerRef, peerThread, now);
+    const record = (conflictId: string | null) => {
+      this.deps.store.recordMediationDecision({
+        threadChatId: input.thread.chatId,
+        peer: peerRef,
+        sourceMessageId: input.sourceMessageId,
+        decision: when.kind,
+        reason: when.reason,
+        waitUntil: when.kind === 'wait' ? when.until : null,
+        conflictId,
+      }, now);
+      // Stepping in ends the wait, so no later pass reopens it.
+      if (conflictId) this.deps.store.closeMediationWaits(input.thread.chatId, now, peerRef);
+    };
+    if (when.kind === 'wait') {
       record(null);
       return null;
     }
@@ -188,5 +199,30 @@ export class ConflictMediator {
       logEvent('warn', 'executive_conflict_escalation_failed', { error: describeErrorDetail(err) });
     });
     return conflict;
+  }
+
+  /**
+   * #295: runs mediation again for each recorded wait whose time has passed, while the employee is still
+   * blocked. Returns how many waits it ran again.
+   */
+  async resumeDueWaits(): Promise<number> {
+    const now = this.deps.now?.() ?? Date.now();
+    let resumed = 0;
+    for (const wait of this.deps.store.listDueMediationWaits(now)) {
+      const thread = this.deps.store.getFollowUpThread(wait.threadChatId);
+      if (thread?.status !== 'active' || thread.state !== 'blocked') {
+        this.deps.store.closeMediationWaits(wait.threadChatId, now);
+        continue;
+      }
+      const source = this.deps.memoryStore.getMessages(thread.chatId, 50).find((message) => message.id === wait.sourceMessageId);
+      await this.mediate({
+        thread,
+        employeeMessageText: source?.text ?? '',
+        peerNameOrRole: wait.peerName,
+        sourceMessageId: `${wait.sourceMessageId}:after-wait:${wait.id}`,
+      });
+      resumed++;
+    }
+    return resumed;
   }
 }

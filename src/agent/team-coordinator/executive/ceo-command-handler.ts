@@ -444,6 +444,8 @@ export class CeoCommandHandler {
       lastEmployeeReplyAt: now,
       checkInSentAt: null,
     }, now);
+    // #295: any other report means the employee is no longer waiting the way they said.
+    if (classified.intent !== 'waiting_on_peer') this.deps.store.closeMediationWaits(thread.chatId, now);
 
     // 'all' keeps the word-for-word forward owners had before #306; the default sends a summary.
     const notifyText = settings.notifyPolicy === 'all'
