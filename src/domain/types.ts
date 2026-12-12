@@ -274,9 +274,10 @@ export interface AgentDraft {
   executive?: ExecutiveDraftOrigin;
 }
 
-/** #308: why the executive assistant drafted a message to an employee. */
+/** #308: why the executive assistant drafts a message to an employee. */
+export const EXECUTIVE_DRAFT_PURPOSES = ['command', 'nudge', 'check_in', 'mediation'] as const;
 export interface ExecutiveDraftOrigin {
-  purpose: 'command' | 'nudge' | 'check_in' | 'mediation';
+  purpose: typeof EXECUTIVE_DRAFT_PURPOSES[number];
   employeeChatId: string;
 }
 

@@ -12,6 +12,7 @@ import { getReplyWindowStatus } from '../crm/compliance-guard';
 import { AiUsageLedger } from '../ai/usage-ledger';
 import { extendedMcpToolMap, extendedMcpTools } from './tools';
 import { jsonContent, type McpToolContext, type McpToolTransport } from './tool-registry';
+import { recordDraftDecision } from '../agent/team-coordinator/executive/owner-preferences';
 
 const requiredString = (value: unknown, field: string): string => {
   if (typeof value !== 'string') throw new Error(field + ' must be a string');
@@ -825,6 +826,11 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         }
         const approved = await getDelivery().approveDraft(draftId, editedText);
         if (!approved.result) throw new Error(`Draft ${draftId} not found or already processed`);
+        // #308: an edit to an executive draft teaches the executive assistant; customer drafts are
+        // learned from the dashboard as before.
+        if (approved.created && draft) {
+          recordDraftDecision({ draft, outcome: 'approved', revisedReply: editedText ?? draft.proposedReply, preferences: deps.ceoSettings?.preferences });
+        }
         return {
           content: [{
             type: 'text',

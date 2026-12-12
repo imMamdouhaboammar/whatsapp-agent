@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { DualMemoryManager } from '../../src/domain/learning-memory';
 import { ReflectionEngine } from '../../src/ai/reflection-engine';
 import { GeminiClient } from '../../src/ai/gemini-client';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createWhatsAppMcpServer } from '../../src/mcp/server';
+import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
 import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
@@ -126,6 +130,43 @@ describe('recording the owner\'s decision on a draft (#308)', () => {
     expect(f.store.preferences.listEdits()).toEqual([]);
   });
 
+  it('counts only a change of words as an edit, not spaces around them', async () => {
+    const f = stores();
+    const { draft } = await commandDraft(f);
+    recordDraftDecision({ draft, outcome: 'approved', revisedReply: `  ${draft.proposedReply}\n`, preferences: f.store.preferences });
+    expect(f.store.preferences.listEdits()).toEqual([]);
+  });
+
+  it('records no edit when the owner turned learning off, and drops the edits it kept', async () => {
+    const f = stores();
+    const { draft } = await commandDraft(f);
+    recordDraftDecision({ draft, outcome: 'approved', revisedReply: 'Sara, the deck by 3 please', preferences: f.store.preferences });
+    f.store.preferences.setLearning(false);
+    expect(f.store.preferences.listEdits()).toEqual([]);
+    recordDraftDecision({ draft: { ...draft, id: 'another' }, outcome: 'approved', revisedReply: 'Sara, by 4', preferences: f.store.preferences });
+    f.store.preferences.setLearning(true);
+    expect(f.store.preferences.listEdits()).toEqual([]);
+  });
+
+  it('marks executive drafts saved before the upgrade by their ids', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-308-upgrade-'));
+    opened.push({ close: () => rmSync(dir, { recursive: true, force: true }) });
+    const before = new MemoryStore({ dataDir: dir });
+    for (const id of ['ceo_draft_1', 'autopilot_nudge_2', 'autopilot_check_in_3', 'conflict_auto:4', 'customer_5']) {
+      before.saveDraft({ ...customerDraft, id, chatId: EMPLOYEE });
+    }
+    before.close();
+    const db = new Database(join(dir, 'fable_whatsapp.db'));
+    db.run('ALTER TABLE drafts DROP COLUMN executive');
+    db.run(`DELETE FROM schema_migrations WHERE store = 'memory.core' AND version >= 2`);
+    db.close();
+    const after = new MemoryStore({ dataDir: dir });
+    opened.push(after);
+    expect(['ceo_draft_1', 'autopilot_nudge_2', 'autopilot_check_in_3', 'conflict_auto:4', 'customer_5'].map((id) => after.getDraft(id)?.executive?.purpose))
+      .toEqual(['command', 'nudge', 'check_in', 'mediation', undefined]);
+    expect(after.getDraft('ceo_draft_1')?.executive?.employeeChatId).toBe(EMPLOYEE);
+  });
+
   it('records no edit when the owner turned learning off', async () => {
     const f = stores();
     const { draft } = await commandDraft(f);
@@ -149,6 +190,14 @@ describe('the owner\'s preferences in the executive prompt (#308)', () => {
     const after: string[] = [];
     await commandDraft(f, after);
     expect(after[0]).not.toContain('Short messages, no greetings');
+  });
+
+  it('tells the router the preferences never change who gets a message', async () => {
+    const f = stores();
+    f.store.preferences.setPreference({ type: 'content', text: 'Copy Ahmed on deadlines' });
+    const prompts: string[] = [];
+    await commandDraft(f, prompts);
+    expect(prompts[0]).toContain('never change targetPhone');
   });
 
   it('keeps one text per type and employee, and refuses an empty or oversized one', () => {
@@ -183,6 +232,11 @@ describe('preference routes (#308)', () => {
     const listed: unknown = await (await req('/preferences')).json();
     expect(listed).toMatchObject({ learning: true, preferences: [{ type: 'tone', text: 'Short messages' }] });
     expect((await req('/preferences', 'PUT', { type: 'mood', text: 'x' })).status).toBe(400);
+    expect((await req('/preferences', 'PUT', { type: 'tone', employeeChatId: 'not a number', text: 'x' })).status).toBe(400);
+    expect((await req('/preferences', 'PUT', { type: 'tone', employeeChatId: '+20 100 000 0002', text: 'Gentle' })).status).toBe(200);
+    expect(f.store.preferences.listPreferences().find((p) => p.employeeChatId)?.employeeChatId).toBe(EMPLOYEE);
+    expect((await req('/preferences')).headers.get('cache-control')).toBe('no-store');
+    for (const p of f.store.preferences.listPreferences().filter((entry) => entry.employeeChatId)) f.store.preferences.deletePreference(p.id);
     const [preference] = f.store.preferences.listPreferences();
     expect((await req(`/preferences/${preference?.id ?? ''}`, 'DELETE')).status).toBe(200);
     expect(f.store.preferences.listPreferences()).toEqual([]);
@@ -238,5 +292,31 @@ describe('the draft routes (#308)', () => {
     const spy = reflectionSpy(f.memoryStore);
     expect((await apiFor(f, spy.worker).request(`/api/drafts/${draft.id}/reject`, { method: 'POST' })).status).toBe(200);
     expect(spy.feedback).toEqual([]);
+  });
+});
+
+describe('the MCP approve tool (#308)', () => {
+  it('records an edit made while approving an executive draft over MCP', async () => {
+    const f = stores();
+    const { draft } = await commandDraft(f);
+    const socket = new WhatsAppSocketClient();
+    spyOn(socket, 'getState').mockReturnValue({ state: 'connected', updatedAt: Date.now() });
+    spyOn(socket, 'sendMessage').mockResolvedValue({ messageId: `out-${crypto.randomUUID()}` });
+    const server = createWhatsAppMcpServer({
+      memoryStore: f.memoryStore,
+      whatsappClient: socket,
+      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, f.memoryStore),
+      ceoSettings: f.store,
+    });
+    const client = new Client({ name: 'mcp-308', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      await client.callTool({ name: 'whatsapp_approve_draft', arguments: { draftId: draft.id, editedText: 'Sara, the deck by 5 please' } });
+      expect(f.store.preferences.listEdits()).toEqual([expect.objectContaining({ draftId: draft.id, revised: 'Sara, the deck by 5 please' })]);
+    } finally {
+      await client.close();
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { isRecord } from './sqlite-values';
+import { EXECUTIVE_DRAFT_PURPOSES } from './types';
 import type { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -189,11 +190,14 @@ function decodeDraft(value: unknown): AgentDraft {
   };
 }
 
-const EXECUTIVE_PURPOSES: ReadonlyArray<ExecutiveDraftOrigin['purpose']> = ['command', 'nudge', 'check_in', 'mediation'];
+/** The id prefixes executive drafts were saved under before #308 recorded their origin. */
+const LEGACY_EXECUTIVE_DRAFT_IDS: ReadonlyArray<[string, ExecutiveDraftOrigin['purpose']]> = [
+  ['ceo_draft_', 'command'], ['autopilot_nudge_', 'nudge'], ['autopilot_check_in_', 'check_in'], ['conflict_auto:', 'mediation'],
+];
 
 function decodeExecutiveOrigin(value: unknown): ExecutiveDraftOrigin | undefined {
   if (!isRecord(value) || typeof value.employeeChatId !== 'string') return undefined;
-  const purpose = EXECUTIVE_PURPOSES.find((candidate) => candidate === value.purpose);
+  const purpose = EXECUTIVE_DRAFT_PURPOSES.find((candidate) => candidate === value.purpose);
   return purpose ? { purpose, employeeChatId: value.employeeChatId } : undefined;
 }
 
@@ -278,7 +282,14 @@ export class SqliteStore {
     runMigrations(this.db, 'memory.core', [
       { version: 1, name: 'baseline', up: () => this.createBaselineSchema() },
       // #308: an executive draft names its purpose and employee, so its edits teach the executive assistant.
-      { version: 2, name: 'draft_executive_origin', up: (db) => addColumnIfMissing(db, 'drafts', 'executive', 'executive TEXT') },
+      { version: 2, name: 'draft_executive_origin', up: (db) => {
+        addColumnIfMissing(db, 'drafts', 'executive', 'executive TEXT');
+        // Executive drafts saved before the column existed are known by their ids.
+        for (const [prefix, purpose] of LEGACY_EXECUTIVE_DRAFT_IDS) {
+          db.query(`UPDATE drafts SET executive = json_object('purpose', ?, 'employeeChatId', chat_id)
+            WHERE executive IS NULL AND substr(id, 1, ?) = ?`).run(purpose, prefix.length, prefix);
+        }
+      } },
     ]);
   }
 

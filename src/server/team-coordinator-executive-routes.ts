@@ -8,7 +8,7 @@ import { isNotifyPolicy } from '../agent/team-coordinator/executive/reply-triage
 import type { ExecutiveRoomBindingStore } from '../agent/team-coordinator/executive/room-binding';
 import type { MemoryCurator } from '../agent/team-coordinator/learning/curator';
 import type { ExecutiveMemoryRepository } from '../agent/team-coordinator/learning/repository';
-import { MAX_MEDIATION_MIN_WAIT_MINUTES, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
+import { MAX_MEDIATION_MIN_WAIT_MINUTES, normalizePhoneDigits, type CeoExecutiveSettingsStore } from '../agent/team-coordinator/executive/ceo-settings';
 import { isRecord } from '../domain/sqlite-values';
 import { isPreferenceType, MAX_PREFERENCE_LENGTH } from '../agent/team-coordinator/executive/owner-preferences';
 
@@ -87,6 +87,7 @@ export function registerCeoExecutiveSettingsRoutes(
   app.get(`${PREFIX}/preferences`, async (c) => {
     const denied = await guard(c);
     if (denied || !store) return denied;
+    c.header('Cache-Control', 'no-store');
     return c.json({ learning: store.preferences.isLearning(), preferences: store.preferences.listPreferences() }, 200);
   });
 
@@ -109,7 +110,14 @@ export function registerCeoExecutiveSettingsRoutes(
     }
     const text = body.text.trim();
     if (!text || text.length > MAX_PREFERENCE_LENGTH) return c.json({ error: 'invalid_preference_text' }, 400);
-    const preference = store.preferences.setPreference({ type: body.type, employeeChatId: body.employeeChatId ?? null, text });
+    // One form for an employee, the chat id drafts and edits use, whatever the owner typed.
+    let employeeChatId: string | null = null;
+    if (typeof body.employeeChatId === 'string' && body.employeeChatId.trim()) {
+      const digits = normalizePhoneDigits(body.employeeChatId);
+      if (!digits) return c.json({ error: 'invalid_employee' }, 400);
+      employeeChatId = `${digits}@s.whatsapp.net`;
+    }
+    const preference = store.preferences.setPreference({ type: body.type, employeeChatId, text });
     return c.json({ preference }, 200);
   });
 
