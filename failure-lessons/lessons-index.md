@@ -74,6 +74,7 @@
 | FL-068 | [Inverted Default Policy Fallthrough & Unregistered Intent Auto-Replies](068-inverted-default-policy-fallthrough-and-unregistered-intent-replies.md) | AI / Policy Authorization & Fail-Closed Safety | Confirmed root cause | Fail-Closed Policy | `src/ai/policy-evaluator.ts`, `src/ai/moderator-agent.ts` |
 | FL-069 | [Ungated WhatsApp Group Processing & Resource Exhaustion](069-ungated-whatsapp-group-processing-and-resource-exhaustion.md) | Ingress / Resource Governance & Group Filtering | Confirmed root cause | Group Gate | `src/agent/group-reply-gate.ts`, `src/server/api.ts` |
 | FL-070 | [Unversioned SQLite Schema Evolution & Silent Table Migration Failures](070-unversioned-sqlite-schema-evolution-and-silent-migration-failures.md) | Database / Schema Versioning & DDL Safety | Confirmed root cause | Migrations Ledger | `src/domain/schema-migrations.ts`, `src/domain/db.ts` |
+| FL-071 | [Parallel Multi-Core Test Saturation & Isolated Worker Concurrency](071-parallel-multi-core-test-saturation-and-worker-isolation.md) | CI/CD / Multi-Core Test Concurrency & Worker Isolation | Confirmed root cause | Parallel Test Orchestrator | `scripts/test-parallel.ts`, `package.json`, `ui/package.json` |
 
 ---
 
