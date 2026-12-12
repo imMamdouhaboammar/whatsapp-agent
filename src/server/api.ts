@@ -923,6 +923,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
       workbook: wb,
       notebook: nb,
       needsCompaction: memoryManager.needsCompaction(),
+      pendingCompaction: memoryManager.getPendingCompaction() ?? null,
       recentReflections: reflections
     });
   });
@@ -958,13 +959,20 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!engine) {
       return c.json({ error: 'Reflection engine not initialized' }, 400);
     }
-    const compacted = await engine.performCompaction();
+    const proposal = await engine.performCompaction();
+    return c.json({ success: true, proposal: proposal ?? null });
+  });
+
+  app.post('/api/learning/compaction/:id/:decision{approve|reject}', (c) => {
+    const engine = deps.reflectionEngine;
+    if (!engine) {
+      return c.json({ error: 'Reflection engine not initialized' }, 400);
+    }
+    const decision = c.req.param('decision') === 'approve' ? 'approve' : 'reject';
+    const { status } = engine.resolveCompaction(c.req.param('id'), decision);
+    const httpStatus = { applied: 200, rejected: 200, not_found: 404, stale: 409, blocked: 422 } as const;
     const memoryManager = deps.dualMemoryManager || deps.moderatorAgent.getDualMemoryManager();
-    return c.json({
-      success: true,
-      compacted,
-      workbook: memoryManager?.getWorkbook()
-    });
+    return c.json({ status, workbook: memoryManager?.getWorkbook() }, httpStatus[status]);
   });
 
   app.get('/api/learning/rsi/status', (c) => {

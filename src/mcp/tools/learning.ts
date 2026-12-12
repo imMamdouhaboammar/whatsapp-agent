@@ -68,15 +68,14 @@ export const learningTools: McpToolDefinition[] = [
   },
   {
     name: 'whatsapp_compact_learning',
-    description: 'Compact and distill the continuous learning workbook rules.',
+    description: 'Propose a merged set of the continuous learning workbook rules. Nothing changes until the owner approves it through POST /api/learning/compaction/:id/approve.',
     readOnly: false,
     annotations: { readOnlyHint: false },
     inputSchema: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const engine = requireService(ctx.reflectionEngine, 'Reflection engine');
-      const compacted = await engine.performCompaction();
-      const manager = ctx.dualMemoryManager ?? ctx.moderatorAgent.getDualMemoryManager();
-      return { success: true, compacted, workbook: manager?.getWorkbook() };
+      const proposal = await engine.performCompaction();
+      return { success: true, proposal: proposal ?? null };
     },
   },
   {
