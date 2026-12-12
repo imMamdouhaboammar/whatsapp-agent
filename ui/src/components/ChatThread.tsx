@@ -1,9 +1,9 @@
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Video, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCheck, ChevronDown, Clock3, FileText, Image, Layers, MessageCircle, Mic, MoreHorizontal, Reply, Send, ShieldCheck, Trash2, UserRound, Users, Video, X, Zap } from 'lucide-react';
 import { Gemini } from '@lobehub/icons';
 import { ChatAvatar } from './ChatAvatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus } from '../api/types';
+import type { AgentMode, ChatMessage, ChatSummary, ContextBudgetStatus, GroupPolicy } from '../api/types';
 import { api } from '../api/client';
 import { crmApi, type QuickReplyDto } from '../api/crm';
 import { useLocale, type Language } from '../locale-context';
@@ -20,6 +20,8 @@ interface ChatThreadProps {
   /** WA-024: false when the active transport cannot send reactions. */
   reactionsEnabled?: boolean;
   onChangeMode: (mode: AgentMode) => Promise<void>;
+  /** #292: sets when the assistant may speak in a group chat. */
+  onChangeGroupPolicy?: (policy: GroupPolicy) => Promise<void>;
   onBack: () => void;
   onOpenInspector: () => void;
   onDeleteChat?: (chatId: string) => Promise<void>;
@@ -30,6 +32,13 @@ const modeOptions = [
   { value: 'autopilot', ar: 'تلقائي', en: 'Auto-Pilot', descriptionAr: 'المساعد يرد تلقائيًا', descriptionEn: 'AI replies automatically', icon: Bot },
   { value: 'copilot', ar: 'بالموافقة', en: 'Co-Pilot', descriptionAr: 'تراجع الرد قبل الإرسال', descriptionEn: 'Review replies before sending', icon: ShieldCheck },
   { value: 'human', ar: 'يدوي', en: 'Human', descriptionAr: 'أنت تتولى الردود', descriptionEn: 'You handle replies', icon: UserRound },
+] as const;
+
+const groupPolicyOptions = [
+  { value: 'mentions_only', ar: 'لما حد يذكرني بس', en: 'Only when mentioned', descriptionAr: 'يرد لو حد عمله منشن أو رد على رسالته', descriptionEn: 'Replies to a mention or a reply to its message' },
+  { value: 'assist', ar: 'الأسئلة والمنشن', en: 'Questions and mentions', descriptionAr: 'يرد كمان على سؤال مفتوح محدش رد عليه', descriptionEn: 'Also answers an open question nobody answered' },
+  { value: 'all', ar: 'كل رسالة', en: 'Every message', descriptionAr: 'زي الأول: كل رسالة توصل للمساعد', descriptionEn: 'As before: every message reaches the assistant' },
+  { value: 'off', ar: 'مايردش خالص', en: 'Never', descriptionAr: 'الرسايل تتحفظ من غير رد', descriptionEn: 'Messages are kept without a reply' },
 ] as const;
 
 function localDateKey(timestamp: number): string {
@@ -63,11 +72,12 @@ function isMediaMarker(text:string,type:ChatMessage['type']) {
     type==='video'?/^(?:🎥\s*)?\[(?:فيديو|video)\]$/i.test(text.trim()):false;
 }
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onBack, onOpenInspector, onDeleteChat, onClearMessages, reactionsEnabled = true }: ChatThreadProps) {
   const { language, tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [changingMode, setChangingMode] = useState(false);
+  const [changingGroupPolicy, setChangingGroupPolicy] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [error, setError] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -199,6 +209,19 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
     }
   };
 
+  const changeGroupPolicy = async (policy: GroupPolicy) => {
+    if (!chat || !onChangeGroupPolicy || changingGroupPolicy || (chat.groupPolicy ?? 'all') === policy) return;
+    setChangingGroupPolicy(true);
+    try {
+      await onChangeGroupPolicy(policy);
+      setError('');
+    } catch {
+      setError(tr('تعذّر تغيير طريقة الرد في المجموعة', 'Could not change when to reply in this group'));
+    } finally {
+      setChangingGroupPolicy(false);
+    }
+  };
+
   const scrollToMessage = (messageId: string) => {
     const element = document.getElementById('msg-' + messageId);
     if (!element) return;
@@ -223,6 +246,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   );
 
   const currentMode = modeOptions.find((mode) => mode.value === chat.agentMode) ?? modeOptions[0];
+  // A group stored before the reply rule existed keeps the old behaviour: every message.
+  const currentGroupPolicy = groupPolicyOptions.find((option) => option.value === (chat.groupPolicy ?? 'all')) ?? groupPolicyOptions[0];
+  const groupPolicyLabel = tr('الرد في المجموعة', 'When to reply in this group') + ': ' + tr(currentGroupPolicy.ar, currentGroupPolicy.en);
   const filteredQuickReplies = quickReplies.filter((qr) => {
     const query = inputText.startsWith('/') ? inputText.slice(1).toLocaleLowerCase() : '';
     return !query || qr.title.toLocaleLowerCase().includes(query) || (qr.shortcut?.toLocaleLowerCase().includes(query) ?? false);
@@ -268,6 +294,33 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {chat.isGroup && onChangeGroupPolicy && (
+          <div className="wa-thread-mode">
+            <DropdownMenu dir={direction} modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="wa-mode-trigger" disabled={changingGroupPolicy} aria-label={groupPolicyLabel} title={groupPolicyLabel}>
+                  <Users size={16} aria-hidden="true" />
+                  <span>{changingGroupPolicy ? tr('جارٍ التغيير', 'Changing…') : tr(currentGroupPolicy.ar, currentGroupPolicy.en)}</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="wa-mode-menu" sideOffset={8}>
+                <DropdownMenuLabel>{tr('الرد في المجموعة', 'When to reply in this group')}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={currentGroupPolicy.value} onValueChange={(value) => {
+                  const option = groupPolicyOptions.find((candidate) => candidate.value === value);
+                  if (option) void changeGroupPolicy(option.value);
+                }}>
+                  {groupPolicyOptions.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value} className="wa-mode-option">
+                      <span><strong>{tr(option.ar, option.en)}</strong><small>{tr(option.descriptionAr, option.descriptionEn)}</small></span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
 
         <div className="wa-thread-actions">
           {contextStatus && (

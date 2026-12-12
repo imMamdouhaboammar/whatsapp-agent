@@ -61,6 +61,10 @@ export interface ChatMessage {
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
+  /** #292: the connected number is @mentioned (group chats). */
+  mentionsMe?: boolean;
+  /** #292: the message replies to one of the connected number's own messages. */
+  quotesMe?: boolean;
   reactions?: string[];
   status?: 'pending' | 'sent' | 'delivered' | 'read';
   sendIntentId?: string;
@@ -79,7 +83,17 @@ export interface ChatSummary {
   isGroup: boolean;
   agentMode: AgentMode;
   avatarUrl?: string;
+  /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
+  groupPolicy?: GroupPolicy;
 }
+
+/**
+ * #292: when the assistant may speak in a group. `all` is the behaviour before the rule existed,
+ * `assist` gates on addressing, open questions and a cooldown, `mentions_only` needs a mention
+ * or a reply to the assistant, and `off` never replies.
+ */
+export const GROUP_POLICIES = ['all', 'assist', 'mentions_only', 'off'] as const;
+export type GroupPolicy = (typeof GROUP_POLICIES)[number];
 
 export interface ModelRoutingTrace {
   selectedModel: string;
