@@ -80,7 +80,8 @@ settings. Stores the fresh runtime does not open are listed as not checked, and 
 check them on first open. Restore holds the session lease while it copies, never overwrites a file
 that appears in the meantime, and removes what it copied if it fails, so it can be run again. Paths
 in the manifest must be registered data files under the data directory, each store listed once;
-anything else is refused.
+anything else is refused. Stop the agent before you restore: an agent opens its stores before it
+takes the session lease, and restore then fails rather than overwrite what the agent opened.
 
 ## Schema versions
 
