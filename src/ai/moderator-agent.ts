@@ -105,6 +105,9 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
+/** A policy can turn a requested "act" into "reply", so the reply guardrails cover both. */
+const sendsText = (action: AutonomyAction): boolean => action === 'reply' || action === 'act';
+
 /** Keeps the first answer's group flag on a retried answer that left it out. */
 function withGroupFlagOf(first: ModeratorOutput, retried: ParsedModeratorOutput & { ok: true }): ParsedModeratorOutput {
   const groupIntervention = retried.value.groupIntervention ?? first.groupIntervention;
@@ -748,7 +751,7 @@ ${message.text || message.transcription || `[${message.type}]`}
         staleYearDetected: finalAudit.staleYearDetected,
         spoofedEvidence: finalAudit.spoofedEvidence
       };
-      if (finalAudit.severity === 'block' && parsedDecision.action === 'reply') {
+      if (finalAudit.severity === 'block' && sendsText(parsedDecision.action)) {
         parsedDecision.action = 'draft';
         parsedDecision.reasoning = `${parsedDecision.reasoning} [NowGuard: ${finalAudit.reasons.join('; ')}]`.trim();
       }
@@ -756,14 +759,9 @@ ${message.text || message.transcription || `[${message.type}]`}
 
     // 2.6 WA-AUDIT-10 (#251): a reply that claims to be human never goes out on its own, and the
     // owner's disclosure text is added to what the contact will read.
-    if (parsedDecision.replyText && parsedDecision.action === 'reply' && claimsToBeHuman(parsedDecision.replyText)) {
+    if (parsedDecision.replyText && sendsText(parsedDecision.action) && claimsToBeHuman(parsedDecision.replyText)) {
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
-    }
-    if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
-      parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
-        firstReplyInChat: !history.some((entry) => entry.isFromMe)
-      });
     }
 
     // 3. Evaluate through Deterministic Permission Policy
@@ -779,11 +777,18 @@ ${message.text || message.transcription || `[${message.type}]`}
     // and the flag means nothing outside a group.
     const groupIntervention = isGroup ? parsedDecision.groupIntervention : undefined;
     let finalAction: AutonomyAction = evalResult.action;
-    if (groupIntervention && parsedDecision.replyText && (finalAction === 'reply' || finalAction === 'act')) {
+    if (groupIntervention && parsedDecision.replyText && sendsText(finalAction)) {
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
     }
     parsedDecision.action = finalAction;
+
+    // The disclosure goes on every text the contact may read: a reply, any draft, and every copilot draft.
+    if (parsedDecision.replyText && (sendsText(finalAction) || finalAction === 'draft' || agentMode === 'copilot')) {
+      parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
+        firstReplyInChat: !history.some((entry) => entry.isFromMe)
+      });
+    }
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).
