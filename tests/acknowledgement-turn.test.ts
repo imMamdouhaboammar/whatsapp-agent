@@ -24,6 +24,10 @@ interface TurnOptions {
   /** The agent's last turn, one entry per stored bubble; null for a chat the agent never wrote in. */
   lastAgentMessage?: string | string[] | null;
   quoted?: boolean;
+  /** The stored type of the agent's messages, for media sent without a caption. */
+  agentType?: ChatMessage['type'];
+  /** A bubble of the agent's reply is still waiting to be sent. */
+  pendingBubble?: string;
   mode?: 'autopilot' | 'copilot' | 'human';
   chatId?: string;
 }
@@ -55,7 +59,7 @@ async function turn(text: string, options: TurnOptions = {}) {
   bubbles.forEach((bubble, index) => {
     memory.addMessage({
       id: `agent-333-${index}`, chatId, sender: 'me', text: bubble, timestamp: now - 60_000 + index,
-      isFromMe: true, type: 'text',
+      isFromMe: true, type: options.agentType ?? 'text',
     });
   });
   const message: ChatMessage = {
@@ -65,6 +69,12 @@ async function turn(text: string, options: TurnOptions = {}) {
   };
   memory.addMessage(message);
   memory.setChatMode(chatId, options.mode ?? 'autopilot');
+  if (options.pendingBubble) {
+    memory.getSendLedger().createIntentWithStatus({
+      sourceKind: 'autopilot', sourceId: `${chatId}:earlier:part-2-of-2`, sourceRevision: 1, actionKind: 'text',
+      chatId, text: options.pendingBubble, policyRevision: 1,
+    });
+  }
   const result = await agent.processInboundMessage(message);
   return { ...result, modelCalls, routerCalls, chatMode: memory.getChat(chatId)?.agentMode };
 }
@@ -291,7 +301,7 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.draftCreated?.proposedReply).toBe('العفو يا فندم');
   });
 
-  it('hands the chat to a person when an acknowledgement rule says so', async () => {
+  it('holds the turn for a person when an acknowledgement rule says so', async () => {
     const policy: PolicyConfig = {
       version: 1,
       defaultAction: 'reply',
@@ -302,7 +312,8 @@ describe('acknowledgement-only turns (#333)', () => {
     expect(result.modelCalls).toBe(0);
     expect(result.decision.action).toBe('human');
     expect(result.decision.acknowledgement).toEqual({ kind: 'thanks', mode: 'held' });
-    expect(result.chatMode).toBe('human');
+    // Like a "human" policy result on the model path, the turn is held and the chat stays as it is.
+    expect(result.chatMode).toBe('autopilot');
   });
 
   it('sends nothing when an acknowledgement rule denies them', async () => {
@@ -395,6 +406,24 @@ describe('acknowledgement-only turns (#333)', () => {
     const result = await turn('شكرا جدا', { persona: textFirst, lastAgentMessage: 'تمام\nهنجهز الطلب ونكلمك بكرة' });
     expect(result.decision.action).toBe('reply');
     expect(result.decision.replyText).toBe('العفو يا فندم');
+  });
+
+  it('closes after a reply that carries the default disclosure signature', async () => {
+    const disclosure = { mode: 'always_signature' as const, text: '', identityQuestion: 'answer_honestly' as const };
+    const signature = 'معاك Assistant، مساعد آلي. تقدر تطلب تكلم حد من الفريق في أي وقت.';
+    const result = await turn('شكرا', { persona: { ...reactionFirst, language: 'ar', disclosure }, lastAgentMessage: ['تم شحن طلبك', signature] });
+    expect(result.modelCalls).toBe(0);
+    expect(result.decision.suggestedReaction).toBe('🙏');
+  });
+
+  it('leaves a turn after a voice note from the owner to the model', async () => {
+    const result = await turn('تمام', { persona: reactionFirst, lastAgentMessage: '🎤 الطلب جاهز', agentType: 'audio' });
+    expect(result.modelCalls).toBe(1);
+  });
+
+  it('leaves the turn to the model while a bubble of the agent reply is still waiting to go out', async () => {
+    const result = await turn('تمام', { persona: reactionFirst, lastAgentMessage: 'الطلب اتشحن', pendingBubble: 'تحب أبعتلك رقم التتبع؟' });
+    expect(result.modelCalls).toBe(1);
   });
 
   it('leaves a turn after a photo from the agent to the model', async () => {
