@@ -57,14 +57,26 @@ describe('the data file registry (#247)', () => {
     expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'agent-knowledge.sqlite'));
     writeFileSync(join(dataDir, 'brand-knowledge.sqlite'), '');
     expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'brand-knowledge.sqlite'));
-    writeFileSync(join(dataDir, 'agent-knowledge.sqlite'), '');
-    expect(existingDataFilePath('knowledge', dataDir)).toBe(join(dataDir, 'agent-knowledge.sqlite'));
     expect(existingDataFilePath('knowledge', ':memory:')).toBe(':memory:');
+  });
+
+  it('refuses to pick one when the file exists under both names', () => {
+    const dataDir = home();
+    writeFileSync(join(dataDir, 'brand-knowledge.sqlite'), '');
+    writeFileSync(join(dataDir, 'agent-knowledge.sqlite'), '');
+    expect(() => existingDataFilePath('knowledge', dataDir)).toThrow(/Both agent-knowledge\.sqlite and brand-knowledge\.sqlite/);
   });
 
   it('no source or script file outside the registry names a data file or state directory itself', () => {
     const root = join(import.meta.dir, '..');
-    const NAMES_A_FILE = /['"`][\w.-]+\.(?:sqlite|sqlite3|db)['"`]|resolveDataPath\(\s*['"`]/;
+    // A quoted file name, a literal passed to resolveDataPath, or a state directory joined or
+    // written into a path by hand.
+    const NAMES_A_FILE = new RegExp([
+      String.raw`['"\`][\w.-]+\.(?:sqlite|sqlite3|db)['"\`]`,
+      String.raw`resolveDataPath\(\s*['"\`]`,
+      String.raw`join\([^)]*['"\`](?:session|learning|assistant-config)['"\`]`,
+      String.raw`\}/(?:session|learning|assistant-config)\b`,
+    ].join('|'));
     // The session lease is a lock inside the WhatsApp session directory, not a data file.
     const allowed = new Set([
       join('src', 'persistence', 'sqlite', 'data-files.ts'),
