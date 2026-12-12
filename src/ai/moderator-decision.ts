@@ -1,6 +1,7 @@
 import type { AutonomyAction, ContactStage } from '../domain/types';
 import { isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
 import { isModeratorIntent } from '../domain/moderator-intents';
+import type { ReactionProposal } from '../domain/reaction-guard';
 import { isRecord } from './response-validation';
 
 /**
@@ -15,7 +16,8 @@ export interface ModeratorOutput {
   reasoning: string;
   /** 0 when the model gave none or gave something outside [0, 1]. */
   confidence: number;
-  suggestedReaction?: string;
+  /** #329: the model's reaction and its own judgement of fit; the reaction guard decides. */
+  reaction?: ReactionProposal;
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
@@ -43,6 +45,15 @@ function reasoningOf(reasoning: unknown, intent: unknown): string {
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
 const FENCE_TAG = /^[\w-]*/;
+
+function reactionOf(value: unknown): ReactionProposal | undefined {
+  if (!isRecord(value) || typeof value.emoji !== 'string' || !value.emoji.trim()) return undefined;
+  return {
+    emoji: value.emoji.trim(),
+    fit: value.fit === 'clear' ? 'clear' : 'unsure',
+    reason: typeof value.reason === 'string' ? value.reason : '',
+  };
+}
 
 const isAction = (value: unknown): value is AutonomyAction => ACTIONS.some((action) => action === value);
 const isStage = (value: unknown): value is ContactStage => STAGES.some((stage) => stage === value);
@@ -96,9 +107,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       sendAsVoiceNote: value.sendAsVoiceNote === true,
       reasoning: reasoningOf(value.reasoning, value.intent),
       confidence: confidenceOf(value.confidence),
-      suggestedReaction: typeof value.suggestedReaction === 'string' && value.suggestedReaction.trim()
-        ? value.suggestedReaction.trim()
-        : undefined,
+      reaction: reactionOf(value.reaction),
       extractedFacts: memoryCandidates(value.extractedFacts),
       extractedCommitments: memoryCandidates(value.extractedCommitments),
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,

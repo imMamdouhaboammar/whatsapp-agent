@@ -218,6 +218,7 @@ export interface ModeratorPersona {
   voiceName?: string;
   voiceProfiles?: VoiceProfile[];
   disclosure?: DisclosurePolicy;
+  reactions?: 'on' | 'off';
 }
 
 export interface DisclosurePolicy {

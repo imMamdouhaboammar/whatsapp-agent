@@ -7,7 +7,6 @@ import {
   planConversation,
 } from '../src/ai/conversation-dynamics';
 import {
-  evaluateSpontaneousReaction,
   calculateCognitiveReadingDelay,
 } from '../src/domain/whatsapp-rhythm';
 import { MessageSplitter } from '../src/domain/message-splitter';
@@ -151,23 +150,7 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
     });
   });
 
-  describe('3. Spontaneous Emotional Reactions & False Positive Resistance', () => {
-    it('triggers 😂 for authentic humor, and does NOT trigger for negations or literal speech', () => {
-      // True humor
-      expect(evaluateSpontaneousReaction({ text: 'ههههههه مسخرة بجد مش قادر 😂' })?.emoji).toBe('😂');
-      expect(evaluateSpontaneousReaction({ text: 'ألش يموت من الضحك يخرب عقلك' })?.emoji).toBe('😂');
-
-      // Neutral / Literal mention
-      expect(evaluateSpontaneousReaction({ text: 'الموضوع ده جاد ومفيهوش أي هزار أو ضحك' })).toBeNull();
-    });
-
-    it('triggers 🙏 for grief, loss, or prayers, and ❤️ for deep camaraderie', () => {
-      expect(evaluateSpontaneousReaction({ text: 'تعبان في المستشفى ادعيلي ربنا يشفيني' })?.emoji).toBe('🙏');
-      expect(evaluateSpontaneousReaction({ text: 'وفاة والدي إنا لله وإنا إليه راجعون' })?.emoji).toBe('🙏');
-      expect(evaluateSpontaneousReaction({ text: 'تسلملي يا غالي ربنا يخليك ليا يا أحسن رفيق' })?.emoji).toBe('❤️');
-      expect(evaluateSpontaneousReaction({ text: 'خلصانة اشطا عليك يا رجولة سرك في بير' })?.emoji).toBe('👍');
-    });
-
+  describe('3. Reading latency', () => {
     it('enforces cognitive reading latency bounds based on complexity', () => {
       const micro = calculateCognitiveReadingDelay('تمام');
       const long = calculateCognitiveReadingDelay('بص يا سيدي الموضوع محتاج ترتيب الأول قبل ما نبدأ عشان منضيعش وقت');
@@ -295,9 +278,9 @@ describe('Aggressive Behavioral & Adversarial Humanism Suite', () => {
       expect(capturedPrompt).toContain('=== تكتيك المحادثة لهذا الرد (Conversation Tactics & Dynamics) ===');
       expect(capturedPrompt).toContain('أظهر تعاطفاً وسنداً حقيقياً ومختصراً');
 
-      // Verify out-of-band spontaneous reaction fallback
       expect(result.decision.replyText).toContain('معلش يا عم فداك');
-      expect(result.decision.suggestedReaction).toBe('🥺'); // distress detected!
+      // #329: the model proposed no reaction, so none is added from keywords.
+      expect(result.decision.suggestedReaction).toBeUndefined();
     });
   });
 });

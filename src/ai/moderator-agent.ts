@@ -1,5 +1,6 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
 import { MODERATOR_INTENTS } from '../domain/moderator-intents';
+import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { HumanRateLimiter } from '../domain/rate-limiter';
@@ -24,7 +25,6 @@ import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
 import { claimsToBeHuman, compileDisclosureRules, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
-import { evaluateSpontaneousReaction } from '../domain/whatsapp-rhythm';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
@@ -59,7 +59,7 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
 2. تفاعل مع السياق السابق للحديث وافهم قصد المتصل بدقة.
 3. إذا سأل المتصل عن أمر حساس أو مالي أو طلب قرار مصيري لا تعرفه، اختر الأكشن "draft" أو "human" ليراجعه صاحب الحساب.
 4. لا تتجاهل رسائل العملاء أو الأصدقاء، بل رد بما يفيد ويسهل التعامل.
-5. يمكنك اقتراح إيموجي خفيف مناسب لطبيعة الكلام (مثل: 🙏, 👍, 😊) لجعل المحادثة دافئة وطبيعية.
+5. يمكنك اقتراح ريأكشن خفيف (مثل: 🙏, 👍) لو مناسب تماماً لكلام العميل، ولو مش متأكد ما تقترحش.
 6. أنت تمتلك ميزة تسجيل وإرسال رسائل صوتية حقيقية (Voice Notes / PTT)! إذا طلب المتصل فويس نوت (مثل: "ابعتلي فويس"، "اشرحلي بفويس نوت"، "سجل فويس")، أو أردت إرسال رد صوتي دافئ، اختر الأكشن "reply" واجعل sendAsVoiceNote: true. لا تحول الطلب إلى draft لمجرد أنه طلب فويس نوت لأن النظام يسجله ويبعثه تلقائياً كفويس نوت حقيقي!`,
   rules: [
     'عدم إعطاء وعود مالية أو خصومات بدون مراجعة',
@@ -72,7 +72,8 @@ export const DEFAULT_MODERATOR_PERSONA: ModeratorPersona = {
   simulateTypingDelay: true,
   minTypingDelayMs: 2000,
   maxTypingDelayMs: 5000,
-  voiceName: 'kore'
+  voiceName: 'kore',
+  reactions: 'on'
 };
 
 /** #317: an intent with no rule is held as a draft on new installs; saved policies keep their own default. */
@@ -498,7 +499,7 @@ ${message.text || message.transcription || `[${message.type}]`}
   "sendAsVoiceNote": false, // اجعلها true إذا طلب المتصل رسالة صوتية/فويس نوت صراحة
   "reasoning": "سبب اختيار هذا الرد والتصرف في جملة واحدة",
   "confidence": 0.95,
-  "suggestedReaction": "إيموجي اختياري أو اتركه فارغ",
+  "reaction": { "emoji": "👍", "fit": "clear", "reason": "العميل شكر على الخدمة" }, // أو null. الإيموجي من دول بس: ${DEFAULT_ALLOWED_REACTIONS.join(' ')}. fit تبقى "clear" لو الريأكشن مناسب تماماً لكلام العميل ومزاجه، و"unsure" لو عندك أي شك (ساعتها مش هيتبعت). ممنوع الضحك أو الاستغراب على شكوى أو مشكلة دفع أو طلب متأخر أو مكسور أو خبر حزين
   "extractedFacts": ["أي معلومة جديدة مفيدة عن الشخص أو متطلباته، مثل: ميزانيته، طبيعة عمله"],
   "extractedCommitments": ["أي وعد أو التزام قدمه أحد الطرفين، مثل: وعدته بالتواصل غداً"],
   "contactStage": "lead | qualified | negotiation | customer | vip"
@@ -664,6 +665,7 @@ ${message.text || message.transcription || `[${message.type}]`}
           ? ` Tools: ${loopResult.toolTrace.map((t) => `${t.namespacedName}(${t.decision})`).join(', ')}.`
           : '';
         parsedDecision = this.toAgentDecision(parseModeratorDecision(loopResult.text), {
+          inboundText,
           routing,
           trace: `${routingTrace}${toolSummary}`,
           externalToolCalls: loopResult.toolTrace,
@@ -700,12 +702,8 @@ ${message.text || message.transcription || `[${message.type}]`}
           }
         }
 
-        // Spontaneous natural reaction if model did not propose one
-        if (parsed.ok && !parsed.value.suggestedReaction) {
-          parsed.value.suggestedReaction = evaluateSpontaneousReaction({ text: inboundText, style: activeStyle })?.emoji;
-        }
-
         parsedDecision = this.toAgentDecision(parsed, {
+          inboundText,
           routing,
           trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
         });
@@ -841,7 +839,7 @@ ${message.text || message.transcription || `[${message.type}]`}
   /** #316: one mapping from parsed model output to a decision; output that did not parse is never sent. */
   private toAgentDecision(
     parsed: ParsedModeratorOutput,
-    context: { routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
+    context: { inboundText: string; routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
   ): AgentDecision {
     if (!parsed.ok) {
       logEvent('warn', 'moderator_output_unparseable', { reason: parsed.error });
@@ -857,6 +855,14 @@ ${message.text || message.transcription || `[${message.type}]`}
     }
     const output = parsed.value;
     const replyText = output.replyText ? formatWhatsAppMessage(output.replyText) : undefined;
+    const reaction = selectReaction({
+      proposal: output.reaction,
+      inboundText: context.inboundText,
+      enabled: this.persona.reactions !== 'off',
+    });
+    if ('dropped' in reaction && output.reaction) {
+      logEvent('info', 'reaction_dropped', { reason: reaction.dropped });
+    }
     return {
       action: output.action,
       intent: output.intent,
@@ -865,7 +871,7 @@ ${message.text || message.transcription || `[${message.type}]`}
       reasoning: `${context.trace} ${output.reasoning}`.trim(),
       confidence: output.confidence,
       simulatedDelayMs: this.persona.simulateTypingDelay ? this.rateLimiter.calculateTypingDelay(replyText ?? '') : 500,
-      suggestedReaction: output.suggestedReaction,
+      suggestedReaction: 'emoji' in reaction ? reaction.emoji : undefined,
       extractedFacts: output.extractedFacts,
       extractedCommitments: output.extractedCommitments,
       contactStage: output.contactStage,

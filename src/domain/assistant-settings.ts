@@ -41,6 +41,7 @@ export function isPersonaPatch(value: unknown): value is Partial<ModeratorPerson
       case 'model': case 'voiceName': return bounded(v,160);
       case 'voiceProfiles': return isVoiceProfiles(v);
       case 'disclosure': return isDisclosurePolicy(v);
+      case 'reactions': return v === 'on' || v === 'off';
       case 'temperature': return numeric(v,0,2);
       case 'minConfidence': return numeric(v,0,1);
       case 'simulateTypingDelay': return typeof v === 'boolean';
