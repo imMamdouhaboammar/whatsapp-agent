@@ -57,7 +57,8 @@ export class ConflictMediator {
   private clockStart(thread: CeoFollowUpThread, peerRef: MediationPeer, now: number): number {
     const open = this.deps.store.openMediationWait(thread.chatId, peerRef, thread.createdAt);
     if (!open) return now;
-    if ((open.reason === 'peer_off_hours' || open.reason === 'peer_away') && open.waitUntil !== null) return open.waitUntil;
+    // The colleague may be back before the time recorded, so the clock never starts in the future.
+    if ((open.reason === 'peer_off_hours' || open.reason === 'peer_away') && open.waitUntil !== null) return Math.min(open.waitUntil, now);
     return open.clockStart;
   }
 
@@ -89,17 +90,31 @@ export class ConflictMediator {
     sourceMessageId: string;
     /** A resumed wait names the employee message it started from. */
     originMessageId?: string;
+    /** A resumed wait keeps the colleague it was recorded on, even if the roster changed since. */
+    peer?: MediationPeer;
   }): Promise<TeamConflict | null> {
     const logicalBase = `${input.thread.chatId}:${input.sourceMessageId}`;
     // #295: the same employee message gets the decision it got the first time.
     const earlier = this.deps.store.getMediationDecision(input.thread.chatId, input.sourceMessageId);
     if (earlier) return earlier.conflictId ? this.deps.store.getConflict(earlier.conflictId) ?? null : null;
-    const match = this.deps.store.resolveRosterMember(input.peerNameOrRole);
+    const match = input.peer?.chatId
+      ? this.deps.store.getRosterMemberByChatId(input.peer.chatId)
+      : this.deps.store.resolveRosterMember(input.peerNameOrRole);
     // A loose name or role match can land on the employee who is waiting; they never wait on themselves.
     const peer = match?.chatId === input.thread.chatId ? undefined : match;
-    const peerRef: MediationPeer = { chatId: peer?.chatId ?? null, name: input.peerNameOrRole };
+    const peerRef: MediationPeer = input.peer ?? { chatId: peer?.chatId ?? null, name: input.peerNameOrRole };
     const flightKey = `${input.thread.chatId}|${peerRef.chatId ?? `name:${peerRef.name.trim().toLowerCase()}`}`;
-    if (this.inFlight.has(flightKey)) return null;
+    if (this.inFlight.has(flightKey)) {
+      // The same wait is being mediated right now: keep this message as a wait due at once, so the next
+      // tick looks at it unless the running mediation steps in first.
+      const now = this.deps.now?.() ?? Date.now();
+      this.deps.store.recordMediationDecision({
+        threadChatId: input.thread.chatId, peer: peerRef, sourceMessageId: input.sourceMessageId,
+        originMessageId: input.originMessageId, clockStart: this.clockStart(input.thread, peerRef, now),
+        decision: 'wait', reason: 'mediation_running', waitUntil: now, conflictId: null,
+      }, now);
+      return null;
+    }
     this.inFlight.add(flightKey);
     try {
       return await this.mediateWith(input, logicalBase, peer, peerRef);
@@ -117,6 +132,7 @@ export class ConflictMediator {
     const peerMsgs = peer ? this.deps.memoryStore.getMessages(peer.chatId, 12) : [];
     const peerThread = peer ? this.deps.store.getFollowUpThread(peer.chatId) : undefined;
 
+    const before = this.deps.store.getFollowUpThread(input.thread.chatId);
     // #295: rules decide first whether to step in now, and the decision is recorded either way.
     const now = this.deps.now?.() ?? Date.now();
     // Naming another colleague ends the waits on the earlier ones.
@@ -168,6 +184,10 @@ export class ConflictMediator {
     } catch {
       analysis = null;
     }
+
+    // The employee may have reported something else while the model answered; then this wait is over.
+    const current = this.deps.store.getFollowUpThread(input.thread.chatId);
+    if (current?.status !== 'active' || (before && current.updatedAt !== before.updatedAt)) return null;
 
     if (!analysis) {
       analysis = {
@@ -261,6 +281,7 @@ export class ConflictMediator {
           peerNameOrRole: wait.peerName,
           sourceMessageId,
           originMessageId: wait.originMessageId,
+          peer: { chatId: wait.peerChatId, name: wait.peerName },
         });
       } catch (err) {
         logEvent('warn', 'executive_mediation_resume_failed', { error: describeErrorDetail(err) });

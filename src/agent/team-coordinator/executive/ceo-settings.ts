@@ -62,7 +62,7 @@ export interface ReplyRoutingRecord {
   createdAt: number;
 }
 
-/** #295: the longest minimum wait an owner can set before the mediator steps in (a working day). */
+/** #295: the longest minimum wait an owner can set before the mediator steps in (a full day). */
 export const MAX_MEDIATION_MIN_WAIT_MINUTES = 24 * 60;
 const isMinWait = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_MEDIATION_MIN_WAIT_MINUTES;

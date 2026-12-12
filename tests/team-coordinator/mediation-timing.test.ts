@@ -543,6 +543,103 @@ describe('the minimum wait clock (#295)', () => {
   });
 });
 
+describe('waits and replies that cross (#295)', () => {
+  const EMPLOYEE = '201111104875@s.whatsapp.net';
+  const PEER = '201222222222@s.whatsapp.net';
+  const CEO = '201092677269@s.whatsapp.net';
+
+  function setup(clock: { now: number }) {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct', timeZone: 'UTC', mediationMinWaitMinutes: 0 });
+    store.upsertRosterMember({ name: 'قسورة', role: 'Backend', phone: '+201111104875' });
+    store.upsertRosterMember({ name: 'سارة', role: 'Design', phone: '+201222222222', workStartHour: 0, workEndHour: 0 });
+    const thread = store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'قسورة', taskSummary: 'اللاندينج', ceoChatId: CEO }, at(7));
+    store.updateFollowUpThreadState(EMPLOYEE, { state: 'blocked' }, at(7));
+    store.upsertFollowUpThread({ chatId: PEER, employeeName: 'سارة', taskSummary: 'التصميم', ceoChatId: CEO }, at(7));
+    const sent: string[] = [];
+    let release: (() => void) | undefined;
+    let gate: Promise<void> = Promise.resolve();
+    const mediator = new ConflictMediator({
+      store,
+      memoryStore: { getMessages: () => [], getMessage: () => undefined, saveDraft: () => {}, getDraft: () => undefined },
+      geminiClient: { generateContent: async () => {
+        await gate;
+        return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'منتظر', optionA: 'متابعة', optionB: 'إسناد' }) };
+      } },
+      sendDirectMessage: async (chatId) => { sent.push(chatId); },
+      publishSse: () => {},
+      now: () => clock.now,
+    });
+    const hold = () => { gate = new Promise((resolve) => { release = resolve; }); };
+    return { store, sent, mediator, thread, hold, release: () => release?.() };
+  }
+
+  it('starts the clock when the colleague came back early from time away', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.store.updateFollowUpThreadState(PEER, { state: 'sick_snoozed', snoozedUntil: at(20) }, at(8));
+      await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      f.store.updateFollowUpThreadState(PEER, { state: 'pending', snoozedUntil: null }, at(9));
+      clock.now = at(10);
+      const conflict = await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'لسه مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'b' });
+      expect(conflict?.status).toBe('escalated_to_ceo');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('drops a run whose employee stopped waiting while the model answered', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.hold();
+      const run = f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      await Promise.resolve();
+      f.store.updateFollowUpThreadState(EMPLOYEE, { status: 'completed', state: 'completed' }, at(8));
+      f.release();
+      expect(await run).toBeNull();
+      expect(f.sent).toEqual([]);
+      expect(f.store.listConflicts()).toEqual([]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps the colleague a wait was recorded on, though the roster changed', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.store.updateSettings({ mediationMinWaitMinutes: 60 });
+      await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني نادر', peerNameOrRole: 'نادر', sourceMessageId: 'n' });
+      f.store.upsertRosterMember({ name: 'نادر', role: 'Video', phone: '+201444444444', workStartHour: 0, workEndHour: 0 });
+      clock.now = at(9) + MINUTE;
+      await f.mediator.resumeDueWaits();
+      expect(f.sent).toEqual([CEO]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps a message that arrives while the same wait is being mediated, for the next tick', async () => {
+    const clock = { now: at(8) };
+    const f = setup(clock);
+    try {
+      f.hold();
+      const first = f.mediator.mediate({ thread: f.thread, employeeMessageText: 'مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'a' });
+      await Promise.resolve();
+      expect(await f.mediator.mediate({ thread: f.thread, employeeMessageText: 'لسه مستني سارة', peerNameOrRole: 'سارة', sourceMessageId: 'b' })).toBeNull();
+      expect(f.store.getMediationDecision(EMPLOYEE, 'b')).toMatchObject({ decision: 'wait', reason: 'mediation_running' });
+      f.release();
+      await first;
+      // The first run stepped in, which ends the wait the second message queued.
+      expect(f.store.listDueMediationWaits(at(9))).toEqual([]);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
 describe('executive schema 3 (#295)', () => {
   it('adds the mediation decisions table as migration 3', () => {
     const store = new CeoExecutiveSettingsStore(':memory:');
