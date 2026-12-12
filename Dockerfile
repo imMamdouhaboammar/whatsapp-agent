@@ -24,6 +24,15 @@ ENV DATA_DIR=/app/data
 # The slim runtime has no gcloud CLI: authenticate model calls with GEMINI_API_KEY (WA-AUDIT-01).
 ENV GEMINI_PROVIDER=api_key
 
+# Runtime system tools used by features (WA-AUDIT-28). `webp` provides the `cwebp`
+# binary that Sticker Studio shells out to; without it the sticker endpoints
+# answer 503. Debian security updates replace exact package versions, so the
+# version is left to the base image's release rather than pinned.
+# hadolint ignore=DL3008
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends webp \
+  && rm -rf /var/lib/apt/lists/*
+
 # Install dependencies strictly from the committed lockfile.
 COPY package.json bun.lock patch-baileys.mjs ./
 # Verify the Baileys compatibility patch explicitly (idempotent, fails loudly).
