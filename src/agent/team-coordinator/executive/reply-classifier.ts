@@ -14,7 +14,18 @@ export interface ClassifiedEmployeeReply {
   etaMinutesFromNow: number | null;
   blockerReason: string | null;
   peerNameOrRole: string | null;
+  /** #306: one line for the CEO about the reply's effect on the task, in the CEO's language. */
+  ceoSummary: string | null;
 }
+
+const MAX_SUMMARY_LENGTH = 280;
+const FALLBACK: ClassifiedEmployeeReply = {
+  intent: 'general_update',
+  etaMinutesFromNow: null,
+  blockerReason: null,
+  peerNameOrRole: null,
+  ceoSummary: null,
+};
 
 const VALID_INTENTS: readonly EmployeeReplyIntent[] = [
   'done',
@@ -42,7 +53,10 @@ function parseReplyJson(raw: string): ClassifiedEmployeeReply | null {
     const peerNameOrRole = typeof parsed.peerNameOrRole === 'string' && parsed.peerNameOrRole.trim()
       ? parsed.peerNameOrRole.trim()
       : null;
-    return { intent, etaMinutesFromNow: eta, blockerReason, peerNameOrRole };
+    const ceoSummary = typeof parsed.ceoSummary === 'string' && parsed.ceoSummary.trim()
+      ? parsed.ceoSummary.trim().slice(0, MAX_SUMMARY_LENGTH)
+      : null;
+    return { intent, etaMinutesFromNow: eta, blockerReason, peerNameOrRole, ceoSummary };
   } catch {
     return null;
   }
@@ -55,6 +69,8 @@ export async function classifyEmployeeReply(
     taskSummary: string;
     messageText: string;
     rosterNames: string[];
+    /** The language the CEO reads, for ceoSummary. */
+    ceoLanguage: string;
   }
 ): Promise<ClassifiedEmployeeReply> {
   const prompt = [
@@ -64,6 +80,7 @@ export async function classifyEmployeeReply(
     '- etaMinutesFromNow: positive integer if employee promised a time/deadline (e.g. "بعد ساعتين"=120, "بكرة"=1440), else null',
     '- blockerReason: short reason in Arabic/English if blocked/sick/waiting, else null',
     '- peerNameOrRole: name or role of teammate they are waiting on if intent="waiting_on_peer", else null',
+    `- ceoSummary: one short line in ${input.ceoLanguage} telling the manager what the reply means for the task (status, new time, what is blocked and what decision is needed). Never quote the employee. Never mention health, family or other personal details; say only the effect, such as "unavailable today".`,
     '',
     `Known team roster: ${input.rosterNames.join(', ') || 'none'}`,
     `Employee: ${input.employeeLabel}`,
@@ -73,18 +90,8 @@ export async function classifyEmployeeReply(
 
   try {
     const res = await geminiClient.generateContent([{ role: 'user', parts: [{ text: prompt }] }], { temperature: 0.1 });
-    return parseReplyJson(res.text) ?? {
-      intent: 'general_update',
-      etaMinutesFromNow: null,
-      blockerReason: null,
-      peerNameOrRole: null,
-    };
+    return parseReplyJson(res.text) ?? { ...FALLBACK };
   } catch {
-    return {
-      intent: 'general_update',
-      etaMinutesFromNow: null,
-      blockerReason: null,
-      peerNameOrRole: null,
-    };
+    return { ...FALLBACK };
   }
 }

@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'bun:test';
+import { Hono } from 'hono';
+import { CeoExecutiveSettingsStore } from '../../src/agent/team-coordinator/executive/ceo-settings';
+import { CeoCommandHandler } from '../../src/agent/team-coordinator/executive/ceo-command-handler';
+import { isAcknowledgementOnly } from '../../src/agent/team-coordinator/executive/reply-triage';
+import type { ChatMessage, ChatSummary } from '../../src/domain/types';
+import { registerCeoExecutiveSettingsRoutes } from '../../src/server/team-coordinator-executive-routes';
+
+// #306: an employee reply reaches the CEO only when it matters, and never as the employee's own words
+// under the default policy. Every reply keeps a routing outcome and its reason.
+const CEO = '201092677269@s.whatsapp.net';
+const EMPLOYEE = '201111104875@s.whatsapp.net';
+
+function message(text: string): ChatMessage {
+  return { id: `m-${crypto.randomUUID()}`, chatId: EMPLOYEE, sender: EMPLOYEE, text, timestamp: Date.now(), isFromMe: false, type: 'text' };
+}
+
+function fixture(classification: unknown = { intent: 'general_update' }, options: { failModel?: boolean } = {}) {
+  const store = new CeoExecutiveSettingsStore(':memory:');
+  store.updateSettings({ ceoPhone: '+201092677269', executionMode: 'direct' });
+  store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Q1 deck', ceoChatId: CEO });
+  const chats = new Map<string, ChatSummary>();
+  const sent: Array<{ chatId: string; text: string }> = [];
+  const prompts: string[] = [];
+  const handler = new CeoCommandHandler({
+    store,
+    memoryStore: {
+      getMessages: () => [],
+      saveDraft: () => {},
+      getDraftOutcome: () => 'waiting' as const,
+      getChat: (chatId: string) => chats.get(chatId),
+      saveChat: (chat: ChatSummary) => { chats.set(chat.id, chat); },
+    },
+    geminiClient: {
+      generateContent: async (contents) => {
+        const part = contents[0]?.parts?.[0];
+        prompts.push(part && 'text' in part && typeof part.text === 'string' ? part.text : '');
+        if (options.failModel) throw new Error('model unavailable');
+        return { text: JSON.stringify(classification) };
+      },
+    },
+    sendDirectMessage: async (chatId, text) => { sent.push({ chatId, text }); },
+    publishSse: () => {},
+  });
+  const reply = async (text: string) => {
+    const result = await handler.tryHandle(message(text));
+    expect(result?.decision).toMatchObject({ action: 'ignore', intent: 'executive_employee_reply' });
+  };
+  return { store, sent, prompts, reply };
+}
+
+describe('employee reply triage (#306)', () => {
+  it('defaults to messaging the CEO only for what matters', () => {
+    const f = fixture();
+    try {
+      expect(f.store.getSettings().notifyPolicy).toBe('important');
+      expect(f.store.updateSettings({ notifyPolicy: 'digest_only' }).notifyPolicy).toBe('digest_only');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it.each(['ok', 'تمام', '👍', 'ماشي يا فندم 🙏', 'حاضر', 'Thanks!', 'on it', 'أبشر'])('logs "%s" without a model call or a CEO message', async (text) => {
+    const f = fixture();
+    try {
+      await f.reply(text);
+      expect(f.prompts).toEqual([]);
+      expect(f.sent).toEqual([]);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['ignore', 'acknowledgement']]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('tells acknowledgements apart from short replies that carry news', () => {
+    for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم']) expect(isAcknowledgementOnly(text)).toBe(true);
+    for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '']) {
+      expect(isAcknowledgementOnly(text)).toBe(false);
+    }
+  });
+
+  it('keeps a progress update for the digest', async () => {
+    const f = fixture({ intent: 'general_update', ceoSummary: 'Sara is halfway through the deck.' });
+    try {
+      await f.reply('شغالة فيه ووصلت للنص');
+      expect(f.sent).toEqual([]);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['digest']);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('sends a neutral availability line for sick leave, without the employee\'s words or the reason', async () => {
+    const f = fixture({ intent: 'sick_leave', blockerReason: 'عندها سخونية', ceoSummary: 'سارة عندها سخونية وهتروح للدكتور' });
+    try {
+      await f.reply('والله عندي سخونية ورايحة للدكتور');
+      expect(f.sent).toHaveLength(1);
+      const text = f.sent[0]?.text ?? '';
+      expect(text).toContain('Sara');
+      expect(text).toContain('Q1 deck');
+      for (const word of ['سخونية', 'الدكتور', 'والله']) expect(text).not.toContain(word);
+      expect(f.store.getFollowUpThread(EMPLOYEE)?.blockerReason).toBeNull();
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['notify', 'absence']]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('brings a blocker to the CEO at once with the decision it needs, in summary form', async () => {
+    const f = fixture({ intent: 'blocked', blockerReason: 'no access to the brand files', ceoSummary: 'Sara cannot open the brand files.' });
+    try {
+      await f.reply('يا جماعة مش قادرة أفتح ملفات البراند خالص من امبارح');
+      expect(f.sent).toHaveLength(1);
+      const text = f.sent[0]?.text ?? '';
+      expect(f.sent[0]?.chatId).toBe(CEO);
+      expect(text).toContain('Sara cannot open the brand files.');
+      expect(text).toContain('محتاج قرارك');
+      expect(text).not.toContain('امبارح');
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason])).toEqual([['decide', 'blocker']]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('reports a completion claim as a short summary', async () => {
+    const f = fixture({ intent: 'done', ceoSummary: 'Sara says the deck is finished.' });
+    try {
+      await f.reply('خلصت الديك وبعتهولك على الميل');
+      expect(f.sent.map((s) => s.text)).toEqual([expect.stringContaining('Sara says the deck is finished.')]);
+      expect(f.sent[0]?.text).not.toContain('الميل');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps a reply for the digest when the classifier fails', async () => {
+    const f = fixture(undefined, { failModel: true });
+    try {
+      await f.reply('في مشكلة كبيرة');
+      expect(f.sent).toEqual([]);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['digest']);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('asks the classifier for a summary in the CEO\'s language without personal details', async () => {
+    const f = fixture();
+    try {
+      f.store.updateSettings({ messageLocale: 'en' });
+      await f.reply('شغالة فيه');
+      expect(f.prompts[0]).toContain('ceoSummary');
+      expect(f.prompts[0]).toContain('English');
+      expect(f.prompts[0]).toMatch(/never quote/i);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('forwards every reply word for word when the owner picks "all"', async () => {
+    const f = fixture({ intent: 'sick_leave' });
+    try {
+      f.store.updateSettings({ notifyPolicy: 'all' });
+      await f.reply('ok');
+      await f.reply('والله تعبانة');
+      expect(f.sent.map((s) => s.text)).toEqual([expect.stringContaining('"ok"'), expect.stringContaining('والله تعبانة')]);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('messages the CEO about nothing right away when the owner picks "digest_only"', async () => {
+    const f = fixture({ intent: 'blocked', blockerReason: 'no access' });
+    try {
+      f.store.updateSettings({ notifyPolicy: 'digest_only' });
+      await f.reply('مش قادرة أفتح الملفات');
+      expect(f.sent).toEqual([]);
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['decide']);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('notify policy setting (#306)', () => {
+  it('saves a valid policy over the API and refuses anything else', async () => {
+    const store = new CeoExecutiveSettingsStore(':memory:');
+    try {
+      const app = new Hono();
+      registerCeoExecutiveSettingsRoutes(app, () => true, store);
+      const put = (body: unknown) => app.request('/api/team-coordinator/v1/executive/ceo-settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const bad = await put({ notifyPolicy: 'sometimes' });
+      expect(bad.status).toBe(400);
+      expect(await bad.json()).toEqual({ error: 'invalid_notify_policy' });
+      expect(store.getSettings().updatedAt).toBe(0);
+      const ok = await put({ notifyPolicy: 'all' });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ notifyPolicy: 'all' });
+    } finally {
+      store.close();
+    }
+  });
+});

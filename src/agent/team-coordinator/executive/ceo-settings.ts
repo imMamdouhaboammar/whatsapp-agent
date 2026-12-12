@@ -8,6 +8,10 @@ import {
   DEFAULT_EXECUTIVE_LOCALE, EXECUTIVE_LOCALES, isExecutiveLocale, validateTemplateOverrides,
   type ExecutiveLocale, type ExecutiveTemplateOverrides
 } from './message-templates';
+import {
+  DEFAULT_NOTIFY_POLICY, isNotifyPolicy, NOTIFY_POLICIES,
+  type NotifyPolicy, type ReplyRouting, type ReplyRoutingReason
+} from './reply-triage';
 
 export type ExecutiveExecutionMode = 'approval' | 'direct';
 export type FollowUpThreadState =
@@ -36,7 +40,20 @@ export interface CeoExecutiveSettings {
   messageLocale: ExecutiveLocale;
   /** #268: owner rewrites of the nudges and the escalation notice. */
   messageTemplates: ExecutiveTemplateOverrides;
+  /** #306: which employee replies reach the CEO right away. */
+  notifyPolicy: NotifyPolicy;
   updatedAt: number;
+}
+
+/** #306: the stored outcome of one employee reply; it never holds the reply's text. */
+export interface ReplyRoutingRecord {
+  chatId: string;
+  taskKey: string;
+  messageId: string;
+  routing: ReplyRouting;
+  reason: ReplyRoutingReason;
+  messagedCeo: boolean;
+  createdAt: number;
 }
 
 export interface CeoFollowUpThread {
@@ -247,6 +264,17 @@ export class CeoExecutiveSettingsStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS ceo_reply_routing (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        task_key TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        routing TEXT NOT NULL CHECK (routing IN ('ignore', 'digest', 'notify', 'decide')),
+        reason TEXT NOT NULL,
+        messaged_ceo INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_ceo_reply_routing_chat ON ceo_reply_routing(chat_id, id);
     `);
     this.ensureColumns();
   }
@@ -267,6 +295,7 @@ export class CeoExecutiveSettingsStore {
     addIfMissing('ceo_executive_settings', 'time_zone', 'time_zone TEXT');
     addIfMissing('ceo_executive_settings', 'message_locale', 'message_locale TEXT');
     addIfMissing('ceo_executive_settings', 'message_templates_json', 'message_templates_json TEXT');
+    addIfMissing('ceo_executive_settings', 'notify_policy', 'notify_policy TEXT');
 
     addIfMissing('ceo_followup_threads', 'state', `state TEXT NOT NULL DEFAULT 'pending'`);
     addIfMissing('ceo_followup_threads', 'eta_at', 'eta_at INTEGER');
@@ -288,7 +317,7 @@ export class CeoExecutiveSettingsStore {
       .query(
         `SELECT ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
                 nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
-                message_locale, message_templates_json, updated_at
+                message_locale, message_templates_json, notify_policy, updated_at
          FROM ceo_executive_settings WHERE id = 1`
       )
       .get();
@@ -305,6 +334,7 @@ export class CeoExecutiveSettingsStore {
         timeZone: null,
         messageLocale: DEFAULT_EXECUTIVE_LOCALE,
         messageTemplates: {},
+        notifyPolicy: DEFAULT_NOTIFY_POLICY,
         updatedAt: 0,
       };
     }
@@ -320,6 +350,7 @@ export class CeoExecutiveSettingsStore {
       timeZone: typeof row.time_zone === 'string' && isValidTimeZone(row.time_zone) ? row.time_zone : null,
       messageLocale: isExecutiveLocale(row.message_locale) ? row.message_locale : DEFAULT_EXECUTIVE_LOCALE,
       messageTemplates: parseStoredTemplates(row.message_templates_json),
+      notifyPolicy: isNotifyPolicy(row.notify_policy) ? row.notify_policy : DEFAULT_NOTIFY_POLICY,
       updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     };
   }
@@ -336,6 +367,7 @@ export class CeoExecutiveSettingsStore {
     timeZone?: string | null;
     messageLocale?: string;
     messageTemplates?: unknown;
+    notifyPolicy?: string;
   }, now = Date.now()): CeoExecutiveSettings {
     const current = this.getSettings();
     let nextPhone = current.ceoPhone;
@@ -374,6 +406,13 @@ export class CeoExecutiveSettingsStore {
       }
       nextLocale = input.messageLocale;
     }
+    let nextNotifyPolicy = current.notifyPolicy;
+    if (input.notifyPolicy !== undefined) {
+      if (!isNotifyPolicy(input.notifyPolicy)) {
+        throw new Error(`Invalid notify policy (expected one of ${NOTIFY_POLICIES.join(', ')})`);
+      }
+      nextNotifyPolicy = input.notifyPolicy;
+    }
     let nextTemplates = current.messageTemplates;
     if (input.messageTemplates !== undefined) {
       const checked = validateTemplateOverrides(input.messageTemplates);
@@ -386,9 +425,9 @@ export class CeoExecutiveSettingsStore {
         INSERT INTO ceo_executive_settings (
           id, ceo_phone, execution_mode, auto_follow_up_enabled, quiet_start_hour, quiet_end_hour,
           nudge_intervals_json, digest_times_json, last_digest_slot, time_zone,
-          message_locale, message_templates_json, updated_at
+          message_locale, message_templates_json, notify_policy, updated_at
         )
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ceo_phone = excluded.ceo_phone,
           execution_mode = excluded.execution_mode,
@@ -401,6 +440,7 @@ export class CeoExecutiveSettingsStore {
           time_zone = excluded.time_zone,
           message_locale = excluded.message_locale,
           message_templates_json = excluded.message_templates_json,
+          notify_policy = excluded.notify_policy,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -415,9 +455,30 @@ export class CeoExecutiveSettingsStore {
         nextTimeZone,
         nextLocale,
         JSON.stringify(nextTemplates),
+        nextNotifyPolicy,
         now
       );
     return this.getSettings();
+  }
+
+  /** #306: keeps the outcome of an employee reply, without its text, for the task log. */
+  recordReplyRouting(record: Omit<ReplyRoutingRecord, 'createdAt'>, now = Date.now()): void {
+    this.db
+      .prepare(`INSERT INTO ceo_reply_routing (chat_id, task_key, message_id, routing, reason, messaged_ceo, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(record.chatId, record.taskKey, record.messageId, record.routing, record.reason, record.messagedCeo ? 1 : 0, now);
+  }
+
+  /** Oldest first. */
+  listReplyRoutings(chatId: string, limit = 200): ReplyRoutingRecord[] {
+    const rows = this.db
+      .query(`SELECT chat_id, task_key, message_id, routing, reason, messaged_ceo, created_at
+              FROM ceo_reply_routing WHERE chat_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(chatId, limit);
+    return rows.flatMap((row) => {
+      const record = toReplyRoutingRecord(row);
+      return record ? [record] : [];
+    }).toReversed();
   }
 
   isVerifiedCeoSender(senderJid: string): boolean {
@@ -811,4 +872,25 @@ export class CeoExecutiveSettingsStore {
   close(): void {
     this.db.close();
   }
+}
+
+const REPLY_ROUTINGS: readonly ReplyRouting[] = ['ignore', 'digest', 'notify', 'decide'];
+const REPLY_ROUTING_REASONS: readonly ReplyRoutingReason[] = [
+  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update'
+];
+
+function toReplyRoutingRecord(row: unknown): ReplyRoutingRecord | null {
+  if (!isRecord(row) || typeof row.chat_id !== 'string' || typeof row.task_key !== 'string' || typeof row.message_id !== 'string') return null;
+  const routing = REPLY_ROUTINGS.find((value) => value === row.routing);
+  const reason = REPLY_ROUTING_REASONS.find((value) => value === row.reason);
+  if (!routing || !reason || typeof row.created_at !== 'number') return null;
+  return {
+    chatId: row.chat_id,
+    taskKey: row.task_key,
+    messageId: row.message_id,
+    routing,
+    reason,
+    messagedCeo: row.messaged_ceo === 1,
+    createdAt: row.created_at,
+  };
 }

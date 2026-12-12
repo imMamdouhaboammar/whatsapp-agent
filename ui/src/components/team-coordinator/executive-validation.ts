@@ -50,6 +50,14 @@ export const TEMPLATE_VARIABLES: Record<ExecutiveTemplateKey, readonly string[]>
   escalation: ['label', 'count', 'task'],
 };
 
+/** #306: which employee replies reach the CEO right away, matching the server choices. */
+export const NOTIFY_POLICIES = ['important', 'all', 'digest_only'] as const;
+export type NotifyPolicy = (typeof NOTIFY_POLICIES)[number];
+
+export function isNotifyPolicy(value: unknown): value is NotifyPolicy {
+  return typeof value === 'string' && NOTIFY_POLICIES.some((policy) => policy === value);
+}
+
 export function isMessageLocale(value: unknown): value is ExecutiveMessageLocale {
   return typeof value === 'string' && EXECUTIVE_MESSAGE_LOCALES.some((locale) => locale === value);
 }
