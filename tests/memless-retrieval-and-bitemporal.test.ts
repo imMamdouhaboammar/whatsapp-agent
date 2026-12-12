@@ -417,7 +417,8 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
       const source = legacy.upsertEntity({ scopeId, name: 'Person', summary: 'Legacy', now: 100 });
       const target = legacy.upsertEntity({ scopeId, name: 'Company', now: 100 });
       const edge = legacy.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
-      // Reconstruct the schema before transaction-time versioning.
+      // Reconstruct the schema before transaction-time versioning, which also predates schema versions.
+      db.run('DROP TABLE schema_migrations');
       db.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
       db.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
       db.run('DROP TABLE memory_graph_versions');
@@ -471,6 +472,7 @@ describe('Feature 4: Bi-temporal exclusive superseding, chronology safety, idemp
       const rel = em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 100 });
       db.run('ALTER TABLE memory_relationships DROP COLUMN invalidated_at');
       db.run('ALTER TABLE memory_relationships DROP COLUMN superseded_by');
+      db.run('DROP TABLE schema_migrations');
       // Hold a writer lock while each child reaches the schema probe.
       db.run('PRAGMA journal_mode = WAL');
       db.run('BEGIN IMMEDIATE');

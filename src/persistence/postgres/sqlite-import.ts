@@ -177,10 +177,10 @@ function assertSourceTables(db: Database, filename: string): void {
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
-  // newly introduced one that has zero rows. Only SQLite bookkeeping and the
-  // rebuildable knowledge FTS5 virtual table/shadow tables are exempt.
+  // newly introduced one that has zero rows. Only SQLite bookkeeping, the schema
+  // version record and the rebuildable knowledge FTS5 virtual table/shadow tables are exempt.
   const unknown = [...found].filter(name =>
-    !known.has(name) && !name.startsWith('sqlite_') &&
+    !known.has(name) && !name.startsWith('sqlite_') && name !== 'schema_migrations' &&
     !(filename === 'agent-knowledge.sqlite' &&
       (name === 'knowledge_fts' || name.startsWith('knowledge_fts_')))
   );
