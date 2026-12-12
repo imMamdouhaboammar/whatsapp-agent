@@ -21,7 +21,7 @@ export interface ModeratorOutput {
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
-  /** #292: set only when the model flags a group reply as sensitive; anything else reads as none. */
+  /** #292: set when the model flags a group reply as sensitive; null, false, '' and 'none' read as no flag. */
   groupIntervention?: GroupIntervention;
 }
 
@@ -47,6 +47,7 @@ function reasoningOf(reasoning: unknown, intent: unknown): string {
 const ACTIONS: readonly AutonomyAction[] = ['reply', 'draft', 'ignore', 'human', 'act'];
 const STAGES: readonly ContactStage[] = ['lead', 'qualified', 'negotiation', 'customer', 'vip', 'archived'];
 const GROUP_INTERVENTIONS: readonly GroupIntervention[] = ['correction', 'dispute', 'personal'];
+const NOT_FLAGGED: ReadonlySet<unknown> = new Set([undefined, null, false, '', 'none']);
 const FENCE_TAG = /^[\w-]*/;
 
 function reactionOf(value: unknown): ReactionProposal | undefined {
@@ -60,8 +61,12 @@ function reactionOf(value: unknown): ReactionProposal | undefined {
 
 const isAction = (value: unknown): value is AutonomyAction => ACTIONS.some((action) => action === value);
 const isStage = (value: unknown): value is ContactStage => STAGES.some((stage) => stage === value);
-const isGroupIntervention = (value: unknown): value is GroupIntervention =>
-  GROUP_INTERVENTIONS.some((kind) => kind === value);
+/** Fails closed: any flag outside the named kinds still holds the reply, as 'unspecified'. */
+function groupInterventionOf(value: unknown): GroupIntervention | undefined {
+  const flag = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  if (NOT_FLAGGED.has(flag)) return undefined;
+  return GROUP_INTERVENTIONS.find((kind) => kind === flag) ?? 'unspecified';
+}
 
 /** Strings only, without prompt-injection or memory-poisoning candidates. */
 function memoryCandidates(value: unknown): string[] | undefined {
@@ -116,7 +121,7 @@ export function parseModeratorDecision(raw: string): ParsedModeratorOutput {
       extractedFacts: memoryCandidates(value.extractedFacts),
       extractedCommitments: memoryCandidates(value.extractedCommitments),
       contactStage: isStage(value.contactStage) ? value.contactStage : undefined,
-      groupIntervention: isGroupIntervention(value.groupIntervention) ? value.groupIntervention : undefined,
+      groupIntervention: groupInterventionOf(value.groupIntervention),
     },
   };
 }

@@ -150,8 +150,11 @@ export interface SecurityAlertTrace {
   autoFallbackMode?: AgentMode;
 }
 
-/** #292: a group reply that the model judged sensitive; it goes to the owner as a draft. */
-export type GroupIntervention = 'correction' | 'dispute' | 'personal';
+/**
+ * #292: a group reply that the model judged sensitive; it goes to the owner as a draft.
+ * 'unspecified' is a flag the model gave in a form outside the three named kinds.
+ */
+export type GroupIntervention = 'correction' | 'dispute' | 'personal' | 'unspecified';
 
 export interface AgentDecision {
   action: AutonomyAction;

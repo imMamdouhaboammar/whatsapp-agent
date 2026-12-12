@@ -105,9 +105,9 @@ function proposedToolReply(text: string): string {
     : '';
 }
 
-/** #292: asked of the model in group chats only; any value but null holds the reply for the owner. */
+/** #292: asked of the model in group chats only; any flag but null holds the reply for the owner. */
 const GROUP_INTERVENTION_FIELD = `,
-  "groupIntervention": null // للجروب بس: "correction" لو ردك بيصحح كلام عضو، "dispute" لو بتدخل في خلاف بين أعضاء أو بتاخد صف حد، "personal" لو بيلمس موضوع شخصي لعضو. أي قيمة غير null بتروح لصاحب الحساب كمسودة وما بتتبعتش في الجروب`;
+  "groupIntervention": null // للجروب بس، واحدة من دول بالظبط أو null: "correction" لو ردك بيصحح كلام عضو، "dispute" لو بتدخل في خلاف بين أعضاء أو بتاخد صف حد، "personal" لو بيلمس موضوع شخصي لعضو. أي قيمة غير null بتروح لصاحب الحساب كمسودة وما بتتبعتش في الجروب`;
 
 export class ModeratorAgent {
   private persona: ModeratorPersona;
@@ -761,12 +761,6 @@ ${message.text || message.transcription || `[${message.type}]`}
       parsedDecision.action = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Identity guardrail: the reply claimed to be human and is held for review]`.trim();
     }
-    // #292: a group reply that corrects a member, steps into a dispute or touches a member's personal
-    // matter goes to the owner as a draft; the flag means nothing outside a group.
-    if (isGroup && parsedDecision.groupIntervention && parsedDecision.action === 'reply') {
-      parsedDecision.action = 'draft';
-      parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${parsedDecision.groupIntervention} is held for the owner]`.trim();
-    }
     if (parsedDecision.replyText && (parsedDecision.action === 'reply' || parsedDecision.action === 'draft')) {
       parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
         firstReplyInChat: !history.some((entry) => entry.isFromMe)
@@ -781,12 +775,21 @@ ${message.text || message.transcription || `[${message.type}]`}
       inboundText
     });
 
-    const finalAction: AutonomyAction = evalResult.action;
+    // #292: a group reply that corrects a member, steps into a dispute or touches a member's personal
+    // matter goes to the owner as a draft. It runs after the policy so no rule or default can post it,
+    // and the flag means nothing outside a group.
+    const groupIntervention = isGroup ? parsedDecision.groupIntervention : undefined;
+    let finalAction: AutonomyAction = evalResult.action;
+    if (groupIntervention && (finalAction === 'reply' || finalAction === 'act')) {
+      finalAction = 'draft';
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
+    }
     parsedDecision.action = finalAction;
 
     // Extracts are saved only for turns the policy lets the agent act on, never for turns it
     // handed off or ignored (prompt injection, low confidence, spam).
-    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore') {
+    // A member's personal matter is not kept as a fact about the group, where later replies could repeat it.
+    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && groupIntervention !== 'personal') {
       await this.persistDossierExtracts(message, parsedDecision);
     }
 
