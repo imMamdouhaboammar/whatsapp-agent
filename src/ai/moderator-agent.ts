@@ -1,7 +1,6 @@
-import { isRecord, isStringArray } from './response-validation';
 import { decodeAssistantSettings } from '../domain/assistant-settings';
 import { evaluatePermission } from '../domain/permission-engine';
-import { detectPromptInjection, isPoisonedMemoryCandidate } from '../domain/prompt-injection-guard';
+import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { HumanRateLimiter } from '../domain/rate-limiter';
 import type { MemoryStore } from '../domain/memory-store';
 import type { AgentDecision, AgentDraft, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
@@ -30,6 +29,7 @@ import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
 import type { ToolRegistry } from '../agent/tools';
 import { planRetrievalIntent } from './retrieval-intent-planner';
 import { describeError, logEvent } from '../observability/safe-log';
+import { isModeratorDecision, parseModeratorDecision, startsWithFence, UNPARSEABLE_INTENT, type ParsedModeratorOutput } from './moderator-decision';
 import {
   auditTemporalAnswer,
   buildTemporalEnvelope,
@@ -87,6 +87,20 @@ export const DEFAULT_POLICY_CONFIG: PolicyConfig = {
     { id: 'spam', intent: 'spam', effect: 'deny', action: 'ignore' }
   ]
 };
+
+/**
+ * #316: what the owner reviews beside a tool call that needs approval. A decision object
+ * contributes only its replyText; structured text that does not parse (JSON, a code fence)
+ * is dropped so internal fields never reach the draft. Plain prose is kept for the review.
+ */
+function proposedToolReply(text: string): string {
+  const parsed = parseModeratorDecision(text);
+  if (parsed.ok) return parsed.value.replyText ? formatWhatsAppMessage(parsed.value.replyText) : '';
+  const trimmed = text.trim();
+  return trimmed && !trimmed.startsWith('{') && !trimmed.startsWith('[') && !startsWithFence(trimmed)
+    ? formatWhatsAppMessage(trimmed)
+    : '';
+}
 
 export class ModeratorAgent {
   private persona: ModeratorPersona;
@@ -583,7 +597,8 @@ ${message.text || message.transcription || `[${message.type}]`}
           preferredModel,
           fallbackModels,
           dryRun: options.dryRun,
-          brandId: this.brandId
+          brandId: this.brandId,
+          acceptFinalText: isModeratorDecision
         });
 
         const routingTrace = `[Jev: ${routing.tier} -> ${loopResult.activeModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`;
@@ -595,7 +610,7 @@ ${message.text || message.transcription || `[${message.type}]`}
             chatId: message.chatId,
             incomingMessageId: message.id,
             incomingText: message.text || message.transcription || '',
-            proposedReply: loopResult.text ? formatWhatsAppMessage(loopResult.text) : '',
+            proposedReply: proposedToolReply(loopResult.text),
             reasoning: `${routingTrace} External MCP tool '${pending.namespacedName}' requires human approval (${pending.reason}).`,
             confidence: 0.9,
             status: 'pending',
@@ -643,50 +658,19 @@ ${message.text || message.transcription || `[${message.type}]`}
         }
 
         // Completed with or without read-only/autopilot tool calls.
-        let parsedJson: Record<string, unknown> | null = null;
-        try {
-          const value: unknown = JSON.parse(loopResult.text);
-          if (isRecord(value)) parsedJson = value;
-        } catch {
-          parsedJson = null;
-        }
-
-        if (parsedJson?.replyText !== undefined && parsedJson.replyText !== null && typeof parsedJson.replyText !== 'string') {
-          throw new Error('Tool loop replyText must be a string');
-        }
-        const rawReply = typeof parsedJson?.replyText === 'string' ? parsedJson.replyText : loopResult.text;
-        const formattedReply = rawReply ? formatWhatsAppMessage(rawReply) : '';
-        const simulatedDelay = this.persona.simulateTypingDelay
-          ? this.rateLimiter.calculateTypingDelay(formattedReply)
-          : 500;
         const toolSummary = loopResult.toolTrace.length > 0
           ? ` Tools: ${loopResult.toolTrace.map((t) => `${t.namespacedName}(${t.decision})`).join(', ')}.`
           : '';
-
-        const action = parsedJson?.action;
-        const stage = parsedJson?.contactStage;
-        parsedDecision = {
-          action: action === 'draft' || action === 'ignore' || action === 'human' || action === 'act' ? action : 'reply',
-          intent: typeof parsedJson?.intent === 'string' && parsedJson.intent ? parsedJson.intent : 'general_faq',
-          replyText: formattedReply,
-          sendAsVoiceNote: Boolean(parsedJson?.sendAsVoiceNote),
-          reasoning: `${routingTrace}${toolSummary} ${(typeof parsedJson?.reasoning === 'string' && parsedJson.reasoning) || 'Synthesized reply via external MCP tool loop.'}`.trim(),
-          confidence: typeof parsedJson?.confidence === 'number' && Number.isFinite(parsedJson.confidence) ? parsedJson.confidence : 0.9,
-          simulatedDelayMs: simulatedDelay,
-          suggestedReaction: typeof parsedJson?.suggestedReaction === 'string' ? parsedJson.suggestedReaction : undefined,
-          extractedFacts: isStringArray(parsedJson?.extractedFacts) ? parsedJson.extractedFacts : undefined,
-          extractedCommitments: isStringArray(parsedJson?.extractedCommitments) ? parsedJson.extractedCommitments : undefined,
-          contactStage: stage === 'lead' || stage === 'qualified' || stage === 'negotiation' ||
-            stage === 'customer' || stage === 'vip' || stage === 'archived' ? stage : undefined,
-          modelRouting: routing,
-          externalToolCalls: loopResult.toolTrace
-        };
+        parsedDecision = this.toAgentDecision(parseModeratorDecision(loopResult.text), {
+          routing,
+          trace: `${routingTrace}${toolSummary}`,
+          externalToolCalls: loopResult.toolTrace,
+        });
       } else {
-      const fallbackRes = await executeWithModelFallback(
-        fallbackModels,
-        async (model) => {
-          return await this.gemini.generateContent(
-            [{ role: 'user', parts: [{ text: prompt }] }],
+        const generate = (text: string) => executeWithModelFallback(
+          fallbackModels,
+          (model) => this.gemini.generateContent(
+            [{ role: 'user', parts: [{ text }] }],
             {
               model,
               temperature: this.persona.temperature,
@@ -694,111 +678,37 @@ ${message.text || message.transcription || `[${message.type}]`}
               responseMimeType: 'application/json',
               ...(thinkingConfig ? { thinkingConfig } : {})
             }
-          );
-        },
-        { preferredModel, provider: 'gemini', lane: 'interactive' }
-      );
+          ),
+          { preferredModel, provider: 'gemini', lane: 'interactive' }
+        );
+        let parsed = parseModeratorDecision((await generate(prompt)).result.text);
 
-      const response = fallbackRes.result;
-      let json = JSON.parse(response.text);
-
-      // Temporal answer audit gate with at most 1 bounded remediation retry on block
-      if (json.replyText && json.action !== 'ignore') {
-        const initialAudit = auditTemporalAnswer(String(json.replyText), temporalEnvelope);
-        if (initialAudit.severity === 'block' && initialAudit.remediation) {
-          const retryPrompt = `${prompt}\n\n[NOWGUARD AUDIT REMEDIATION]\n${initialAudit.remediation}`;
-          try {
-            const retryRes = await executeWithModelFallback(
-              fallbackModels,
-              async (model) => {
-                return await this.gemini.generateContent(
-                  [{ role: 'user', parts: [{ text: retryPrompt }] }],
-                  {
-                    model,
-                    temperature: this.persona.temperature,
-                    systemInstruction,
-                    responseMimeType: 'application/json',
-                    ...(thinkingConfig ? { thinkingConfig } : {})
-                  }
-                );
-              },
-              { preferredModel, provider: 'gemini', lane: 'interactive' }
-            );
-            json = JSON.parse(retryRes.result.text);
-          } catch {
-            // Keep original JSON if remediation retry fails; final audit below will fail-safe to draft.
+        // Temporal answer audit gate with at most 1 bounded remediation retry on block
+        if (parsed.ok && parsed.value.replyText && parsed.value.action !== 'ignore') {
+          const initialAudit = auditTemporalAnswer(parsed.value.replyText, temporalEnvelope);
+          if (initialAudit.severity === 'block' && initialAudit.remediation) {
+            try {
+              const retried = parseModeratorDecision(
+                (await generate(`${prompt}\n\n[NOWGUARD AUDIT REMEDIATION]\n${initialAudit.remediation}`)).result.text
+              );
+              if (retried.ok) parsed = retried;
+            } catch {
+              // Keep the first decision if the retry fails; the final audit below fails safe to draft.
+            }
           }
         }
-      }
 
-      // Apply WhatsApp native markdown formatting to reply
-      if (json.replyText) {
-        json.replyText = formatWhatsAppMessage(json.replyText);
-      }
-
-      // Spontaneous natural reaction if model did not propose one
-      if (!json.suggestedReaction) {
-        const spontaneous = evaluateSpontaneousReaction({ text: inboundText, style: activeStyle });
-        if (spontaneous) {
-          json.suggestedReaction = spontaneous.emoji;
+        // Spontaneous natural reaction if model did not propose one
+        if (parsed.ok && !parsed.value.suggestedReaction) {
+          parsed.value.suggestedReaction = evaluateSpontaneousReaction({ text: inboundText, style: activeStyle })?.emoji;
         }
-      }
 
-      const simulatedDelay = this.persona.simulateTypingDelay
-        ? this.rateLimiter.calculateTypingDelay(json.replyText || '')
-        : 500;
-
-      const routingTrace = `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`;
-      const combinedReasoning = json.reasoning ? `${routingTrace} ${json.reasoning}` : routingTrace;
-
-      parsedDecision = {
-        action: json.action || 'reply',
-        intent: json.intent || 'general_faq',
-        replyText: json.replyText,
-        sendAsVoiceNote: Boolean(json.sendAsVoiceNote),
-        reasoning: combinedReasoning,
-        confidence: Number(json.confidence ?? 0.85),
-        simulatedDelayMs: simulatedDelay,
-        suggestedReaction: json.suggestedReaction,
-        extractedFacts: Array.isArray(json.extractedFacts)
-          ? json.extractedFacts.filter((f: unknown): f is string => typeof f === 'string' && !isPoisonedMemoryCandidate(f))
-          : undefined,
-        extractedCommitments: Array.isArray(json.extractedCommitments)
-          ? json.extractedCommitments.filter((c: unknown): c is string => typeof c === 'string' && !isPoisonedMemoryCandidate(c))
-          : undefined,
-        contactStage: json.contactStage,
-        modelRouting: routing
-      };
-
-      // Persist newly discovered facts, commitments, and stage in a single atomic update
-      if (!options.dryRun && (
-        (Array.isArray(parsedDecision.extractedFacts) && parsedDecision.extractedFacts.length > 0) ||
-        (Array.isArray(parsedDecision.extractedCommitments) && parsedDecision.extractedCommitments.length > 0) ||
-        parsedDecision.contactStage
-      )) {
-        this.memoryStore.updateDossierExtracts(message.chatId, {
-          facts: parsedDecision.extractedFacts,
-          commitments: parsedDecision.extractedCommitments,
-          stage: parsedDecision.contactStage
+        parsedDecision = this.toAgentDecision(parsed, {
+          routing,
+          trace: `[Jev: ${routing.tier} -> ${routing.selectedModel} (${Math.round(routing.confidence * 100)}%, ${routing.routerLatencyMs}ms)]`,
         });
-        if (Array.isArray(parsedDecision.extractedFacts) && parsedDecision.extractedFacts.length > 0) {
-          await this.memoryStore.consolidateMemoryBatch(
-            parsedDecision.extractedFacts.slice(0, 10).map((fact) => ({
-              brandId: this.brandId,
-              scope: 'contact' as const,
-              scopeId: message.chatId,
-              actorId: message.senderName ?? message.chatId,
-              role: message.isFromMe ? 'assistant' : 'user',
-              text: fact,
-              category: 'fact' as const,
-              sourceMessageId: message.id
-            }))
-          ).catch((err: unknown) => {
-            logEvent('warn', 'memory_consolidation_failed', { error: describeError(err) });
-          });
-        }
       }
-      }
+
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       parsedDecision = {
@@ -864,6 +774,12 @@ ${message.text || message.transcription || `[${message.type}]`}
     const finalAction: AutonomyAction = evalResult.action;
     parsedDecision.action = finalAction;
 
+    // Extracts are saved only for turns the policy lets the agent act on, never for turns it
+    // handed off or ignored (prompt injection, low confidence, spam).
+    if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore') {
+      await this.persistDossierExtracts(message, parsedDecision);
+    }
+
     if (this.worldModel) {
       const worldState = this.worldModel.encodeObservation({
         messages: history,
@@ -919,4 +835,73 @@ ${message.text || message.transcription || `[${message.type}]`}
       shouldSendImmediately
     };
   }
+
+  /** #316: one mapping from parsed model output to a decision; output that did not parse is never sent. */
+  private toAgentDecision(
+    parsed: ParsedModeratorOutput,
+    context: { routing: RoutingDecision; trace: string; externalToolCalls?: AgentDecision['externalToolCalls'] }
+  ): AgentDecision {
+    if (!parsed.ok) {
+      logEvent('warn', 'moderator_output_unparseable', { reason: parsed.error });
+      return {
+        action: 'human',
+        intent: UNPARSEABLE_INTENT,
+        reasoning: `${context.trace} Model output did not match the decision contract (${parsed.error}); nothing was sent.`.trim(),
+        confidence: 0,
+        simulatedDelayMs: 0,
+        modelRouting: context.routing,
+        externalToolCalls: context.externalToolCalls
+      };
+    }
+    const output = parsed.value;
+    const replyText = output.replyText ? formatWhatsAppMessage(output.replyText) : undefined;
+    return {
+      action: output.action,
+      intent: output.intent,
+      replyText,
+      sendAsVoiceNote: output.sendAsVoiceNote,
+      reasoning: `${context.trace} ${output.reasoning}`.trim(),
+      confidence: output.confidence,
+      simulatedDelayMs: this.persona.simulateTypingDelay ? this.rateLimiter.calculateTypingDelay(replyText ?? '') : 500,
+      suggestedReaction: output.suggestedReaction,
+      extractedFacts: output.extractedFacts,
+      extractedCommitments: output.extractedCommitments,
+      contactStage: output.contactStage,
+      modelRouting: context.routing,
+      externalToolCalls: context.externalToolCalls
+    };
+  }
+
+  /** Saves new facts, commitments and stage from either generation branch in one update. */
+  private async persistDossierExtracts(message: ChatMessage, decision: AgentDecision): Promise<void> {
+    const facts = decision.extractedFacts ?? [];
+    const commitments = decision.extractedCommitments ?? [];
+    if (facts.length === 0 && commitments.length === 0 && !decision.contactStage) return;
+    try {
+      this.memoryStore.updateDossierExtracts(message.chatId, {
+        facts: decision.extractedFacts,
+        commitments: decision.extractedCommitments,
+        stage: decision.contactStage
+      });
+    } catch (err: unknown) {
+      logEvent('warn', 'dossier_extracts_save_failed', { chatId: message.chatId, error: describeError(err) });
+      return;
+    }
+    if (facts.length === 0) return;
+    await this.memoryStore.consolidateMemoryBatch(
+      facts.slice(0, 10).map((fact) => ({
+        brandId: this.brandId,
+        scope: 'contact' as const,
+        scopeId: message.chatId,
+        actorId: message.senderName ?? message.chatId,
+        role: message.isFromMe ? 'assistant' : 'user',
+        text: fact,
+        category: 'fact' as const,
+        sourceMessageId: message.id
+      }))
+    ).catch((err: unknown) => {
+      logEvent('warn', 'memory_consolidation_failed', { error: describeError(err) });
+    });
+  }
+
 }
