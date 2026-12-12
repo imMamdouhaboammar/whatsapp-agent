@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../../locale-context';
 import {
-  browserTimeZone, EXECUTIVE_MESSAGE_LOCALES, isMessageLocale, parseSchedule, TEMPLATE_KEYS, TEMPLATE_VARIABLES,
-  validExecutivePhone, validTemplateText, validTimeZone, type ExecutiveMessageLocale, type ExecutiveTemplateKey
+  browserTimeZone, EXECUTIVE_MESSAGE_LOCALES, isMessageLocale, isNotifyPolicy, NOTIFY_POLICIES, parseSchedule, TEMPLATE_KEYS, TEMPLATE_VARIABLES,
+  validExecutivePhone, validTemplateText, validTimeZone, type ExecutiveMessageLocale, type ExecutiveTemplateKey, type NotifyPolicy
 } from './executive-validation';
 
 type ExecutionMode = 'approval' | 'direct';
@@ -126,6 +126,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const [digestInput, setDigestInput] = useState('10:00, 18:00');
   const [timeZoneInput, setTimeZoneInput] = useState('');
   const [messageLocale, setMessageLocale] = useState<ExecutiveMessageLocale>('ar-EG');
+  const [notifyPolicy, setNotifyPolicy] = useState<NotifyPolicy>('important');
   const [templateInputs, setTemplateInputs] = useState<Record<ExecutiveTemplateKey, string>>(
     { nudge1: '', nudge2: '', nudge3: '', escalation: '' }
   );
@@ -239,6 +240,7 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
     else if ('timeZone' in patch) setTimeZoneInput(typeof data.timeZone === 'string' ? data.timeZone : '');
     // #268: message language and the owner's rewritten nudges.
     if ((!patch || 'messageLocale' in patch) && isMessageLocale(data.messageLocale)) setMessageLocale(data.messageLocale);
+    if ((!patch || 'notifyPolicy' in patch) && isNotifyPolicy(data.notifyPolicy)) setNotifyPolicy(data.notifyPolicy);
     if (!patch || 'messageTemplates' in patch) {
       const stored = isRecord(data.messageTemplates) ? data.messageTemplates : {};
       setTemplateInputs({
@@ -314,13 +316,18 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
   const handleMessagesSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!templatesValid) return;
-    void persistSettings({ messageLocale, messageTemplates: templateInputs });
+    void persistSettings({ messageLocale, messageTemplates: templateInputs, notifyPolicy });
   };
   const templateLabels: Record<ExecutiveTemplateKey, string> = {
     nudge1: tr('التذكير الأول', 'First reminder'),
     nudge2: tr('التذكير الثاني', 'Second reminder'),
     nudge3: tr('التذكير الأخير', 'Final reminder'),
     escalation: tr('رسالة التصعيد للـ CEO', 'Escalation to the CEO'),
+  };
+  const notifyPolicyLabels: Record<NotifyPolicy, string> = {
+    important: tr('المهم بس: إنجاز، غياب، عائق أو انتظار زميل، أو رد محتاج تبص عليه (ملخص من غير كلام الموظف)', 'Only what matters: done, away, blocked or waiting on a teammate, or a reply that needs a look (a summary, never the employee\'s words)'),
+    all: tr('كل رد، بكلام الموظف زي ما هو', 'Every reply, in the employee\'s own words'),
+    digest_only: tr('ولا حاجة فورية، كله في الملخص', 'Nothing right away, everything in the digest'),
   };
   const localeLabels: Record<ExecutiveMessageLocale, string> = {
     'ar-EG': tr('عربي مصري', 'Egyptian Arabic'),
@@ -575,6 +582,12 @@ export function CeoCommandPanel({ section = 'settings' }: { section?: 'overview'
           <span>{tr('اللغة', 'Language')}</span>
           <select value={messageLocale} onChange={(e) => { if (isMessageLocale(e.target.value)) setMessageLocale(e.target.value); }} disabled={saving} className="min-h-10 w-56 rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
             {EXECUTIVE_MESSAGE_LOCALES.map((locale) => <option key={locale} value={locale}>{localeLabels[locale]}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{tr('ردود الموظفين اللي توصل للـ CEO فوراً', 'Employee replies the CEO hears about right away')}</span>
+          <select value={notifyPolicy} onChange={(e) => { if (isNotifyPolicy(e.target.value)) setNotifyPolicy(e.target.value); }} disabled={saving} className="min-h-10 w-full max-w-xl rounded-md border border-[var(--wa-border)] bg-transparent px-3 text-sm">
+            {NOTIFY_POLICIES.map((policy) => <option key={policy} value={policy}>{notifyPolicyLabels[policy]}</option>)}
           </select>
         </label>
         {TEMPLATE_KEYS.map((key) => (

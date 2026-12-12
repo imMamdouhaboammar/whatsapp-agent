@@ -14,6 +14,10 @@ describe('Permission Engine', () => {
     ]
   };
 
+  /** An intent no rule covers, under the given default and model request. */
+  const evaluate = (defaultAction: PolicyConfig['defaultAction'], requestedAction: PolicyConfig['defaultAction']) =>
+    evaluatePermission({ ...samplePolicy, defaultAction }, { intent: 'complaint', confidence: 0.95, requestedAction });
+
   it('allows reply for high-confidence faq intent', () => {
     const result = evaluatePermission(samplePolicy, {
       intent: 'faq_inquiry',
@@ -52,6 +56,20 @@ describe('Permission Engine', () => {
     });
     expect(result.allowed).toBe(false);
     expect(result.action).toBe('ignore');
+  });
+
+  it('never lets the default action for an unmatched intent go above what was asked for', () => {
+    expect(evaluate('reply', 'draft')).toMatchObject({ action: 'draft', allowed: true, reason: 'model_requested_less_autonomy', matchedRuleId: null, downgraded: true });
+    expect(evaluate('reply', 'reply')).toMatchObject({ action: 'reply', allowed: true, reason: 'no_matching_rule', downgraded: false });
+    expect(evaluate('draft', 'reply').action).toBe('draft');
+    expect(evaluate('human', 'reply')).toMatchObject({ action: 'human', allowed: false });
+  });
+
+  it('keeps an unmatched turn the model hands off as a draft for the owner, and lets an ignore stand', () => {
+    for (const defaultAction of ['reply', 'draft'] as const) {
+      expect(evaluate(defaultAction, 'human').action).toBe('draft');
+      expect(evaluate(defaultAction, 'ignore')).toMatchObject({ action: 'ignore', allowed: false });
+    }
   });
 
   it('applies model ceiling when model requested lower autonomy', () => {

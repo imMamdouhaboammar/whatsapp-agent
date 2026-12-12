@@ -44,6 +44,12 @@ interface ExecutiveCatalog {
   digestWaiting: string;
   digestNone: string;
   conflict: string;
+  /** #306: what the CEO reads about an employee reply under the default policy; never the employee's words. */
+  replyHeadline: string;
+  replyDone: string;
+  replyWaitingOnPeer: string;
+  replyUnavailable: string;
+  replyUnreadable: string;
 }
 
 const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
@@ -66,7 +72,12 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر / محتاج قرارك ({count}):',
     digestWaiting: '⏳ في الانتظار ({count}):',
     digestNone: '• لا يوجد',
-    conflict: 'تعارض'
+    conflict: 'تعارض',
+    replyHeadline: '📩 {label} بخصوص "{task}":',
+    replyDone: 'قال إن المهمة خلصت.',
+    replyWaitingOnPeer: 'مستني حد من الفريق عشان يكمل.',
+    replyUnavailable: '{label} مش متاح النهاردة، فوقفت متابعة "{task}" 24 ساعة.',
+    replyUnreadable: 'ماقدرتش أفهم رده، شوف المحادثة من الداشبورد.'
   },
   'ar-SA': {
     fallbackName: 'يا الغالي',
@@ -87,7 +98,12 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو يحتاج قرارك ({count}):',
     digestWaiting: '⏳ بالانتظار ({count}):',
     digestNone: '• لا يوجد',
-    conflict: 'تعارض'
+    conflict: 'تعارض',
+    replyHeadline: '📩 {label} بخصوص "{task}":',
+    replyDone: 'يقول إن المهمة خلصت.',
+    replyWaitingOnPeer: 'ينتظر أحد من الفريق عشان يكمل.',
+    replyUnavailable: '{label} مو متاح اليوم، فوقفت متابعة "{task}" 24 ساعة.',
+    replyUnreadable: 'ما قدرت أفهم رده، شوف المحادثة من لوحة التحكم.'
   },
   ar: {
     fallbackName: 'زميلنا',
@@ -108,7 +124,12 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ متأخر أو بانتظار قرارك ({count}):',
     digestWaiting: '⏳ قيد الانتظار ({count}):',
     digestNone: '• لا يوجد',
-    conflict: 'تعارض'
+    conflict: 'تعارض',
+    replyHeadline: '📩 {label} بشأن "{task}":',
+    replyDone: 'يفيد بأن المهمة أُنجزت.',
+    replyWaitingOnPeer: 'ينتظر أحد أعضاء الفريق ليكمل.',
+    replyUnavailable: '{label} غير متاح اليوم، فأوقفت متابعة "{task}" لمدة 24 ساعة.',
+    replyUnreadable: 'تعذر عليّ فهم رده، يمكنك مراجعة المحادثة من لوحة التحكم.'
   },
   en: {
     fallbackName: 'team',
@@ -129,8 +150,21 @@ const CATALOG: Record<ExecutiveLocale, ExecutiveCatalog> = {
     digestBlocked: '⚠️ Late or needs your decision ({count}):',
     digestWaiting: '⏳ Waiting ({count}):',
     digestNone: '• None',
-    conflict: 'Conflict'
+    conflict: 'Conflict',
+    replyHeadline: '📩 {label} on "{task}":',
+    replyDone: 'Says the task is done.',
+    replyWaitingOnPeer: 'Waiting on a teammate to continue.',
+    replyUnavailable: '{label} is unavailable today, so I paused the follow-up on "{task}" for 24 hours.',
+    replyUnreadable: 'I could not read this reply. You can open the chat on the dashboard.'
   }
+};
+
+/** #306: the language a model writes in for each locale. */
+export const EXECUTIVE_LOCALE_LANGUAGE: Record<ExecutiveLocale, string> = {
+  'ar-EG': 'Egyptian Arabic',
+  'ar-SA': 'Saudi (Gulf) Arabic',
+  ar: 'Modern Standard Arabic',
+  en: 'English'
 };
 
 export function isExecutiveLocale(value: unknown): value is ExecutiveLocale {
@@ -200,7 +234,19 @@ export interface ExecutiveMessages {
   /** A brief built only from the thread record; times are wall-clock in the workspace zone. */
   escalation(input: EscalationFacts): string;
   digest(input: { time: string; done: string[]; blocked: string[]; waiting: string[] }): string;
+  /** #306: a reply summary for the CEO; an absence uses a fixed neutral line and no summary. */
+  employeeReply(input: EmployeeReplyFacts): string;
   conflictLabel: string;
+}
+
+export interface EmployeeReplyFacts {
+  label: string;
+  task: string;
+  kind: 'done' | 'absence' | 'waiting_on_peer' | 'unreadable' | 'other';
+  /** One line from the classifier, written for the CEO; null when it gave none. */
+  summary: string | null;
+  blocker: string | null;
+  decisionNeeded: boolean;
 }
 
 export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveTemplateOverrides = {}): ExecutiveMessages {
@@ -241,6 +287,18 @@ export function executiveMessages(locale: ExecutiveLocale, overrides: ExecutiveT
         ...section(catalog.digestBlocked, blocked),
         '',
         ...section(catalog.digestWaiting, waiting)
+      ].join('\n');
+    },
+    employeeReply({ label, task, kind, summary, blocker, decisionNeeded }) {
+      if (kind === 'absence') return renderTemplate(catalog.replyUnavailable, { label, task });
+      const fallback = kind === 'done' ? catalog.replyDone
+        : kind === 'waiting_on_peer' ? catalog.replyWaitingOnPeer
+        : kind === 'unreadable' ? catalog.replyUnreadable : null;
+      const body = summary ?? (blocker ? renderTemplate(catalog.briefBlocker, { reason: blocker }) : fallback);
+      return [
+        renderTemplate(catalog.replyHeadline, { label, task }),
+        ...(body ? [body] : []),
+        ...(decisionNeeded ? [catalog.briefNeeded] : [])
       ].join('\n');
     },
     conflictLabel: catalog.conflict
