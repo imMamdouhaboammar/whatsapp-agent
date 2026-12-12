@@ -27,6 +27,8 @@
     "qlty": "qlty check --no-formatters",
     "qlty:fmt": "qlty fmt",
     "security:audit": "bun run scripts/security-audit.ts",
+    "baileys:watchdog": "bun run scripts/baileys-watchdog.ts",
+    "baileys:watchdog:dry": "bun run scripts/baileys-watchdog.ts --dry-run",
     "gate": "no-mistakes axi",
     "gate:status": "no-mistakes status",
     "gate:doctor": "no-mistakes doctor",
