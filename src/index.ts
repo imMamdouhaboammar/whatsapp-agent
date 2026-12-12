@@ -378,7 +378,8 @@ export async function createFableWhatsAppAgent(options: {
           sse.broadcast('new_draft', result.draftCreated);
         }
 
-        if (result.shouldSendImmediately && result.decision.replyText) {
+        // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
+        if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {
           await rateLimiter.enqueue(fusedMsg.chatId, async () => {
             const sendIntents = deferredServices.sendIntents;
             if (!sendIntents) throw new Error('SendIntentService not initialized');
@@ -405,8 +406,13 @@ export async function createFableWhatsAppAgent(options: {
               }
             }
 
-            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
             const replyText = result.decision.replyText ?? '';
+            if (!replyText) {
+              sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+              return;
+            }
+
+            // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
             if (result.decision.sendAsVoiceNote && voiceTransportReady) {
               const voiceResult = await sendIntents.sendVoice({
                 sourceKind: 'autopilot',

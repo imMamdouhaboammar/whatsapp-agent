@@ -1,11 +1,11 @@
 import { decodeAssistantSettings, withoutRetiredRuleIntents } from '../domain/assistant-settings';
-import { MODERATOR_INTENTS } from '../domain/moderator-intents';
+import { ACKNOWLEDGEMENT_INTENT, MODERATOR_INTENTS } from '../domain/moderator-intents';
 import { DEFAULT_ALLOWED_REACTIONS, selectReaction } from '../domain/reaction-guard';
 import { evaluatePermission } from '../domain/permission-engine';
 import { detectPromptInjection } from '../domain/prompt-injection-guard';
 import { planReplyBubbles } from '../domain/reply-pacing';
 import type { MemoryStore } from '../domain/memory-store';
-import type { AgentDecision, AgentDraft, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
+import type { AgentDecision, AgentDraft, AgentMode, AutonomyAction, ChatMessage, ModeratorPersona, PolicyConfig } from '../domain/types';
 import type { GeminiClient } from './gemini-client';
 import { formatWhatsAppMessage } from '../domain/whatsapp-formatter';
 import { executeWithModelFallback } from './model-fallback';
@@ -24,6 +24,7 @@ import { DEFAULT_DIALECT, dialectPreset, dialectStyleFragment } from './persona-
 import { DignityGuardian } from './dignity-guardian';
 import { extractDynamicsInput, planConversation, compileDynamicsPrompt } from './conversation-dynamics';
 import { compileHumanRealismLayer } from './human-realism';
+import { detectClosingTurn, planAcknowledgement } from './closing-turn';
 import { claimsToBeHuman, compileDisclosureRules, isIdentityQuestion, resolveDisclosurePolicy, withDisclosure } from './disclosure-policy';
 import type { DiscoveredMcpTool, McpClientManager } from '../mcp/client-manager';
 import { executeGeminiToolLoop } from '../mcp/gemini-tool-adapter';
@@ -335,6 +336,10 @@ export class ModeratorAgent {
     const storedMode = chatSummary?.agentMode ?? 'autopilot';
     // WA-AUDIT-09: before the persona is saved, an autopilot chat behaves as copilot (drafts only).
     const agentMode = storedMode === 'autopilot' && !this.isPersonaConfigured() ? 'copilot' : storedMode;
+
+    // #333: thanks, "تمام", "ثواني وهرد عليك" or a friendly emoji answered in code, with no model call.
+    const acknowledgement = this.acknowledgementTurn(message, inboundText, history, agentMode);
+    if (acknowledgement) return acknowledgement;
 
     // 2. Build Gemini prompt with history and persona (applying CCR for oversized content)
     const historyText = history
@@ -865,6 +870,62 @@ ${message.text || message.transcription || `[${message.type}]`}
       decision: parsedDecision,
       draftCreated,
       shouldSendImmediately
+    };
+  }
+
+  /**
+   * #333: the answer to a closing turn when the owner turned acknowledgements on. Only a 1:1
+   * autopilot chat whose last message came from the agent or the owner qualifies, so the customer
+   * has nothing unanswered. The owner's setting is the permission for these turns; a policy rule
+   * for the acknowledgement intent (or "*") that does not reply keeps them on the model path.
+   */
+  private acknowledgementTurn(
+    message: ChatMessage,
+    inboundText: string,
+    history: ChatMessage[],
+    agentMode: AgentMode
+  ): { decision: AgentDecision; shouldSendImmediately: boolean } | undefined {
+    const preference = this.persona.acknowledgements ?? 'off';
+    if (preference === 'off' || agentMode !== 'autopilot' || message.chatId.endsWith('@g.us')) return undefined;
+    const previous = history.findLast((entry) => entry.id !== message.id);
+    const kind = detectClosingTurn(inboundText, previous?.isFromMe ? (previous.text || previous.transcription) : undefined);
+    if (!kind) return undefined;
+
+    const permission = evaluatePermission(this.policy, {
+      intent: ACKNOWLEDGEMENT_INTENT,
+      confidence: 1,
+      requestedAction: 'reply',
+      inboundText
+    });
+    if (permission.matchedRuleId !== null && permission.action !== 'reply') return undefined;
+
+    const plan = planAcknowledgement({
+      kind,
+      inboundText,
+      preference,
+      reactionsEnabled: this.persona.reactions !== 'off',
+      language: this.persona.language
+    });
+    // The agent or the owner has written before, so a first-message disclosure is not due here;
+    // a signature the owner asked for on every text still goes on the short text.
+    const replyText = plan.text
+      ? withDisclosure(plan.text, resolveDisclosurePolicy(this.persona.disclosure), this.persona, { firstReplyInChat: false })
+      : undefined;
+    logEvent('info', 'acknowledgement_turn', { kind: plan.kind, mode: plan.mode });
+    return {
+      decision: {
+        action: 'reply',
+        intent: ACKNOWLEDGEMENT_INTENT,
+        replyText,
+        suggestedReaction: plan.reaction,
+        acknowledgement: { kind: plan.kind, mode: plan.mode },
+        reasoning: `Closing turn (${plan.kind}) answered with a ${plan.mode === 'reaction' ? 'reaction' : 'short text'} under the owner's acknowledgement setting; no model call`,
+        confidence: 1,
+        simulatedDelayMs: replyText
+          ? planReplyBubbles(replyText, this.persona, message.id).reduce((total, bubble) => total + bubble.simulatedDelayMs, 0)
+          : 0
+      },
+      shouldSendImmediately: true
     };
   }
 
