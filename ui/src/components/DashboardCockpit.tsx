@@ -141,6 +141,7 @@ export function DashboardCockpit() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [drafts, setDrafts] = useState<AgentDraft[]>([]);
   const [persona, setPersona] = useState<ModeratorPersona | undefined>();
+  const [personaConfigured, setPersonaConfigured] = useState(true);
   const policyRef = useRef<PolicyConfig | undefined>(undefined);
   const [personaLoadFailed, setPersonaLoadFailed] = useState(false);
   // WA-026: explicit freshness model; a failed refresh keeps the last known
@@ -248,6 +249,7 @@ export function DashboardCockpit() {
     }
     if (personaRes.status === 'fulfilled') {
       setPersona(personaRes.value.persona);
+      setPersonaConfigured(personaRes.value.personaConfigured !== false);
       policyRef.current = personaRes.value.policy;
       setPersonaLoadFailed(false);
     } else {
@@ -628,6 +630,7 @@ export function DashboardCockpit() {
     const result = await api.updatePersona(updatedPersona, updatedPolicy);
     if (!result.success) throw new Error("Assistant settings were not saved");
     setPersona(result.persona);
+    setPersonaConfigured(result.personaConfigured !== false);
     policyRef.current = result.policy;
     return result.persona;
   };
@@ -872,7 +875,7 @@ export function DashboardCockpit() {
       topbarActions={topbarActions}
     >
       {page === 'settings' ? (
-        <PersonaSettingsPage initialPersona={persona} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onPatchApplied={(updated) => setPersona(updated)} onSave={handleSavePersona} />
+        <PersonaSettingsPage initialPersona={persona} personaConfigured={personaConfigured} connectionState={status?.state} error={personaLoadFailed} onRetry={() => { setPersonaLoadFailed(false); void loadInitialData(); }} onClose={closeSettings} onOpenKnowledge={openBrain} onOpenConnection={() => setIsPairingOpen(true)} onSettingsNavigate={recordSettingsPath} registerLeaveGuard={registerLeaveGuard} onPatchApplied={(updated) => setPersona(updated)} onSave={handleSavePersona} />
       ) : page === 'brain' ? (
         <BrandBrainPage onClose={closeBrain} />
       ) : page === 'broadcast' ? (

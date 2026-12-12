@@ -193,6 +193,7 @@ export async function createFableWhatsAppAgent(options: {
   await mcpClientManager.initialize();
 
   const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, {
+    requirePersonaSetup: true,
     rateLimiter,
     dualMemoryManager,
     worldModel: jepaWorldModel,

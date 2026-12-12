@@ -14,7 +14,7 @@ async function createStandaloneRuntime() {
   const dataDir = resolveDataDir();
   const memoryStore = new MemoryStore({ dataDir });
   const geminiClient = createGeminiClient(process.env);
-  const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore);
+  const moderatorAgent = new ModeratorAgent(geminiClient, memoryStore, { requirePersonaSetup: true });
 
   // MCP_WHATSAPP_CHANNEL=none runs read-only tools without opening a WhatsApp socket.
   // The default starts a managed socket from the saved session: do not run it while
