@@ -442,7 +442,6 @@ describe('the minimum wait clock (#295)', () => {
     store.updateFollowUpThreadState(EMPLOYEE, { state: 'blocked' }, at(7));
     const sent: string[] = [];
     const prompts: string[] = [];
-    let throwOnce = false;
     const mediator = new ConflictMediator({
       store,
       memoryStore: {
@@ -459,7 +458,6 @@ describe('the minimum wait clock (#295)', () => {
         return { text: JSON.stringify({ outcome: 'escalate_to_ceo', summary: 'منتظر', optionA: 'متابعة', optionB: 'إسناد' }) };
       } },
       sendDirectMessage: async (chatId) => {
-        if (throwOnce) { throwOnce = false; throw new Error('never'); }
         sent.push(chatId);
       },
       publishSse: () => {},
