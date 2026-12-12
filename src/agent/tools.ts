@@ -77,6 +77,9 @@ export class ActionJournal {
     });
     return run();
   }
+  workflowContact(brandId:string,workflowId:string):string|undefined {
+    return this.db.query<{contact_id:string}, [string, string]>('SELECT contact_id FROM agent_workflows WHERE brand_id=? AND workflow_id=? LIMIT 1').get(brandId,workflowId)?.contact_id;
+  }
   updateWorkflow(brandId:string,workflowId:string,state:string) {
     this.db.query('UPDATE agent_workflows SET state=?,updated_at=? WHERE brand_id=? AND workflow_id=?').run(state,Date.now(),brandId,workflowId);
   }

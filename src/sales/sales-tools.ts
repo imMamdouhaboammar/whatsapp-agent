@@ -4,6 +4,7 @@ import type { FollowUpStore } from '../agent/follow-ups';
 import type { SalesCatalogStore } from './catalog-store';
 import type { SalesPipelineStore } from './pipeline-store';
 import { isSalesStage, type SalesStage } from './types';
+import { proactiveDeliveryOff, scheduleSalesFollowUp, type SalesFollowUpContactResolver } from './follow-up-routing';
 
 export interface RegisterSalesToolsDeps {
   registry: ToolRegistry;
@@ -11,6 +12,9 @@ export interface RegisterSalesToolsDeps {
   catalog: SalesCatalogStore;
   pipeline: SalesPipelineStore;
   followups?: FollowUpStore;
+  resolveFollowUpContact?: SalesFollowUpContactResolver;
+  /** The contact a tool workflow was opened for. */
+  workflowContact?: (brandId: string, workflowId: string) => string | undefined;
 }
 
 export function registerSalesTools({
@@ -18,7 +22,9 @@ export function registerSalesTools({
   brandId,
   catalog,
   pipeline,
-  followups
+  followups,
+  resolveFollowUpContact = proactiveDeliveryOff,
+  workflowContact = () => undefined
 }: RegisterSalesToolsDeps): void {
   registry.register(brandId, {
     name: 'sales.catalog_search',
@@ -144,21 +150,17 @@ export function registerSalesTools({
       name: 'sales.schedule_followup',
       kind: 'write',
       scope: 'sales:write',
-      description: 'Schedule a non-spammy value-driven follow-up for a hesitant lead',
+      description: 'Schedule a non-spammy value-driven follow-up for the hesitant lead in this conversation',
       parameters: {
         type: 'OBJECT',
         properties: {
-          chatId: { type: 'STRING' },
           reason: { type: 'STRING' },
           delayHours: { type: 'INTEGER' }
         },
-        required: ['chatId', 'reason', 'delayHours']
+        required: ['reason', 'delayHours']
       },
-      validate: (v): v is { chatId: string; reason: string; delayHours: number } =>
+      validate: (v): v is { reason: string; delayHours: number } =>
         isRecord(v) &&
-        typeof v.chatId === 'string' &&
-        v.chatId.trim().length > 0 &&
-        v.chatId.length <= 128 &&
         typeof v.reason === 'string' &&
         v.reason.trim().length > 0 &&
         v.reason.length <= 300 &&
@@ -166,16 +168,14 @@ export function registerSalesTools({
         Number.isSafeInteger(v.delayHours) &&
         v.delayHours >= 1 &&
         v.delayHours <= 168,
-      execute: async ({ chatId, reason, delayHours }, ctx) => {
-        const dueAt = Date.now() + delayHours * 3_600_000;
-        const triggerId = followups.schedule({
-          brandId,
-          contactId: chatId,
-          reason,
-          dueAt,
-          sourceWorkflowId: ctx.workflowId
-        });
-        return { triggerId, dueAt };
+      // The conversation that is running is the only one whose consent this follow-up may cite.
+      execute: async ({ reason, delayHours }, ctx) => {
+        const chatId = workflowContact(brandId, ctx.workflowId);
+        if (!chatId) return { scheduled: false, reason: 'unknown_contact' };
+        return scheduleSalesFollowUp(
+          { followups, resolveContact: resolveFollowUpContact, followUpTemplate: pipeline.getConfig(brandId).followUpTemplate },
+          { brandId, chatId, reason, dueAt: Date.now() + delayHours * 3_600_000, sourceWorkflowId: ctx.workflowId }
+        );
       }
     });
   }

@@ -1,6 +1,7 @@
 import { serveStatic } from 'hono/bun';
 import { compress } from 'hono/compress';
 import { createCapabilities, registerCapabilityRoutes } from './agent/capabilities-api';
+import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runInboundAutomations } from './crm/inbound-automations';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
@@ -123,7 +124,19 @@ export async function createFableWhatsAppAgent(options: {
   // WA-AUDIT-01: one resolver decides the credential (GEMINI_PROVIDER) for server, CLI and MCP.
   const modelProvider = resolveGeminiProviderConfig(process.env);
   const geminiClient = createGeminiClient(process.env);
-  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient);
+  const recipientDirectory = transportMode === 'meta-cloud'
+    ? new ContactIdentityDirectory({
+      dbPath: dataDir === ':memory:' ? ':memory:' : join(dataDir, 'contact-identity.sqlite')
+    })
+    : undefined;
+  let proactiveScheduler: ProactiveEngagementScheduler | undefined;
+  // Sales follow-ups are only recorded where the proactive scheduler can deliver them.
+  const resolveFollowUpContact: SalesFollowUpContactResolver = (salesBrandId, chatId) => {
+    if (!proactiveScheduler || !recipientDirectory || salesBrandId !== brandId) return { unavailable: 'proactive_delivery_off' };
+    const alias = recipientDirectory.resolve({ brandId: salesBrandId, jid: chatId });
+    return alias?.kind === 'direct' ? { contactId: alias.contactId } : { unavailable: 'unknown_contact' };
+  };
+  const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact });
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
   const rateLimiter = new HumanRateLimiter({
@@ -214,7 +227,6 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   let whatsappClient: WhatsAppSocketClient | undefined;
-  let proactiveScheduler: ProactiveEngagementScheduler | undefined;
   const deferredServices: {
     sendIntents?: SendIntentService;
     broadcastOrchestrator?: BroadcastOrchestrator;
@@ -455,12 +467,6 @@ export async function createFableWhatsAppAgent(options: {
       }
     }
   });
-
-  const recipientDirectory = transportMode === 'meta-cloud'
-    ? new ContactIdentityDirectory({
-      dbPath: dataDir === ':memory:' ? ':memory:' : join(dataDir, 'contact-identity.sqlite')
-    })
-    : undefined;
 
   const shadowIngress = options.teamCoordinatorShadow && recipientDirectory
     ? new ShadowMetaIngress(dataDir, options.teamCoordinatorShadow, recipientDirectory) : undefined;

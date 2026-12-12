@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolveDataPath } from '../domain/data-dir';
+import { isMetaTemplateName } from '../transport/meta-cloud-api';
 import {
   isBuyingSignal,
   isObjectionType,
@@ -62,10 +63,13 @@ interface RawConfigRow {
   max_discount_pct: number;
   require_approval_above_cents: number;
   auto_followup_hours: number;
+  followup_template: string;
   value_proposition: string;
   guarantee_statement: string;
   updated_at: number;
 }
+
+export class InvalidSalesConfigError extends Error {}
 
 export function defaultPlaybookConfig(brandId: string): SalesPlaybookConfig {
   return {
@@ -76,6 +80,7 @@ export function defaultPlaybookConfig(brandId: string): SalesPlaybookConfig {
     maxDiscountPct: 10,
     requireApprovalAboveCents: 500_000,
     autoFollowUpHours: 24,
+    followUpTemplate: '',
     valueProposition: 'نساعدك تختار أنسب حل لاحتياجك بأعلى قيمة وأسرع تنفيذ.',
     guaranteeStatement: 'ضمان استبدال واسترجاع واضح لو المنتج مش مطابق للمواصفات.',
     updatedAt: 0
@@ -119,9 +124,14 @@ export class SalesPipelineStore {
         auto_followup_hours INTEGER NOT NULL,
         value_proposition TEXT NOT NULL,
         guarantee_statement TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        followup_template TEXT NOT NULL DEFAULT ''
       )
     `);
+    const configColumns = this.db.query<{ name: string }, []>('PRAGMA table_info(sales_configs)').all();
+    if (!configColumns.some((column) => column.name === 'followup_template')) {
+      this.db.run("ALTER TABLE sales_configs ADD COLUMN followup_template TEXT NOT NULL DEFAULT ''");
+    }
   }
 
   getConfig(brandId: string): SalesPlaybookConfig {
@@ -139,6 +149,7 @@ export class SalesPipelineStore {
       maxDiscountPct: row.max_discount_pct,
       requireApprovalAboveCents: row.require_approval_above_cents,
       autoFollowUpHours: row.auto_followup_hours,
+      followUpTemplate: row.followup_template,
       valueProposition: row.value_proposition,
       guaranteeStatement: row.guarantee_statement,
       updatedAt: row.updated_at
@@ -146,6 +157,10 @@ export class SalesPipelineStore {
   }
 
   saveConfig(brandId: string, patch: Partial<Omit<SalesPlaybookConfig, 'brandId' | 'updatedAt'>>): SalesPlaybookConfig {
+    // An empty name clears the setting.
+    if (patch.followUpTemplate && !isMetaTemplateName(patch.followUpTemplate)) {
+      throw new InvalidSalesConfigError('followUpTemplate must be a Meta template name');
+    }
     const current = this.getConfig(brandId);
     const next: SalesPlaybookConfig = {
       ...current,
@@ -160,8 +175,8 @@ export class SalesPipelineStore {
       .query(
         `INSERT INTO sales_configs (
           brand_id, enabled, persona_style, dialect, max_discount_pct,
-          require_approval_above_cents, auto_followup_hours, value_proposition, guarantee_statement, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          require_approval_above_cents, auto_followup_hours, followup_template, value_proposition, guarantee_statement, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(brand_id) DO UPDATE SET
           enabled=excluded.enabled,
           persona_style=excluded.persona_style,
@@ -169,6 +184,7 @@ export class SalesPipelineStore {
           max_discount_pct=excluded.max_discount_pct,
           require_approval_above_cents=excluded.require_approval_above_cents,
           auto_followup_hours=excluded.auto_followup_hours,
+          followup_template=excluded.followup_template,
           value_proposition=excluded.value_proposition,
           guarantee_statement=excluded.guarantee_statement,
           updated_at=excluded.updated_at`
@@ -181,6 +197,7 @@ export class SalesPipelineStore {
         next.maxDiscountPct,
         next.requireApprovalAboveCents,
         next.autoFollowUpHours,
+        next.followUpTemplate,
         next.valueProposition,
         next.guaranteeStatement,
         next.updatedAt

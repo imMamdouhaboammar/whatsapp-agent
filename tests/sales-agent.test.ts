@@ -97,7 +97,7 @@ describe('SalesAgent & Pipeline Integration', () => {
   test('routes discount exceeding cap to draft and schedules follow-up on hesitation', async () => {
     const catalog = new SalesCatalogStore({ dbPath: ':memory:' });
     const pipeline = new SalesPipelineStore({ dbPath: ':memory:' });
-    pipeline.saveConfig('default', { enabled: true, maxDiscountPct: 10, autoFollowUpHours: 12 });
+    pipeline.saveConfig('default', { enabled: true, maxDiscountPct: 10, autoFollowUpHours: 12, followUpTemplate: 'sales_followup' });
     catalog.upsertItem('default', {
       sku: 'SKU-AIR',
       name: 'باقة المبيعات الكاملة',
@@ -132,8 +132,10 @@ describe('SalesAgent & Pipeline Integration', () => {
         schedule: (input) => {
           scheduled.push({ contactId: input.contactId, reason: input.reason });
           return 'trig-1';
-        }
-      }
+        },
+        isOptedOut: () => false
+      },
+      resolveFollowUpContact: () => ({ contactId: 'directory-contact-1' })
     });
 
     // Excess discount request -> requires approval -> draft
@@ -154,7 +156,7 @@ describe('SalesAgent & Pipeline Integration', () => {
     });
     expect(res2.decision.action).toBe('reply');
     expect(res2.shouldSendImmediately).toBe(true);
-    expect(scheduled.length).toBe(1);
+    expect(scheduled).toEqual([expect.objectContaining({ contactId: 'directory-contact-1' })]);
 
     const metrics = pipeline.getMetrics('default');
     expect(metrics.totalDeals).toBe(1);

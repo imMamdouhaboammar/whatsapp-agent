@@ -12,6 +12,12 @@ export interface FollowUpEvaluation {
 }
 export type FollowUpTrigger=FollowUpInput & {triggerId:string;status:'scheduled'|'attempting'|'sent'|'uncertain'|'cancelled';receiptId?:string;decisionReason?:string};
 const idFor=(v:FollowUpInput)=>createHash('sha256').update(JSON.stringify([v.brandId,v.contactId,v.reason,v.sourceWorkflowId])).digest('hex');
+export class FollowUpContactIdError extends Error {
+ constructor(){super('Follow-ups need a directory contact id, not a chat JID');}
+}
+export class FollowUpOptedOutError extends Error {
+ constructor(){super('Contact opted out of proactive engagement');}
+}
 export class FollowUpStore {
  private db:Database;
  constructor({dbPath=resolveDataPath('agent-followups.sqlite')}:{dbPath?:string}={}) {
@@ -25,16 +31,17 @@ export class FollowUpStore {
    this.db.run('ALTER TABLE engagement_triggers ADD COLUMN decision_reason TEXT');
   }
   this.db.run('CREATE INDEX IF NOT EXISTS idx_followup_due ON engagement_triggers(status,due_at)');
+  // Older sales follow-ups were keyed by chat JID without consent or template evidence and can never be sent.
+  this.db.query("UPDATE engagement_triggers SET status='cancelled',decision_reason='legacy_identity',updated_at=? WHERE status='scheduled' AND instr(contact_id,'@')>0").run(Date.now());
   this.db.run('CREATE TABLE IF NOT EXISTS engagement_optouts(brand_id TEXT NOT NULL,contact_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(brand_id,contact_id))');
  }
  schedule(input:FollowUpInput):string {
   if(!input.brandId || !input.contactId || !input.reason || !input.sourceWorkflowId || !Number.isFinite(input.dueAt))throw new Error('Invalid followup');
+  if(input.contactId.includes('@'))throw new FollowUpContactIdError();
   const id=idFor(input);
   // Serialize opt-out checks and new schedules against competing SQLite writers.
   this.db.transaction(()=>{
-   if(this.db.query('SELECT 1 FROM engagement_optouts WHERE brand_id=? AND contact_id=? LIMIT 1').get(input.brandId,input.contactId)){
-    throw new Error('Contact opted out of proactive engagement');
-   }
+   if(this.isOptedOut(input.brandId,input.contactId))throw new FollowUpOptedOutError();
    this.db.query('INSERT OR IGNORE INTO engagement_triggers(trigger_id,brand_id,contact_id,reason,due_at,source_workflow_id,consent_ref,template_ref,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,input.brandId,input.contactId,input.reason,input.dueAt,input.sourceWorkflowId,input.consentRef??null,input.templateRef??null,'scheduled',Date.now());
   }).immediate();
   return id;
@@ -101,6 +108,9 @@ export class FollowUpStore {
    .run(receiptId,Date.now(),id);
   return result.changes===1;
  }
+ isOptedOut(brandId:string,contactId:string):boolean {
+  return this.db.query('SELECT 1 FROM engagement_optouts WHERE brand_id=? AND contact_id=? LIMIT 1').get(brandId,contactId)!==null;
+ }
  optOut(brandId:string,contactId:string):string[] {
   let ids: string[] = [];
   this.db.transaction(()=>{
@@ -120,7 +130,7 @@ export class FollowUpStore {
   const followup=this.get(id);
   if(!followup)return {decision:'skip',reason:'not_found'};
   if(followup.status!=='scheduled')return {decision:'skip',reason:followup.status};
-  if(this.db.query('SELECT 1 FROM engagement_optouts WHERE brand_id=? AND contact_id=? LIMIT 1').get(followup.brandId,followup.contactId))return {decision:'skip',reason:'opted_out'};
+  if(this.isOptedOut(followup.brandId,followup.contactId))return {decision:'skip',reason:'opted_out'};
   if(!ctx.optIn || !followup.consentRef)return {decision:'skip',reason:'missing_consent'};
   if(ctx.channel!=='meta-cloud')return {decision:'skip',reason:'unsupported_channel'};
   if(!ctx.templateApproved || !followup.templateRef)return {decision:'skip',reason:'no_approved_template'};

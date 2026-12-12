@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45433,
+      "toolListJsonBytes": 45655,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -133,7 +133,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 59,
-      "toolListJsonBytes": 21145,
+      "toolListJsonBytes": 21163,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_check_reply_window",
@@ -220,7 +220,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46066,
+      "toolListJsonBytes": 46288,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -348,7 +348,7 @@
         "funnelEngine"
       ],
       "count": 115,
-      "toolListJsonBytes": 46066,
+      "toolListJsonBytes": 46288,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -474,7 +474,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45433,
+      "toolListJsonBytes": 45655,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -599,7 +599,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 114,
-      "toolListJsonBytes": 45433,
+      "toolListJsonBytes": 45655,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -3098,7 +3098,7 @@
       },
       "schema": {
         "name": "whatsapp_get_sales_config",
-        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, valueProposition, guaranteeStatement).",
+        "description": "Get Sales Agent playbook configuration (enabled, personaStyle, dialect, maxDiscountPct, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -5630,6 +5630,10 @@
             },
             "autoFollowUpHours": {
               "type": "number"
+            },
+            "followUpTemplate": {
+              "type": "string",
+              "description": "Approved Meta template name used for sales follow-ups (lowercase letters, digits, underscores); empty clears it. Without it no follow-up is scheduled."
             },
             "valueProposition": {
               "type": "string"
