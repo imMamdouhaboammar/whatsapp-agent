@@ -189,8 +189,11 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
     try {
       await onChangeMode(mode);
       setError('');
-    } catch {
-      setError(tr('تعذّر تغيير وضع المحادثة', 'Could not change the chat mode'));
+    } catch (err) {
+      // WA-AUDIT-09: autopilot stays off until the assistant persona has been saved once.
+      setError(err instanceof Error && err.message === 'persona_not_configured'
+        ? tr('احفظ إعدادات شخصية المساعد أولًا قبل تشغيل الوضع التلقائي', 'Save the assistant persona in Settings before turning on autopilot')
+        : tr('تعذّر تغيير وضع المحادثة', 'Could not change the chat mode'));
     } finally {
       setChangingMode(false);
     }

@@ -4904,7 +4904,8 @@
       "source": {
         "path": "src/mcp/server.ts",
         "directContextReferences": [
-          "memoryStore"
+          "memoryStore",
+          "moderatorAgent"
         ],
         "explicitlyRequiredServices": []
       },

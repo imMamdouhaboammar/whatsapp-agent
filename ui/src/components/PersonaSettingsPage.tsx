@@ -20,11 +20,21 @@ interface PersonaSettingsPageProps {
   registerLeaveGuard?: (guard: ((target: () => void) => void) | null) => void;
   connectionState?: SystemStatus['state'];
   initialPersona?: ModeratorPersona;
+  /** False until the owner has saved the assistant settings once; autopilot stays off until then. */
+  personaConfigured?: boolean;
   error?: boolean;
   onRetry?: () => void;
   onPatchApplied?: (persona: ModeratorPersona) => void;
   onSave: (persona: Partial<ModeratorPersona>, policy?: Partial<PolicyConfig>) => Promise<ModeratorPersona>;
 }
+
+// WA-AUDIT-09: same values as src/ai/persona-presets.ts DIALECT_PRESETS.
+const DIALECT_OPTIONS = [
+  { language: 'ar-EG', ar: 'عربي مصري', en: 'Egyptian Arabic' },
+  { language: 'ar-SA', ar: 'عربي خليجي / سعودي', en: 'Gulf / Saudi Arabic' },
+  { language: 'ar', ar: 'عربي فصيح', en: 'Modern Standard Arabic' },
+  { language: 'en', ar: 'إنجليزي', en: 'English' },
+] as const;
 
 const sectionFromPath = (): SettingsSection => {
   if (typeof window === 'undefined') return 'assistant';
@@ -194,7 +204,7 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
   </main>;
 }
 
-function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, onPatchApplied, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
+function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, onPatchApplied, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
   const { language, tr, direction } = useLocale();
   const [savedPersona, setSavedPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
   const [persona, setPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
@@ -216,6 +226,8 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const factoryDialogRef = useRef<HTMLDialogElement>(null);
   const [factoryConfirmText, setFactoryConfirmText] = useState('');
   const dirty = JSON.stringify(persona) !== JSON.stringify(savedPersona);
+  // WA-AUDIT-09: a fresh install can confirm the defaults as they are, which turns autopilot on.
+  const savable = dirty || !personaConfigured;
   const connected = connectionState === 'connected';
   const valid = [persona.name,persona.language,persona.tone,persona.systemPrompt].every(value=>value.trim().length>0) && persona.rules.every(rule=>rule.trim().length>0) && (!persona.voiceProfiles?.length || (persona.voiceProfiles.some(profile=>profile.enabled) && persona.voiceProfiles.every(profile=>profile.name.trim() && /^[A-Za-z][A-Za-z0-9_-]*$/.test(profile.voice))));
 
@@ -382,7 +394,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
   const reset = () => { setVoiceReset(n=>n+1); setRuleKeys(savedPersona.rules.map(()=>crypto.randomUUID())); setPersona({ ...savedPersona, rules: [...savedPersona.rules] }); setError(''); setSavedNotice(false); };
 
   const save = async () => {
-    if (saveLock.current || voiceDesignBusy || !dirty || !valid) return;
+    if (saveLock.current || voiceDesignBusy || !savable || !valid) return;
     saveLock.current = true;
     setSaving(true);
     setError('');
@@ -450,6 +462,9 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
               )}
               {active === 'assistant' ? (
                 <>
+                  {!personaConfigured && <output className="wa-ps-feedback-banner is-success">
+                    <span>{tr('الوضع التلقائي متوقف لحد ما تراجع اسم المساعد ولهجته وتحفظ الإعدادات. لحد كده كل الردود بتتحفظ كمسودات.', 'Autopilot stays off until you review the assistant name and dialect and save. Until then, every reply is kept as a draft.')}</span>
+                  </output>}
                   <section className="wa-ps-card">
                     <div className="wa-ps-card-head"><div><h2>{tr('الهوية والشخصية', 'Identity & persona')}</h2><p>{tr('الاسم واللغة والأسلوب الذي يتحدث به المساعد', 'Define the agent’s identity, language and tone')}</p></div><button type="button" className="wa-ps-text-action" onClick={() => setShowPresets((show) => !show)} aria-expanded={showPresets}><SlidersHorizontal size={16} />{tr('قوالب جاهزة', 'Quick presets')}<ChevronDown size={14} /></button></div>
                     <div className="wa-ps-section-body">
@@ -460,10 +475,10 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                         <span className="wa-ps-identity-tone">{persona.tone || tr('نبرة متوازنة وطبيعية', 'Balanced, natural tone')}</span>
                       </div>
                     </div>
-                    {showPresets && <div className="wa-ps-presets"><button type="button" onClick={() => applyPreset('طبيعي وبشوش باللهجة المصرية', ['أنت مسؤول عن مساعدة صاحب الحساب في الرد على رسائل واتساب', 'استخدم عامية مصرية طبيعية، وراعِ سياق كل محادثة', 'لا تختلق معلومات أو مواعيد أو وعودًا غير موجودة في سياق المحادثة'].join('\n'))}><strong>{tr('مصري ودود', 'Friendly Egyptian')}</strong><span>{tr('أسلوب قريب وطبيعي', 'Warm, natural tone')}</span></button><button type="button" onClick={() => applyPreset('مهني وواضح باللغة العربية الفصحى المعاصرة', ['أنت مساعد خدمة عملاء على واتساب', 'قدّم إجابات واضحة ومختصرة بلغة عربية فصحى معاصرة', 'التزم بالمعلومات المتاحة واطلب توضيحًا عند الحاجة'].join('\n'))}><strong>{tr('خدمة العملاء', 'Customer support')}</strong><span>{tr('لغة مهنية واضحة', 'Clear, professional tone')}</span></button></div>}
+                    {showPresets && <div className="wa-ps-presets"><button type="button" onClick={() => applyPreset('طبيعي وبشوش باللهجة المصرية', ['أنت مسؤول عن مساعدة صاحب الحساب في الرد على رسائل واتساب', 'استخدم عامية مصرية طبيعية، وراعِ سياق كل محادثة', 'لا تختلق معلومات أو مواعيد أو وعودًا غير موجودة في سياق المحادثة'].join('\n'))}><strong>{tr('مصري ودود', 'Friendly Egyptian')}</strong><span>{tr('أسلوب قريب وطبيعي', 'Warm, natural tone')}</span></button><button type="button" onClick={() => applyPreset('ودود ومحترم باللهجة الخليجية', ['أنت مسؤول عن مساعدة صاحب الحساب في الرد على رسائل واتساب', 'استخدم اللهجة الخليجية السعودية البيضاء، وراعِ سياق كل محادثة', 'لا تختلق معلومات أو مواعيد أو وعودًا غير موجودة في سياق المحادثة'].join('\n'))}><strong>{tr('خليجي ودود', 'Friendly Gulf')}</strong><span>{tr('لهجة خليجية مهذبة', 'Polite Gulf dialect')}</span></button><button type="button" onClick={() => applyPreset('Friendly, clear and professional', ['You help the account owner answer WhatsApp messages', 'Write short, friendly English and follow the context of each conversation', 'Never invent facts, dates or promises that are not in the conversation'].join('\n'))}><strong>{tr('إنجليزي', 'English')}</strong><span>{tr('أسلوب إنجليزي واضح', 'Clear English tone')}</span></button><button type="button" onClick={() => applyPreset('مهني وواضح باللغة العربية الفصحى المعاصرة', ['أنت مساعد خدمة عملاء على واتساب', 'قدّم إجابات واضحة ومختصرة بلغة عربية فصحى معاصرة', 'التزم بالمعلومات المتاحة واطلب توضيحًا عند الحاجة'].join('\n'))}><strong>{tr('خدمة العملاء', 'Customer support')}</strong><span>{tr('لغة مهنية واضحة', 'Clear, professional tone')}</span></button></div>}
                     <div className="wa-ps-field-grid">
                       <label className="wa-ps-field"><span>{tr('اسم المساعد', 'Assistant name')}</span><input dir="auto" maxLength={120} required value={persona.name} onChange={(event) => setField('name', event.target.value)} /></label>
-                      <label className="wa-ps-field"><span>{tr('اللغة الأساسية', 'Primary language')}</span><input dir="auto" maxLength={120} required value={persona.language} onChange={(event) => setField('language', event.target.value)} placeholder={tr('العربية المصرية', 'Arabic (Egypt)')} /></label>
+                      <label className="wa-ps-field"><span>{tr('اللغة واللهجة', 'Language & dialect')}</span><select required value={persona.language} onChange={(event) => setField('language', event.target.value)}>{DIALECT_OPTIONS.map(option => <option key={option.language} value={option.language}>{language === 'ar' ? option.ar : option.en}</option>)}{!DIALECT_OPTIONS.some(option => option.language === persona.language) && <option value={persona.language}>{persona.language}</option>}</select></label>
                     </div>
                     <label className="wa-ps-field"><span>{tr('نبرة الحديث', 'Tone of voice')}</span><input dir="auto" maxLength={2000} required value={persona.tone} onChange={(event) => setField('tone', event.target.value)} /></label>
                     </div>
@@ -783,7 +798,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
         {(active !== 'data' && active !== 'patches' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
             <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
             <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
-            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
+            <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!savable || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
           </div></footer>}
         {confirmationDialog}
         {showFactoryConfirm && (

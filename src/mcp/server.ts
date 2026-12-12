@@ -763,6 +763,9 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         const chatId = requiredString(args?.chatId, 'chatId');
         const mode = args?.mode;
         if (mode !== 'autopilot' && mode !== 'copilot' && mode !== 'human') throw new Error('Invalid mode');
+        if (mode === 'autopilot' && !deps.moderatorAgent.isPersonaConfigured()) {
+          throw new Error('Save the assistant persona in Settings before enabling autopilot');
+        }
         deps.memoryStore.setChatMode(chatId, mode);
         return {
           content: [

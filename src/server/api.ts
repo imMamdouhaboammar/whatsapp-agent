@@ -779,6 +779,10 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!['autopilot', 'copilot', 'human'].includes(mode)) {
       return c.json({ error: 'Invalid mode' }, 400);
     }
+    // WA-AUDIT-09: autopilot answers customers in the assistant's voice, so it needs a saved persona.
+    if (mode === 'autopilot' && !deps.moderatorAgent.isPersonaConfigured()) {
+      return c.json({ error: 'persona_not_configured', message: 'Save the assistant persona in Settings before enabling autopilot.' }, 409);
+    }
     deps.memoryStore.setChatMode(chatId, mode);
     deps.sse.broadcast('chat_updated', { chatId, agentMode: mode });
     return c.json({ success: true, chatId, mode });
@@ -1023,7 +1027,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/persona', (c) => {
     return c.json({
       persona: deps.moderatorAgent.getPersona(),
-      policy: deps.moderatorAgent.getPolicy()
+      policy: deps.moderatorAgent.getPolicy(),
+      personaConfigured: deps.moderatorAgent.isPersonaConfigured()
     });
   });
 
@@ -1102,7 +1107,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return c.json({
       success: true,
       persona: deps.moderatorAgent.getPersona(),
-      policy: deps.moderatorAgent.getPolicy()
+      policy: deps.moderatorAgent.getPolicy(),
+      personaConfigured: deps.moderatorAgent.isPersonaConfigured()
     });
   });
 

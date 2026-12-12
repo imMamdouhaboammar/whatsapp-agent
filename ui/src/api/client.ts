@@ -416,12 +416,12 @@ export const api = {
     return {voice:body.voice,name:body.name,style:body.style};
   },
 
-  async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig }> {
+  async getPersona(): Promise<{ persona: ModeratorPersona; policy: PolicyConfig; personaConfigured?: boolean }> {
     const res = await fetch(`${BASE_URL}/persona`);
     return handleResponse(res, 'Failed to fetch persona', responseContracts.persona);
   },
 
-  async updatePersona(persona: Partial<ModeratorPersona>, policy?: Partial<PolicyConfig>): Promise<{ success: boolean; persona: ModeratorPersona; policy: PolicyConfig }> {
+  async updatePersona(persona: Partial<ModeratorPersona>, policy?: Partial<PolicyConfig>): Promise<{ success: boolean; persona: ModeratorPersona; policy: PolicyConfig; personaConfigured?: boolean }> {
     const res = await fetch(`${BASE_URL}/persona`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
