@@ -1,6 +1,6 @@
-# Implementation status at main 9e93c1f (refreshed 2026-11-22)
+# Implementation status at main a2f7278 (refreshed 2026-12-12)
 
-This is a source-code inventory for `main` at commit `9e93c1f`. It replaces the 2026-11-08 baseline (`0e1c19b`), which predated the S01 ledger, Meta Cloud transport, S07 identity, A05 inbound planner, A08 scheduler and WCF work. It is **not** a release sign-off or evidence of a connected WhatsApp account, successful delivery, live model accuracy, or production database cutover.
+This is a source-code inventory for `main` at commit `a2f7278`. It replaces the 2026-11-22 baseline (`9e93c1f`), which predated the HTTP MCP endpoint and read-only MCP clients (#234), the configurable Gemini credential provider (#241), the per-chat send cap (#245), Fable Patch (#238) and the inventory of the Executive Assistant. Counts on this page come from `bun scripts/status-facts.ts` and the commands under [Evidence and release gates](#evidence-and-release-gates). It is **not** a release sign-off or evidence of a connected WhatsApp account, successful delivery, live model accuracy, or production database cutover.
 
 **Status definitions**
 
@@ -29,7 +29,7 @@ For the desired product contract, read [the capability blueprint](plans/whatsapp
 
 | Service | Baseline status | Source-code evidence and boundary |
 | --- | --- | --- |
-| S01 Reliable delivery | **Implemented slice** | [SendIntentService](../src/domain/send-intent-service.ts) and [send ledger](../src/domain/send-ledger.ts) persist intents and attempts before transport (queued, attempting, accepted, delivered, read, uncertain, failed) and do not auto-retry an uncertain send. Used by auto replies, manual sends, draft approval and MCP. Tests: [send-intents](../tests/send-intents.test.ts), [template/identity bridge](../tests/send-template-identity-bridge.test.ts). Live delivery and receipt reconciliation against a real account remain unproven |
+| S01 Reliable delivery | **Implemented slice** | [SendIntentService](../src/domain/send-intent-service.ts) and [send ledger](../src/domain/send-ledger.ts) persist intents and attempts before transport (queued, attempting, accepted, delivered, read, uncertain, failed) and do not auto-retry an uncertain send. Used by auto replies, manual sends, draft approval, the Executive Assistant and most MCP send tools; `whatsapp_chat_initiate` still calls the transport directly and bypasses the ledger (#246). Every ledger send also passes a per-chat cap (20 a minute by default, `MAX_MESSAGES_PER_CHAT_PER_MINUTE`) and a duplicate guard (30 seconds for automatic sends, 3 seconds for manual sends and drafts). Tests: [send-intents](../tests/send-intents.test.ts), [template/identity bridge](../tests/send-template-identity-bridge.test.ts). Live delivery and receipt reconciliation against a real account remain unproven |
 | S02 Permission/privacy gate | **Partial** | [permission-engine](../src/domain/permission-engine.ts) and [permission tests](../tests/permission-engine.test.ts) cover deterministic actions. End-to-end tenant/privacy governance requires further verification |
 | S03 Memory recall | **Partial** | [Message memory](../src/domain/memory-store.ts), [learning memory](../src/domain/learning-memory.ts), Brand Brain retrieval and hierarchical conversation folds ([WCF](../src/domain/context-fold-engine.ts), [tests](../tests/context-fold.test.ts)) exist; a consolidated evidence-linked recall service is not complete |
 | S04 Media intelligence | **Partial** | [document media service](../src/agent/media-service.ts) and [media tests](../tests/document-extraction.test.ts) cover bounded extraction, with gaps in the full cross-modal workflow |
@@ -43,9 +43,16 @@ For the desired product contract, read [the capability blueprint](plans/whatsapp
 | Area | Status | Evidence and boundary |
 | --- | --- | --- |
 | Baileys socket (default) | **Implemented slice** | [whatsapp-socket](../src/transport/whatsapp-socket.ts), patched at install by [patch-baileys.mjs](../patch-baileys.mjs). Unofficial client, so account-policy risk applies; live behavior unproven here |
-| Meta Cloud API | **Implemented slice, no live proof** | [meta-cloud-api](../src/transport/meta-cloud-api.ts) and [webhook routes](../src/server/meta-cloud-routes.ts), selected with `WHATSAPP_TRANSPORT=meta-cloud` ([activation guide](B2_RUNTIME_ACTIVATION.md)). Tested with fake fetch and signed fixtures only. Text and approved text templates only |
-| Standalone MCP runner | **Implemented slice** | [mcp/cli](../src/mcp/cli.ts) starts a [managed channel](../src/mcp/managed-channel.ts) and binds the 12 tools to it; [runtime tests](../tests/mcp-runtime.test.ts) cover composition with a fake transport. Stdio only; no HTTP MCP endpoint. Live socket start is not exercised in tests |
+| Meta Cloud API | **Implemented slice, no live proof** | [meta-cloud-api](../src/transport/meta-cloud-api.ts) and [webhook routes](../src/server/meta-cloud-routes.ts), selected with `WHATSAPP_TRANSPORT=meta-cloud` ([activation guide](B2_RUNTIME_ACTIVATION.md)). Tested with fake fetch and signed fixtures only. Sends text, approved templates, and image, video, document or audio by `https://` URL inside the 24-hour service window. Inbound media is not ingested, and voice notes and reactions cannot be sent (#259) |
+| Standalone MCP runner | **Implemented slice** | [mcp/cli](../src/mcp/cli.ts) starts a [managed channel](../src/mcp/managed-channel.ts) and binds **114** tools to it over stdio (115 in the full runtime profiles, where `whatsapp_funnel_scatter_gather` is added; 59 read-only tools when no channel is attached). Counts per mode are in the [MCP contract inventory](architecture/mcp-contract-inventory.json). [Runtime tests](../tests/mcp-runtime.test.ts) cover composition with a fake transport. Live socket start is not exercised in tests |
+| HTTP MCP endpoint | **Implemented slice** | [http-endpoint](../src/mcp/http-endpoint.ts) is registered by [the API server](../src/server/api.ts) with `registerMcpHttpRoute`, behind the dashboard owner session when a dashboard token is set. [Read-only attach clients](../src/mcp/runtime-attach-client.ts) can connect to an authorized running runtime (#234). Tests: [runtime-attach](../tests/runtime-attach.test.ts), [runtime-attach-client](../tests/runtime-attach-client.test.ts); no test drives the HTTP route itself |
 | `cli doctor` | **Implemented slice** | [doctor](../src/doctor.ts) separates install preflight from live readiness and exits 1 on any failure ([tests](../tests/doctor.test.ts)). It checks configuration, not a live connection |
+
+## Executive Assistant (CEO mode)
+
+| Area | Status | Evidence and boundary |
+| --- | --- | --- |
+| Owner commands and team follow-up | **Partial** | [CeoCommandHandler](../src/agent/team-coordinator/executive/ceo-command-handler.ts) turns the owner's WhatsApp commands into tasks; [FollowUpAutopilot](../src/agent/team-coordinator/executive/followup-autopilot.ts) sends nudges, escalates to the owner and sends a daily digest; [ConflictMediator](../src/agent/team-coordinator/executive/conflict-mediator.ts) handles disputes. Settings and threads persist in [CeoExecutiveSettingsStore](../src/agent/team-coordinator/executive/ceo-settings.ts) (SQLite). All messages go through the S01 ledger as `autopilot` intents. Tests: [team-coordinator](../tests/team-coordinator/). Open gaps: failed nudges count toward escalation (#243), the digest uses the server time zone (#244), one thread per employee chat (#250), hard-coded Egyptian Arabic messages (#268), and a second, unwired team follow-up path (#260) |
 
 ## Persistence: schema versus runtime
 
@@ -70,7 +77,13 @@ See [PostgreSQL migration guide](POSTGRES_MIGRATION.md) for an offline export/im
 | Database | `bun test tests/pg-migration.test.ts` | Migration and importer contract on isolated test data; no production cutover |
 | Security | `bun run security:audit` | Advisory scanner result only if invocation succeeds and yields valid output; this audit wrapper needs fail-closed handling at baseline |
 
-Local verification on 2026-11-22 from a clean clone of `main` 9e93c1f with Bun 1.4.5 (`bun install` in the root and in `ui/`): `bun test` reported **449 pass, 3 skip, 0 fail** across 66 files. The skipped cases are configuration-dependent live checks. `ui` tests need `cd ui && bun install` first, otherwise two SSR test files fail to resolve `react`. This run does not establish a live database, WhatsApp, Meta or model connection.
+Local verification on 2026-12-12 from a clone of `main` a2f7278 with Bun 1.4.4 (`bun install --frozen-lockfile` in the root and in `ui/`):
+
+- `bun test`: **1538 pass, 3 skip, 3 fail** across 247 files. The skipped cases are configuration-dependent live checks. The 3 failures are test-runner scope, not product behavior: `changelog-site/tests/changelog-site.test.tsx` needs the changelog-site install (#267), and two `ui/tests/cockpit-refinement.test.mjs` cases render the UI outside its own runner and pass under `bun test:ui`.
+- `cd ui && bun test:ui`: **116 pass, 0 fail**.
+- `bun scripts/status-facts.ts`: 215 backend test files, 31 UI test files, 114/115 MCP tools as listed above, HTTP MCP endpoint registered.
+
+This run does not establish a live database, WhatsApp, Meta or model connection.
 
 **Pending proof before a product launch:** connected-channel delivery and receipt reconciliation, true mixed-mode and approval concurrency, live connector mutation receipts, provider credential/permission review, verified PostgreSQL runtime cutover, recovery, privacy/retention tests, and Arabic/English realistic customer E2E scenarios
 

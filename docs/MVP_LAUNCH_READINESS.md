@@ -2,7 +2,7 @@
 
 Updated: 2026-11-08, source-code review at main `0e1c19b`
 
-For the full capability inventory and its limitations, see [Implementation status](IMPLEMENTATION_STATUS.md).
+For the full capability inventory and its limitations, see [Implementation status](IMPLEMENTATION_STATUS.md). This page has not been refreshed since `0e1c19b`; where the two differ, the implementation status page is the current one.
 
 ## Product contract
 
