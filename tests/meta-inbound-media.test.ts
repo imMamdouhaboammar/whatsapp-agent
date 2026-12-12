@@ -197,8 +197,17 @@ describe('metaInboundMediaMessage (#259)', () => {
 });
 
 describe('Meta runtime stores inbound voice notes (#259)', () => {
-  test('a signed voice-note webhook is downloaded, stored as audio and queued for a reply', async () => {
-    const graph = fakeGraph(Buffer.from('OggS-runtime'));
+  // The media lookup fails here on purpose: a downloaded voice note would go on to the real
+  // transcriber, and a unit test must not depend on model credentials or the network.
+  test('a signed voice-note webhook asks Meta for the media, then stores the message as audio and queues a reply', async () => {
+    const lookups: string[] = [];
+    const graph = {
+      calls: lookups,
+      fetcher: async (input: string | URL | Request) => {
+        lookups.push(input instanceof Request ? input.url : input.toString());
+        return new Response('not found', { status: 404 });
+      }
+    };
     const agent = await createFableWhatsAppAgent({
       dataDir: ':memory:',
       autoConnect: false,
@@ -217,8 +226,8 @@ describe('Meta runtime stores inbound voice notes (#259)', () => {
       expect(response.status).toBe(200);
       const stored = agent.memoryStore.getMessage(chatId, 'wamid.RUNTIMEVOICE');
       expect(stored?.type).toBe('audio');
-      expect(stored?.text.startsWith('🎵')).toBe(true);
-      expect(graph.calls[0]?.url).toBe(lookupUrl('5550001'));
+      expect(stored?.text).toBe('🎵 [رسالة صوتية]');
+      expect(graph.calls).toEqual([lookupUrl('5550001')]);
       expect(agent.burstAccumulator.hasPending(chatId)).toBe(true);
     } finally {
       await closeTestRuntime(agent);
