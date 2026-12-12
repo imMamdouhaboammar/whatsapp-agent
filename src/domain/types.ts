@@ -150,6 +150,12 @@ export interface SecurityAlertTrace {
   autoFallbackMode?: AgentMode;
 }
 
+/**
+ * #292: a group reply that the model judged sensitive; it goes to the owner as a draft.
+ * 'unspecified' is a flag the model gave in a form outside the three named kinds.
+ */
+export type GroupIntervention = 'correction' | 'dispute' | 'personal' | 'unspecified';
+
 export interface AgentDecision {
   action: AutonomyAction;
   intent: string;
@@ -162,6 +168,8 @@ export interface AgentDecision {
   extractedFacts?: string[];
   extractedCommitments?: string[];
   contactStage?: ContactStage;
+  /** Group chats only; undefined when the model flagged nothing. */
+  groupIntervention?: GroupIntervention;
   modelRouting?: ModelRoutingTrace;
   worldPrediction?: WorldPredictionTrace;
   externalToolCalls?: ExternalToolTrace[];
