@@ -57,6 +57,22 @@ number), `learning/` (workbook and notebook), `assistant-config/` (persona and p
 `fable-patch-snapshots.json` (saved settings snapshots). The
 session lease (`session/.wa-session-owner/lease.sqlite`) is a lock, not data.
 
+## Backup and restore
+
+`bun run cli backup [--out <folder>] [--no-session]` writes a new folder while the agent keeps running:
+every registered data file copied with `VACUUM INTO` (one committed state, so a writer's open
+transaction stays out), the `learning` and `assistant-config` folders, the state files, and the
+WhatsApp session unless `--no-session` is given. The session's ownership lease
+(`session/.wa-session-owner`) is never copied. `manifest.json` lists every file with its size, its
+SHA-256 and, for a database, the schema version of each store inside it. The folder and its files are
+readable by this user only, because the session keys let whoever has them use the number.
+
+`bun run cli restore <folder>` checks every checksum, refuses an archive whose schema is newer than
+this build (compared with the versions a fresh runtime writes), refuses a data directory that
+already holds data, and holds the session lease while it copies, so a running agent cannot write
+credentials in between. Paths in the manifest must be registered data files under the data
+directory; anything else is refused.
+
 ## Schema versions
 
 Every runtime SQLite store records its schema in a `schema_migrations` table inside the file it

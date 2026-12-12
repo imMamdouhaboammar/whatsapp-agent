@@ -1,0 +1,288 @@
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
+import { SessionOwnership } from '../transport/session-ownership';
+import { openReadOnlyDatabase } from './sqlite/datastore';
+import { collectSchemaStatus } from './sqlite/db-status';
+import {
+  DATA_DIRECTORIES,
+  DATA_FILE_IDS,
+  STATE_FILES,
+  dataFileSpec,
+  existingDataFilePath,
+  registeredDataFile,
+} from './sqlite/data-files';
+import type { SchemaVersion } from './sqlite/migrations';
+
+/**
+ * #249: an online snapshot of a data directory and its restore. A backup is a folder: every
+ * registered SQLite file copied with `VACUUM INTO` (a consistent copy while the app keeps
+ * writing), the non-SQLite state, the WhatsApp session unless left out, and `manifest.json` with
+ * a SHA-256 and the schema versions of every file. Restore checks all of it before writing.
+ */
+
+export const BACKUP_FORMAT = 'fable-whatsapp-backup';
+export const BACKUP_FORMAT_VERSION = 1;
+const MANIFEST = 'manifest.json';
+const DATA_ROOT = 'data';
+/** The #231 ownership lease: never copied, and never restored. */
+const SESSION_GUARD = '.wa-session-owner';
+
+export type BackupEntryKind = 'database' | 'directory' | 'state';
+
+export interface BackupEntry {
+  /** POSIX path inside the archive, always under `data/`. */
+  path: string;
+  kind: BackupEntryKind;
+  bytes: number;
+  sha256: string;
+  /** Schema versions recorded inside a database. */
+  stores?: SchemaVersion[];
+}
+
+export interface BackupManifest {
+  format: typeof BACKUP_FORMAT;
+  formatVersion: number;
+  createdAt: number;
+  appVersion: string;
+  includesSession: boolean;
+  entries: BackupEntry[];
+}
+
+function sha256(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function sqlString(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function isEmptyDirectory(path: string): boolean {
+  return !existsSync(path) || readdirSync(path).length === 0;
+}
+
+/** Plain files under a directory, recursively, as paths relative to it; links and the session lease are skipped. */
+function filesUnder(root: string, skip?: string): string[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.isSymbolicLink())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+    .filter((path) => !skip || (path !== skip && !path.startsWith(`${skip}${sep}`)))
+    .toSorted();
+}
+
+function toArchivePath(relativeToData: string): string {
+  return posix.join(DATA_ROOT, ...relativeToData.split(sep));
+}
+
+function privateFile(path: string): void {
+  chmodSync(path, 0o600);
+}
+
+/**
+ * Snapshots `dataDir` into `outDir`, which must be new or empty. The archive holds the session
+ * keys unless `includeSession` is false, so it is written readable by this user only.
+ */
+export function createBackup(options: {
+  dataDir: string;
+  outDir: string;
+  appVersion: string;
+  includeSession?: boolean;
+  now?: number;
+}): BackupManifest {
+  const { dataDir, outDir, appVersion } = options;
+  const includeSession = options.includeSession ?? true;
+  if (!isEmptyDirectory(outDir)) throw new Error(`The backup folder ${outDir} is not empty`);
+  mkdirSync(join(outDir, DATA_ROOT), { recursive: true, mode: 0o700 });
+  chmodSync(outDir, 0o700);
+  chmodSync(join(outDir, DATA_ROOT), 0o700);
+  const entries: BackupEntry[] = [];
+
+  const add = (kind: BackupEntryKind, relativeToData: string, write: (target: string) => void): void => {
+    const archivePath = toArchivePath(relativeToData);
+    const target = join(outDir, archivePath);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    write(target);
+    privateFile(target);
+    entries.push({ path: archivePath, kind, bytes: lstatSync(target).size, sha256: sha256(target) });
+  };
+
+  for (const id of DATA_FILE_IDS) {
+    const source = existingDataFilePath(id, dataDir);
+    if (!existsSync(source)) continue;
+    add('database', relative(dataDir, source), (target) => {
+      // VACUUM INTO reads one committed state, so rows a writer has not committed stay out.
+      const db = openReadOnlyDatabase(source);
+      try {
+        db.run(`VACUUM INTO ${sqlString(target)}`);
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+  for (const [key, { dir }] of Object.entries(DATA_DIRECTORIES)) {
+    if (key === 'session' && !includeSession) continue;
+    const root = join(dataDir, dir);
+    for (const file of filesUnder(root, key === 'session' ? SESSION_GUARD : undefined)) {
+      add('directory', join(dir, file), (target) => copyFileSync(join(root, file), target));
+    }
+  }
+
+  for (const { file } of Object.values(STATE_FILES)) {
+    const source = join(dataDir, file);
+    if (existsSync(source)) add('state', file, (target) => copyFileSync(source, target));
+  }
+
+  const versions = new Map(collectSchemaStatus(join(outDir, DATA_ROOT)).map((status) => [toArchivePath(status.file), status.stores]));
+  for (const entry of entries) {
+    if (entry.kind === 'database') entry.stores = versions.get(entry.path) ?? [];
+  }
+
+  const manifest: BackupManifest = {
+    format: BACKUP_FORMAT,
+    formatVersion: BACKUP_FORMAT_VERSION,
+    createdAt: options.now ?? Date.now(),
+    appVersion,
+    includesSession: includeSession,
+    entries,
+  };
+  const manifestPath = join(outDir, MANIFEST);
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+  return manifest;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseStores(value: unknown): SchemaVersion[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error('The backup manifest has malformed schema versions');
+  return value.map((item: unknown) => {
+    if (!isRecord(item) || typeof item.store !== 'string' || !Number.isSafeInteger(item.version)) {
+      throw new Error('The backup manifest has malformed schema versions');
+    }
+    return { store: item.store, version: Number(item.version) };
+  });
+}
+
+/** The relative data path an entry restores to, or an error for anything that could leave the data directory. */
+function restorePath(entry: BackupEntry): string {
+  const { path } = entry;
+  const normalized = posix.normalize(path);
+  if (isAbsolute(path) || normalized !== path || !path.startsWith(`${DATA_ROOT}/`) || path.split('/').includes('..')) {
+    throw new Error(`The backup entry ${path} points outside the data directory`);
+  }
+  const inside = path.slice(DATA_ROOT.length + 1);
+  const top = inside.split('/')[0] ?? '';
+  const allowed =
+    (entry.kind === 'database' && registeredDataFile(inside) !== undefined) ||
+    (entry.kind === 'state' && Object.values(STATE_FILES).some(({ file }) => file === inside)) ||
+    (entry.kind === 'directory' && Object.values(DATA_DIRECTORIES).some(({ dir }) => dir === top) && !inside.split('/').includes(SESSION_GUARD));
+  if (!allowed) throw new Error(`The backup entry ${path} is not a known data file`);
+  return normalize(inside);
+}
+
+/** Reads the manifest and checks every file against it; returns the manifest when all match. */
+export function verifyBackup(archiveDir: string): BackupManifest {
+  const manifestPath = join(archiveDir, MANIFEST);
+  if (!existsSync(manifestPath)) throw new Error(`${archiveDir} has no ${MANIFEST}; it is not a backup`);
+  const raw: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (!isRecord(raw) || raw.format !== BACKUP_FORMAT || !Array.isArray(raw.entries)) {
+    throw new Error(`${archiveDir} is not a ${BACKUP_FORMAT} archive`);
+  }
+  if (raw.formatVersion !== BACKUP_FORMAT_VERSION) {
+    throw new Error(`The backup format is version ${String(raw.formatVersion)}; this app reads version ${BACKUP_FORMAT_VERSION}`);
+  }
+  const entries = raw.entries.map((item: unknown): BackupEntry => {
+    if (
+      !isRecord(item) || typeof item.path !== 'string' || typeof item.sha256 !== 'string' ||
+      !Number.isSafeInteger(item.bytes) || (item.kind !== 'database' && item.kind !== 'directory' && item.kind !== 'state')
+    ) {
+      throw new Error('The backup manifest has a malformed entry');
+    }
+    return { path: item.path, kind: item.kind, bytes: Number(item.bytes), sha256: item.sha256, stores: parseStores(item.stores) };
+  });
+  for (const entry of entries) {
+    restorePath(entry);
+    const file = join(archiveDir, entry.path);
+    if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error(`The backup is missing ${entry.path}`);
+    if (sha256(file) !== entry.sha256) throw new Error(`The checksum of ${entry.path} does not match the manifest`);
+  }
+  return {
+    format: BACKUP_FORMAT,
+    formatVersion: BACKUP_FORMAT_VERSION,
+    createdAt: Number(raw.createdAt),
+    appVersion: String(raw.appVersion),
+    includesSession: raw.includesSession === true,
+    entries,
+  };
+}
+
+/** Whether the data directory already holds data a restore would overwrite or mix with. */
+function occupiedBy(dataDir: string): string | undefined {
+  for (const id of DATA_FILE_IDS) {
+    const { file, legacyName } = dataFileSpec(id);
+    for (const name of legacyName ? [file, legacyName] : [file]) {
+      if (existsSync(join(dataDir, name))) return name;
+    }
+  }
+  for (const [key, { dir }] of Object.entries(DATA_DIRECTORIES)) {
+    if (filesUnder(join(dataDir, dir), key === 'session' ? SESSION_GUARD : undefined).length > 0) return dir;
+  }
+  for (const { file } of Object.values(STATE_FILES)) {
+    if (existsSync(join(dataDir, file))) return file;
+  }
+  return undefined;
+}
+
+/**
+ * Restores a verified archive into an empty data directory. It refuses an archive whose schema is
+ * newer than this build (`supportedVersions`: what this build writes), and holds the session lease
+ * while it writes, so a running agent cannot write credentials in between.
+ */
+export function restoreBackup(options: {
+  archiveDir: string;
+  dataDir: string;
+  supportedVersions: readonly SchemaVersion[];
+}): { files: number; manifest: BackupManifest } {
+  const { archiveDir, dataDir } = options;
+  const manifest = verifyBackup(archiveDir);
+  const supported = new Map(options.supportedVersions.map(({ store, version }) => [store, version]));
+  for (const entry of manifest.entries) {
+    for (const { store, version } of entry.stores ?? []) {
+      const latest = supported.get(store);
+      if (latest !== undefined && version > latest) {
+        throw new Error(
+          `The backup's ${store} data is at schema version ${version}, newer than this app supports (${latest}). Update the app before restoring it.`
+        );
+      }
+    }
+  }
+  const occupied = occupiedBy(dataDir);
+  if (occupied) throw new Error(`The data directory ${dataDir} is not empty (${occupied}); restore into an empty one`);
+
+  mkdirSync(dataDir, { recursive: true });
+  const ownership = SessionOwnership.acquire(join(dataDir, DATA_DIRECTORIES.session.dir));
+  try {
+    for (const entry of manifest.entries) {
+      const target = join(dataDir, restorePath(entry));
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      copyFileSync(join(archiveDir, entry.path), target);
+      if (entry.path.startsWith(`${DATA_ROOT}/${DATA_DIRECTORIES.session.dir}/`)) privateFile(target);
+    }
+  } finally {
+    ownership.release();
+  }
+  return { files: manifest.entries.length, manifest };
+}
