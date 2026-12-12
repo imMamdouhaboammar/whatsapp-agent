@@ -95,14 +95,23 @@ export function registerDashboardAuth(app: Hono, token: string): DashboardAuth {
 
   function retryAfter(peer: string, now: number): number {
     const record = readFailures(peer, now);
-    if (record) return Math.max(0, Math.ceil((record.blockedUntil - now) / 1000));
-    if (loginFailures.size < MAX_FAILURE_PEERS) return 0;
-    for (const key of loginFailures.keys()) readFailures(key, now);
-    // Do not evict a live restriction to admit an unbounded set of new peers.
-    return loginFailures.size >= MAX_FAILURE_PEERS ? BASE_BACKOFF_MS / 1000 : 0;
+    if (!record) return 0;
+    return Math.max(0, Math.ceil((record.blockedUntil - now) / 1000));
   }
 
   function recordFailure(peer: string, now: number): void {
+    if (!loginFailures.has(peer) && loginFailures.size >= MAX_FAILURE_PEERS) {
+      for (const [key, record] of loginFailures) {
+        if (now - record.lastFailure >= FAILURE_IDLE_MS || (record.blockedUntil <= now && record.count < FAILURE_LIMIT)) {
+          loginFailures.delete(key);
+          if (loginFailures.size < MAX_FAILURE_PEERS) break;
+        }
+      }
+      if (loginFailures.size >= MAX_FAILURE_PEERS) {
+        const oldestKey = loginFailures.keys().next().value;
+        if (oldestKey !== undefined) loginFailures.delete(oldestKey);
+      }
+    }
     const count = Math.min((readFailures(peer, now)?.count ?? 0) + 1, FAILURE_LIMIT + 4);
     const delay = count < FAILURE_LIMIT ? 0
       : Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (count - FAILURE_LIMIT));

@@ -138,6 +138,25 @@ describe('Self-hosted dashboard access', () => {
     } finally { clock.mockRestore(); }
   });
 
+  test('does not lock out unrecorded peers when failure table reaches capacity', async () => {
+    const { app } = appWithDashboardAuth();
+    const login = (token: string, address: string) => app.request('/api/auth/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    }, { requestIP: () => ({ address, port: 12345, family: 'IPv4' }) });
+
+    // Fill failure table with distinct peers
+    for (let i = 1; i <= 64; i++) {
+      expect((await login('wrong', '10.0.0.' + i)).status).toBe(401);
+    }
+    // An unrecorded peer with correct token can still log in successfully
+    const successRes = await login(DASHBOARD_TOKEN, '10.1.2.3');
+    expect(successRes.status).toBe(200);
+    // An unrecorded peer with incorrect token receives 401, not 429
+    const failRes = await login('wrong', '10.1.2.4');
+    expect(failRes.status).toBe(401);
+  });
+
   test('CLI service access uses an authenticated header and never needs browser cookies', async () => {
     const { app } = appWithDashboardAuth();
     expect((await app.request('/api/chats', {
