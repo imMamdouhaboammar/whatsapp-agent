@@ -8,8 +8,9 @@ import { AgentAvatar } from '@lobehub/ui';
 import { useLocale } from '../locale-context';
 import { ConfirmAction } from './ToolDialog';
 import { VoiceNotesSettings } from './VoiceNotesSettings';
+import { FablePatchPanel } from './FablePatchPanel';
 
-type SettingsSection = 'general' | 'assistant' | 'models' | 'data';
+type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
 
 interface PersonaSettingsPageProps {
   onClose: () => void;
@@ -21,6 +22,7 @@ interface PersonaSettingsPageProps {
   initialPersona?: ModeratorPersona;
   error?: boolean;
   onRetry?: () => void;
+  onPatchApplied?: (persona: ModeratorPersona) => void;
   onSave: (persona: Partial<ModeratorPersona>, policy?: Partial<PolicyConfig>) => Promise<ModeratorPersona>;
 }
 
@@ -28,6 +30,7 @@ const sectionFromPath = (): SettingsSection => {
   if (typeof window === 'undefined') return 'assistant';
   if (window.location.pathname === '/settings' || window.location.pathname === '/settings/' || window.location.pathname === '/settings/general') return 'general';
   if (window.location.pathname === '/settings/models') return 'models';
+  if (window.location.pathname === '/settings/patches') return 'patches';
   if (window.location.pathname === '/settings/data') return 'data';
   return 'assistant';
 };
@@ -114,6 +117,7 @@ function SettingsNavigation({ active, navigate, onOpenKnowledge }: SettingsNavig
     { id: 'general', label: tr('عام', 'General') },
     { id: 'assistant', label: tr('المساعد الذكي', 'AI assistant') },
     { id: 'models', label: tr('النماذج ومزودو الخدمة', 'Models & providers') },
+    { id: 'patches', label: tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch') },
     { id: 'data', label: tr('البيانات والخصوصية', 'Data & privacy') },
   ] as const;
   return (
@@ -190,7 +194,7 @@ function GeneralSettingsPage({ connectionState, onOpenConnection, ...navigation 
   </main>;
 }
 
-function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
+function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeaveGuard, connectionState, onSave, onPatchApplied, active, onNavigate }: PersonaSettingsPageProps & { initialPersona: ModeratorPersona; active: SettingsSection; onNavigate: (section: SettingsSection) => void }) {
   const { language, tr, direction } = useLocale();
   const [savedPersona, setSavedPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
   const [persona, setPersona] = useState<ModeratorPersona>(() => ({ ...initialPersona, rules: [...initialPersona.rules] }));
@@ -407,13 +411,17 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
       ? tr('المساعد الذكي', 'AI assistant')
       : active === 'models'
         ? tr('النماذج ومزودو الخدمة', 'Models & providers')
-        : tr('البيانات والخصوصية', 'Data & privacy');
+        : active === 'patches'
+          ? tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch presets')
+          : tr('البيانات والخصوصية', 'Data & privacy');
   const pageIntro =
     active === 'assistant'
       ? tr('حدد شخصية المساعد وطريقة حديثه وتعليماته في محادثات واتساب', 'Shape how your agent speaks and handles WhatsApp conversations')
       : active === 'models'
         ? tr('اختر النموذج والصوت وطريقة الاستجابة للمحادثات', 'Choose the model, voice and response controls your agent uses')
-        : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
+        : active === 'patches'
+          ? tr('صدّر إعداداتك كملف JSON غني، ولّد حزمًا بالذكاء الاصطناعي، أو استورد وعاين التغييرات بأمان', 'Export rich JSON presets, generate configurations with AI, or preview and apply imports safely')
+          : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
 
   return (
     <main className={active === 'models' ? 'wa-premium-settings wa-ps-models' : 'wa-premium-settings'} dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
@@ -505,6 +513,16 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
                     </div>
                   </section>
                 </>
+              ) : active === 'patches' ? (
+                <FablePatchPanel
+                  onPatchApplied={(updated) => {
+                    setSavedPersona({ ...updated, rules: [...updated.rules] });
+                    setPersona({ ...updated, rules: [...updated.rules] });
+                    setRuleKeys(updated.rules.map(() => crypto.randomUUID()));
+                    setSavedNotice(true);
+                    onPatchApplied?.(updated);
+                  }}
+                />
               ) : (
                 <>
                   <section className="wa-ps-card">
@@ -702,7 +720,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
             <details className="wa-ps-context-disclosure">
               <summary>{active === 'data' ? tr('تفاصيل التخزين والجلسة', 'Storage & session details') : tr('الإعدادات المستخدمة حاليًا', 'Current saved configuration')}</summary>
               <aside className="wa-ps-context-column" aria-label={tr('معلومات مساعدة', 'Contextual information')}>
-              {active === 'assistant' ? (
+              {active === 'assistant' || active === 'patches' ? (
                 <>
                   <section className="wa-ps-card"><div className="wa-ps-card-head"><div><h2>{tr('حالة المساعد', 'Agent status')}</h2><p>{tr('الإعدادات المحفوظة التي يستخدمها المساعد', 'Saved settings used by the assistant')}</p></div></div><div className="wa-ps-status-line"><span className={`wa-ps-status-dot ${connected ? 'is-online' : ''}`} />{connected ? tr('واتساب متصل', 'WhatsApp connected') : tr('واتساب غير متصل', 'WhatsApp not connected')}</div><div className="wa-ps-detail-row"><span>{tr('النموذج', 'AI model')}</span><strong dir="ltr">{savedPersona.model}</strong></div><div className="wa-ps-detail-row"><span>{tr('اللغة', 'Language')}</span><strong dir="auto">{savedPersona.language}</strong></div></section>
                 </>
@@ -762,7 +780,7 @@ function PersonaEditor({ initialPersona, onClose, onOpenKnowledge, registerLeave
           </div>
           <div className="wa-ps-bottom-space" />
         </div>
-        {(active !== 'data' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
+        {(active !== 'data' && active !== 'patches' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
             <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
             <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
             <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!dirty || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
