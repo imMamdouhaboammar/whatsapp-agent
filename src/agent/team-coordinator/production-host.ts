@@ -1,7 +1,8 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { sqliteTransaction } from '../../domain/sqlite-values';
 import { isTeamCoordinatorId } from './contracts';
 import { TeamCoordinatorRepository } from './repository';
+import { openDatabase } from '../../persistence/sqlite/datastore';
 
 type Owner = Readonly<{ workspaceId: string; actorId: string }>;
 type Installation = Owner & Readonly<{ installationId: string; coordinatorId: string }>;
@@ -79,9 +80,8 @@ export class ProductionTeamCoordinatorHost {
   readonly coordinatorId: string | undefined;
 
   constructor(dbPath: string) {
-    this.database = new Database(dbPath, { create: false });
+    this.database = openDatabase(dbPath, { create: false, foreignKeys: true });
     try {
-      this.database.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
       this.tasks = new TeamCoordinatorRepository(this.database);
       migrateHostSchema(this.database);
       const identity = this.readInstallation();

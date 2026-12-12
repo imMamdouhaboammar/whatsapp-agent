@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -7,6 +7,7 @@ import { resolveDataPath } from '../domain/data-dir';
 import { isRecord } from '../domain/sqlite-values';
 import type { TeamRosterMember } from './team-coordinator/executive/ceo-settings';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 const TOKEN_RE = /[\w\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g;
 function tokenizeText(text: string): string[] {
@@ -160,9 +161,7 @@ export class TaskSwitchEngine {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'agent.task_claims', [{ version: 1, name: 'baseline', up: (db) => {
       db.run(`
         CREATE TABLE IF NOT EXISTS task_claims (

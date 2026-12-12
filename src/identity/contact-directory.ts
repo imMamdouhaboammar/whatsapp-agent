@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { readChoice, sqliteTransaction, readSqliteRow, readSqliteText, readSqliteNumber, readNullableSqliteNumber } from '../domain/sqlite-values';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 export type AliasKind = 'direct_phone' | 'direct_lid' | 'group';
 export type AliasSource = 'transport_observation' | 'history_import' | 'owner_verified' | 'provider_verified';
@@ -180,12 +181,9 @@ export class ContactIdentityDirectory {
     now?: () => number;
     verifyEvidence?: (claim: Readonly<IdentityEvidenceClaim>) => boolean;
   } = {}) {
-    this.db = new Database(options.dbPath ?? ':memory:', { create: true });
+    this.db = openDatabase(options.dbPath ?? ':memory:', { foreignKeys: true });
     this.now = options.now ?? Date.now;
     this.verifyEvidence = options.verifyEvidence;
-    this.db.run('PRAGMA foreign_keys=ON');
-    this.db.run('PRAGMA journal_mode=WAL');
-    this.db.run('PRAGMA busy_timeout=5000');
     migrateOwnedDatabase(this.db, 'identity.contacts', [{ version: 1, name: 'baseline', up: (db) => {
       db.run([
         'CREATE TABLE IF NOT EXISTS identity_contacts (',

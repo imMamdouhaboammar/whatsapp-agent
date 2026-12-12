@@ -1,7 +1,8 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statfsSync, unlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { openLockDatabase } from '../persistence/sqlite/datastore';
 
 const GUARD_DIR = '.wa-session-owner';
 // Explicit local Linux filesystem types. Unknown and network filesystem
@@ -69,9 +70,9 @@ export class SessionOwnership {
     } catch (error) {
       if (!missing(error)) throw error;
     }
-    const database = new Database(file);
+    const database = openLockDatabase(file);
     try {
-      database.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');
+      database.exec('BEGIN EXCLUSIVE');
       return new SessionOwnership(canonical, database, { dev: info.dev, ino: info.ino });
     } catch (error) {
       database.close();

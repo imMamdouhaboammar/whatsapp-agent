@@ -1,9 +1,10 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createPgClient, migratePostgres, type PgClient, type PgTransaction } from './migrate';
 import { isSqlRow, readPgInteger, readSqlRow } from './sql-values';
+import { openReadOnlyDatabase } from '../sqlite/datastore';
 
 interface TableSpec {
   databaseFile: string;
@@ -152,7 +153,7 @@ function openReadonly(dataDir: string, filename: string): Database {
   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
     throw new Error(`SQLite source disappeared: ${filename}`);
   }
-  const db = new Database(sourcePath, { readonly: true });
+  const db = openReadOnlyDatabase(sourcePath);
   const check = db.query('PRAGMA quick_check').get();
   if (!isSqlRow(check) || Object.values(check)[0] !== 'ok') {
     db.close();

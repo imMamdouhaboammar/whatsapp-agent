@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -8,6 +8,7 @@ import type { BoundedPlanner, PlannerGoal, PlannerOutcome } from './bounded-plan
 import type { ToolRegistry } from './tools';
 import {ConversationQueueError} from './conversation-coordinator';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type Env = Readonly<Record<string,string|undefined>>;
@@ -54,9 +55,7 @@ export class InboundPlanner {
     dbPath:string;
   }){
     if(deps.dbPath!==':memory:')mkdirSync(dirname(deps.dbPath),{recursive:true});
-    this.db=new Database(deps.dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
-    this.db.run('PRAGMA busy_timeout = 5000');
+    this.db=openDatabase(deps.dbPath);
     migrateOwnedDatabase(this.db, 'agent.inbound_planner', [{ version: 1, name: 'baseline', up: (db) => {
       db.run(`CREATE TABLE IF NOT EXISTS inbound_planner_turns (
         brand_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,

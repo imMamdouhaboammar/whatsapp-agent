@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { scrubCredentials } from './learning-memory';
@@ -6,6 +6,7 @@ import { resolveDataPath } from './data-dir';
 import { isRecord, readChoice, readSqliteRow, readSqliteNumber, readNullableSqliteNumber, readSqliteText, readNullableSqliteText } from './sqlite-values';
 import type { FactorWeightDelta, OpfDiagnostics, OpfFactorVector, WorldTransitionRecord } from '../ai/jepa-world-model';
 import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { openDatabase } from '../persistence/sqlite/datastore';
 
 interface TransitionRow {
   id: string;
@@ -145,8 +146,7 @@ export class RsiLedger {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
-    this.db = new Database(dbPath);
-    this.db.run('PRAGMA journal_mode = WAL');
+    this.db = openDatabase(dbPath);
     migrateOwnedDatabase(this.db, 'rsi', [{ version: 1, name: 'baseline', up: (db) => {
       db.run(`
         CREATE TABLE IF NOT EXISTS rsi_transitions (
