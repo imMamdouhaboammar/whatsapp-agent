@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.2](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.1...v1.9.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent:** base CEO escalations on the follow-up record and check in privately first ([#368](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/368)) ([ec68ca6](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/ec68ca626f10b292547c133356c7cac7135868f0))
+* **agent:** start executive follow-ups once an approval-mode command is sent ([#367](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/367)) ([856d812](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/856d812ae47cd1271cf1c09ef3ddd91d663dfb48))
+
 ## [1.9.1](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.9.0...v1.9.1) (2026-12-12)
 
 
