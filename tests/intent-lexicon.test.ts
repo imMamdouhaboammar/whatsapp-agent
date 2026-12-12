@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'bun:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  DIALECT_PACKS,
+  INTENT_CUES,
+  INTENT_THRESHOLDS,
+  classifyIntent,
+  extractIntentEvidence,
+  normalizeIntentText,
+  scoreIntent,
+  type IntentCue
+} from '../src/sales/lexicon';
+import {
+  HOLDOUT_MACRO_F1_FLOOR,
+  MACRO_F1_FLOOR,
+  calibrate,
+  evaluateDialect,
+  parseFixture,
+  type LabeledUtterance
+} from '../src/sales/lexicon/calibration';
+
+const FIXTURES = join(import.meta.dir, 'fixtures', 'intent-dialect');
+
+function load(dir: string): Record<string, LabeledUtterance[]> {
+  const sets: Record<string, LabeledUtterance[]> = {};
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.jsonl'))) {
+    sets[file.replace(/\.jsonl$/, '')] = parseFixture(readFileSync(join(dir, file), 'utf8'), file);
+  }
+  return sets;
+}
+
+function cues(text: string): IntentCue[] {
+  return extractIntentEvidence(text).map((entry) => entry.cue);
+}
+
+/** A phrase as a customer would type it: markers removed. */
+function sample(phrase: string): string {
+  return phrase.split(' ').map((token) => token.replace(/^=/, '').replace(/\*$/, '')).join(' ');
+}
+
+describe('intent lexicon: text normalization', () => {
+  it.each([
+    ['تمااااام', 'تمام'],
+    ['أريد', 'اريد'],
+    ['إلغاء', 'الغاء'],
+    ['مكتبة', 'مكتبه'],
+    ['عليه ضمان؟', 'عليه ضمان ?'],
+    ["I don't want", 'i dont want'],
+    ['حـــلو', 'حلو'],
+    ['شُكْراً', 'شكرا']
+  ])('%s -> %s', (input, expected) => {
+    expect(normalizeIntentText(input)).toBe(expected);
+  });
+});
+
+describe('intent lexicon: every pack phrase is reachable', () => {
+  for (const pack of DIALECT_PACKS) {
+    it(`${pack.dialect}: each phrase yields its own cue`, () => {
+      const lead = pack.dialect === 'en' ? 'how much ' : 'بكام ';
+      const unreachable: string[] = [];
+      for (const cue of INTENT_CUES) {
+        for (const phrase of pack.phrases[cue] ?? []) {
+          const text = cue === 'urgency' ? `${lead}${sample(phrase)}` : cue === 'assurance' ? `${sample(phrase)}?` : sample(phrase);
+          if (!cues(text).includes(cue)) unreachable.push(`${cue}: ${phrase}`);
+        }
+      }
+      expect(unreachable).toEqual([]);
+    });
+  }
+});
+
+describe('intent lexicon: context decides polarity', () => {
+  it.each([
+    ['مش عايز اطلب', 'eg'],
+    ['ما ابي اطلب', 'gulf'],
+    ['لا اريد الشراء', 'msa'],
+    ["I don't want to order", 'en']
+  ])('a negated order (%s) is a withdrawal', (text) => {
+    expect(cues(text)).toContain('soft_exit');
+    expect(cues(text)).not.toContain('purchase_intent');
+  });
+
+  it('keeps "ما" as "before" or "what" when it is not a negation', () => {
+    expect(cues('عايز اتأكد قبل ما اطلب')).toContain('purchase_intent');
+    expect(cues('ما رقم الحساب للتحويل؟')).toContain('purchase_intent');
+  });
+
+  it('drops a complaint or price objection that is negated', () => {
+    expect(cues('السعر مش غالي')).not.toContain('price_objection');
+    expect(cues('مش متوفر معايا')).not.toContain('evaluation');
+  });
+
+  it('reads warranty as evaluation only in a question without a complaint', () => {
+    expect(cues('عليه ضمان؟')).toContain('assurance');
+    expect(cues('does it have a warranty?')).toContain('assurance');
+    expect(cues('عايز ضمان')).not.toContain('assurance');
+    expect(cues('الضمان ده نصب؟')).not.toContain('assurance');
+    expect(cues('الضمان ده نصب؟')).toContain('trust_concern');
+  });
+
+  it('counts urgency only next to a buying cue', () => {
+    expect(extractIntentEvidence('الجو حر اوي النهارده')).toEqual([]);
+    expect(extractIntentEvidence('so hot today')).toEqual([]);
+    expect(cues('بكام؟ محتاجه النهارده')).toContain('urgency');
+  });
+
+  it('takes the article and attached particles on Arabic words', () => {
+    expect(cues('ممكن اعرف الاسعار؟')).toContain('price_inquiry');
+    expect(cues('بالسعر ده؟')).toContain('price_inquiry');
+    expect(cues('فين التوصيل؟')).toContain('evaluation');
+  });
+
+  it('keeps exact words out of other meanings', () => {
+    expect(cues('تمام يا الغالي')).toEqual([]);
+    expect(cues('السعر غالي')).toContain('price_objection');
+  });
+
+  it('names the dialect of the most specific phrase', () => {
+    const entry = extractIntentEvidence('بشوف وارد لك').find((item) => item.cue === 'deferral');
+    expect(entry?.dialect).toBe('gulf');
+  });
+
+  it('signs evidence both ways for one cue', () => {
+    const evidence = extractIntentEvidence('لا شكرا');
+    expect(evidence).toContainEqual(expect.objectContaining({ cue: 'soft_exit', label: 'churn', sign: 1 }));
+    expect(evidence).toContainEqual(expect.objectContaining({ cue: 'soft_exit', label: 'buy', sign: -1 }));
+  });
+});
+
+describe('intent lexicon: classification and calibration', () => {
+  it('labels a message from its summed evidence', () => {
+    expect(classifyIntent(scoreIntent('بكام الشحن؟ عايز اطلب'))).toBe('buy');
+    expect(classifyIntent(scoreIntent('غالي اوي، هفكر'))).toBe('churn');
+    expect(classifyIntent(scoreIntent('صباح الخير'))).toBe('neutral');
+    expect(classifyIntent({ buy: 0.2, churn: 0.2 }, { buy: 0.1, churn: 0.1 })).toBe('buy');
+  });
+
+  it('stores the thresholds that calibration picks from the fixtures', () => {
+    expect(calibrate(load(FIXTURES)).thresholds).toEqual({ ...INTENT_THRESHOLDS });
+  });
+
+  it('keeps every dialect at or above the macro F1 floors', () => {
+    for (const [dialect, rows] of Object.entries(load(FIXTURES))) {
+      expect(rows.length, dialect).toBeGreaterThanOrEqual(150);
+      expect(evaluateDialect(rows, INTENT_THRESHOLDS).macroF1, dialect).toBeGreaterThanOrEqual(MACRO_F1_FLOOR);
+    }
+    const holdout = load(join(FIXTURES, 'holdout'));
+    expect(Object.keys(holdout).toSorted()).toEqual(['eg', 'en', 'gulf', 'msa']);
+    for (const [dialect, rows] of Object.entries(holdout)) {
+      expect(evaluateDialect(rows, INTENT_THRESHOLDS).macroF1, dialect).toBeGreaterThanOrEqual(HOLDOUT_MACRO_F1_FLOOR);
+    }
+  });
+
+  it('rejects a fixture line without a known label', () => {
+    expect(() => parseFixture('{"text":"hi","label":"maybe"}', 'bad.jsonl')).toThrow('bad.jsonl:1');
+  });
+});
