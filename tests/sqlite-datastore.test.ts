@@ -67,18 +67,21 @@ describe('openDatabase (#247)', () => {
 });
 
 describe('every store opens through the datastore (#247)', () => {
-  it('no source file outside the datastore calls new Database(', () => {
-    const root = join(import.meta.dir, '..', 'src');
+  it('no source or script file outside the datastore opens a connection itself', () => {
+    const root = join(import.meta.dir, '..');
+    // A value import of bun:sqlite's Database (aliased or not) is what lets a file open a connection.
+    const OPENS = /new\s+Database\s*\(|import\s*\{[^}]*\bDatabase\s+as\b[^}]*\}\s*from\s*'bun:sqlite'|import\s*\{(?![^}]*\btype\s+Database\b)[^}]*\bDatabase\b[^}]*\}\s*from\s*'bun:sqlite'/;
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const path = join(dir, name);
         if (statSync(path).isDirectory()) walk(path);
-        else if (path.endsWith('.ts') && /new Database\(/.test(readFileSync(path, 'utf8'))) offenders.push(relative(root, path));
+        else if (path.endsWith('.ts') && OPENS.test(readFileSync(path, 'utf8'))) offenders.push(relative(root, path));
       }
     };
-    walk(root);
-    expect(offenders.filter((file) => file !== join('persistence', 'sqlite', 'datastore.ts'))).toEqual([]);
+    walk(join(root, 'src'));
+    walk(join(root, 'scripts'));
+    expect(offenders.filter((file) => file !== join('src', 'persistence', 'sqlite', 'datastore.ts'))).toEqual([]);
   });
 
   // These four set no busy timeout of their own before #247.
@@ -89,9 +92,13 @@ describe('every store opens through the datastore (#247)', () => {
     ['rsi-ledger.sqlite', (dbPath) => new RsiLedger({ dbPath })],
   ];
   for (const [file, open] of STORES) {
-    it(`${file} is in WAL mode`, () => {
+    it(`${file} is in WAL mode and waits 5 s for a busy file`, () => {
       const path = join(home(), file);
-      open(path).close();
+      const store = open(path);
+      const connection: unknown = Reflect.get(store, 'db');
+      expect(connection).toBeInstanceOf(Database);
+      if (connection instanceof Database) expect(pragma(connection, 'busy_timeout')).toBe(5000);
+      store.close();
       const check = new Database(path, { readonly: true });
       expect(pragma(check, 'journal_mode')).toBe('wal');
       check.close();

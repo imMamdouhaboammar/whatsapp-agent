@@ -15,23 +15,13 @@ export interface OpenDatabaseOptions {
 }
 
 export function openDatabase(path: string, options: OpenDatabaseOptions = {}): Database {
-  const db = new Database(path, { create: options.create ?? true });
-  try {
-    db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    db.run('PRAGMA journal_mode = WAL');
-    if (options.foreignKeys) db.run('PRAGMA foreign_keys = ON');
-    return db;
-  } catch (error) {
-    db.close();
-    throw error;
-  }
+  return withSettings(new Database(path, { create: options.create ?? true }),
+    `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`, 'PRAGMA journal_mode = WAL', ...(options.foreignKeys ? ['PRAGMA foreign_keys = ON'] : []));
 }
 
 /** A file to read and never write, such as an import source. */
 export function openReadOnlyDatabase(path: string): Database {
-  const db = new Database(path, { readonly: true });
-  db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  return db;
+  return withSettings(new Database(path, { readonly: true }), `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 }
 
 /**
@@ -49,7 +39,16 @@ export function openImmutableDatabase(path: string): Database {
  * transaction keeps every other connection out.
  */
 export function openLockDatabase(path: string): Database {
-  const db = new Database(path);
-  db.run('PRAGMA busy_timeout = 0');
-  return db;
+  return withSettings(new Database(path), 'PRAGMA busy_timeout = 0');
+}
+
+/** Applies the settings, closing the connection if any of them fails. */
+function withSettings(db: Database, ...statements: string[]): Database {
+  try {
+    for (const statement of statements) db.run(statement);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }

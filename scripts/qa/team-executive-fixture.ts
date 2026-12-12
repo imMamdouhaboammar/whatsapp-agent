@@ -1,6 +1,6 @@
 // Isolated browser QA only: no real account, model or messaging transport.
 import { serveStatic } from 'hono/bun';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { TeamApprovalStore } from '../../src/agent/team-coordinator/approval-store';
 import { TeamPolicyStore } from '../../src/agent/team-coordinator/policy-store';
 import type {TeamPolicyRuntime} from '../../src/agent/team-coordinator/policy';
@@ -18,6 +18,7 @@ import { ModeratorAgent } from '../../src/ai/moderator-agent';
 import { MemoryStore } from '../../src/domain/memory-store';
 import { createApiServer } from '../../src/server/api';
 import { SSEBroadcaster } from '../../src/server/sse';
+import { openDatabase } from '../../src/persistence/sqlite/datastore';
 const memoryStore = new MemoryStore({dataDir:':memory:'});
 const ceoSettings = new CeoExecutiveSettingsStore(':memory:');
 ceoSettings.updateSettings({ceoPhone:'+12025550100'});
@@ -33,7 +34,7 @@ if(process.argv.includes('--many')){
   }
 }
 const projectMode=process.argv.includes('--project');
-const db=new Database(':memory:');
+const db=openDatabase(':memory:');
 db.exec('PRAGMA foreign_keys = ON');
 const owner={workspaceId:crypto.randomUUID(),actorId:crypto.randomUUID()};
 const scope={workspaceId:owner.workspaceId,projectId:crypto.randomUUID(),objectiveId:crypto.randomUUID()};

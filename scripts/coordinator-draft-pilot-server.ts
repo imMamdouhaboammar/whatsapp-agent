@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import { TeamDraftWorkflow } from '../src/agent/team-coordinator/draft-workflow';
 import { ObjectiveDraftPlanner, type TrustedObjectiveDraftContext } from '../src/agent/team-coordinator/planner';
@@ -7,6 +6,7 @@ import { registerDashboardAuth } from '../src/server/dashboard-auth';
 import { registerTeamCoordinatorContextRoutes } from '../src/server/team-coordinator-context-routes';
 import { registerTeamCoordinatorDraftProposeRoutes } from '../src/server/team-coordinator-draft-propose-routes';
 import { registerTeamCoordinatorProjectRoutes } from '../src/server/team-coordinator-project-routes';
+import { openDatabase } from '../src/persistence/sqlite/datastore';
 
 const LOOPBACK = '127.0.0.1';
 const LOCAL_HOST = /^(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?$/i;
@@ -24,7 +24,7 @@ export function createCoordinatorDraftPilotApp(token: string) {
     project,
     allowedPeople: Object.freeze([]),
   } satisfies TrustedObjectiveDraftContext);
-  const db = new Database(':memory:');
+  const db = openDatabase(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   new TeamCoordinatorRepository(db).createProject(owner.workspaceId, project.id);
 
