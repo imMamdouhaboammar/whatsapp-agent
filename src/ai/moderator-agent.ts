@@ -782,12 +782,12 @@ ${message.text || message.transcription || `[${message.type}]`}
       finalAction = 'draft';
       parsedDecision.reasoning = `${parsedDecision.reasoning} [Group guard: ${groupIntervention} is held for the owner]`.trim();
     }
-    // #320: a price, a discount or a promise that nothing in this turn backs up waits for the owner.
+    // #320: a price, a discount or a promise waits for the owner until owner-approved values exist.
     // A code check with no model call, on the model's own words (the disclosure line is added below);
     // it only ever lowers a send to a draft.
     const unbacked = parsedDecision.replyText ? unbackedCommercialClaims(parsedDecision.replyText) : [];
     if (unbacked.length > 0 && finalAction !== 'human' && finalAction !== 'ignore') {
-      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} not backed by anything in this turn]`.trim();
+      parsedDecision.reasoning = `${parsedDecision.reasoning} [Claim gate: ${unbacked.join(', ')} held for the owner to confirm]`.trim();
       if (sendsText(finalAction)) finalAction = 'draft';
     }
     parsedDecision.action = finalAction;
@@ -803,7 +803,8 @@ ${message.text || message.transcription || `[${message.type}]`}
     // handed off or ignored (prompt injection, low confidence, spam).
     // A flagged group turn saves nothing about the group, where later replies could repeat it.
     if (!options.dryRun && finalAction !== 'human' && finalAction !== 'ignore' && !groupIntervention) {
-      await this.persistDossierExtracts(message, parsedDecision);
+      // A held reply's promises were never made, so only the customer's facts and stage are saved.
+      await this.persistDossierExtracts(message, unbacked.length > 0 ? { ...parsedDecision, extractedCommitments: [] } : parsedDecision);
     }
 
     if (this.worldModel) {

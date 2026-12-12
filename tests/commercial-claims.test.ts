@@ -44,6 +44,13 @@ describe('extractCommercialClaims (#318)', () => {
     ['we give 20 percent off today', ['percent:20']],
     ['20 per cent off', ['percent:20']],
     ['the table is for 2 people', []],
+    ['You can get it for 450.', ['amount:450']],
+    ['The price is only 5000', ['amount:5000']],
+    ['Delivery costs just 50', ['amount:50']],
+    ['It’ll be 500', ['amount:500']],
+    ['Get 20 off your order', ['amount:20']],
+    ['Your order will be ready in 2 days', []],
+    ['هتبقى جاهزة بعد 3 أيام', []],
     ['ميزانيتك 4500 تكفي', ['amount:4500']],
   ];
   for (const [text, expected] of cases) {

@@ -13,19 +13,19 @@ afterEach(() => {
   for (const memory of memories.splice(0)) memory.close();
 });
 
-async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة', options: { mode?: 'autopilot' | 'copilot'; action?: string } = {}) {
+async function runTurn(replyText: string, inbound = 'عايز أعرف تفاصيل الباقة', options: { mode?: 'autopilot' | 'copilot'; action?: string; extracts?: Record<string, unknown> } = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const gemini: Pick<GeminiClient, 'generateContent'> = {
     generateContent: async () => ({
-      text: JSON.stringify({ action: options.action ?? 'reply', intent: 'general_faq', replyText, reasoning: 'answer', confidence: 0.95 }),
+      text: JSON.stringify({ action: options.action ?? 'reply', intent: 'general_faq', replyText, reasoning: 'answer', confidence: 0.95, ...options.extracts }),
     }),
   };
   const moderator = new ModeratorAgent(gemini, memory);
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: inbound, timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);
   memory.setChatMode(CHAT, options.mode ?? 'autopilot');
-  return moderator.processInboundMessage(message);
+  return { ...(await moderator.processInboundMessage(message)), dossier: () => memory.getDossier(CHAT) };
 }
 
 describe('commercial-claim gate on moderator replies (#320)', () => {
@@ -35,6 +35,15 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     expect(result.shouldSendImmediately).toBe(false);
     expect(result.decision.reasoning).toContain('[Claim gate: 30%');
     expect(result.draftCreated?.proposedReply).toContain('30%');
+  });
+
+  it('keeps the customer\'s facts but not the promises of a held reply', async () => {
+    const result = await runTurn('التوصيل مجاني', 'التوصيل بكام؟ أنا في المعادي', {
+      extracts: { extractedFacts: ['ساكن في المعادي'], extractedCommitments: ['وعدته بتوصيل مجاني'] },
+    });
+    expect(result.decision.action).toBe('draft');
+    expect(result.dossier()?.facts).toContain('ساكن في المعادي');
+    expect(result.dossier()?.commitments ?? []).not.toContain('وعدته بتوصيل مجاني');
   });
 
   it('holds a price and a free-delivery promise', async () => {
@@ -48,6 +57,12 @@ describe('commercial-claim gate on moderator replies (#320)', () => {
     const result = await runTurn('تمام، ميزانية 5000 جنيه تكفي الباقة الأساسية', 'ميزانيتي 5000');
     expect(result.decision.action).toBe('draft');
     expect(result.decision.reasoning).toContain('5000 جنيه');
+  });
+
+  it('holds a price written in words, which has no digits to read', async () => {
+    for (const reply of ['الباقة بألفين جنيه', 'التوصيل بخمسين ريال']) {
+      expect((await runTurn(reply)).decision.action).toBe('draft');
+    }
   });
 
   it('sends a reply whose only percentage is "100%" used as "fully"', async () => {
@@ -204,6 +219,15 @@ describe('extractCommitments (#320)', () => {
     ['Order now and you\'ll have it today', ['same_day']],
     ['it will reach you today', ['same_day']],
     ['we\'ll dispatch it today', ['same_day']],
+    ['لا لا مجاني', ['free']],
+    ['no no, it\'s guaranteed', ['guarantee']],
+    ['Sorry, no free shipping', []],
+    ['Delivery is on us', ['free']],
+    ['it comes free with the plan', ['free']],
+    ['you get it free', ['free']],
+    ['zero delivery fees', ['free']],
+    ['The delivery fee is waived', ['free']],
+    ['We won\'t charge you for delivery', ['free']],
   ];
   for (const [text, expected] of cases) {
     it(`reads "${text}"`, () => {
