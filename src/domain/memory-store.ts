@@ -369,9 +369,11 @@ export class MemoryStore {
     scopeId: string,
     query: string,
     depth = 2,
-    limit = 30
+    limit = 30,
+    asOf?: number,
+    knownAt?: number
   ): GraphNeighborhood {
-    return this.sqlite.getEnterpriseMemoryStore().getEntityNeighbors(brandId, scopeId, query, depth, limit);
+    return this.sqlite.getEnterpriseMemoryStore().getEntityNeighbors(brandId, scopeId, query, depth, limit, asOf, knownAt);
   }
 
   getAspectMemoryStore() {
@@ -503,7 +505,7 @@ export class MemoryStore {
 /**
  * Kumo-inspired Point-in-Time Memory View.
  * Enforces strict temporal isolation so replay/simulation never sees messages,
- * folds, dossiers, or contact memories created after `asOfTimestamp`.
+ * folds, dossiers, contact memories, or graph versions recorded after `asOfTimestamp`.
  */
 export function createPointInTimeMemoryView(memory: MemoryStore, asOfTimestamp: number): MemoryStore {
   if (!Number.isFinite(asOfTimestamp)) {
@@ -524,6 +526,18 @@ export function createPointInTimeMemoryView(memory: MemoryStore, asOfTimestamp: 
           return (chatId: string) => target.getDossier(chatId, asOfTimestamp);
         case 'getContactMemories':
           return (brandId: string, jid: string) => target.getContactMemories(brandId, jid, asOfTimestamp);
+        case 'getMemoryGraphNeighbors':
+          return (brandId: string, scopeId: string, query: string, depth = 2, limit = 30, asOf?: number, knownAt?: number) => {
+            if (asOf !== undefined && !Number.isFinite(asOf)) {
+              throw new Error('Invalid asOf timestamp');
+            }
+            if (knownAt !== undefined && !Number.isFinite(knownAt)) {
+              throw new Error('Invalid knownAt timestamp');
+            }
+            const effectiveAsOf = asOf !== undefined ? Math.min(asOf, asOfTimestamp) : asOfTimestamp;
+            const effectiveKnownAt = knownAt !== undefined ? Math.min(knownAt, asOfTimestamp) : asOfTimestamp;
+            return target.getMemoryGraphNeighbors(brandId, scopeId, query, depth, limit, effectiveAsOf, effectiveKnownAt);
+          };
         default: {
           const value = Reflect.get(target, prop, receiver);
           return typeof value === 'function' ? value.bind(target) : value;

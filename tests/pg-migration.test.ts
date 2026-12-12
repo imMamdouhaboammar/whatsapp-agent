@@ -66,12 +66,15 @@ describe('PostgreSQL migration contract', () => {
       // Current SQLite also creates S01, WA-005, learning, WCF, broadcast, and enterprise memory tables, all deliberately
       // excluded from this legacy fixture so the fingerprint assertion stays valid.
       const historical = new Database(join(data, 'fable_whatsapp.db'));
+      historical.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+      historical.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
       for (const name of [
         'send_intent_events', 'send_attempts', 'send_intents',
         'inbound_jobs', 'inbound_job_events',
         'learning_states', 'learning_reflections',
         'conversation_fold_messages', 'conversation_fold_sources', 'conversation_folds',
         'broadcast_campaigns', 'broadcast_opt_outs', 'broadcast_recipients',
+        'memory_graph_versions', 'memory_exclusive_relations',
         'memory_relationships', 'memory_entities', 'enterprise_memories',
         'kg_edges', 'kg_entities', 'entity_aspects',
         'predictive_scores', 'chat_pre_resolved_context',
@@ -136,6 +139,36 @@ describe('PostgreSQL migration contract', () => {
       expect(postgresTouched).toBe(false);
       expect(() => inspectSqliteSources({ dataDir: root, legacyBrand: 'brand-a' }))
         .toThrow(/unaccounted|send_intents/i);
+    });
+  });
+
+  test.each(['memory_graph_versions', 'memory_exclusive_relations'])('rejects unsupported durable graph table %s before any PostgreSQL writes', async (table) => {
+    await asyncFixture(async root => {
+      const path = join(root, 'fable_whatsapp.db');
+      const store = new SqliteStore({ dbPath: path });
+      store.close();
+      const db = new Database(path);
+      try {
+        // Keep the exact legacy importer schema plus the one unsupported graph table.
+        db.run('DROP TRIGGER IF EXISTS memory_entity_history_delete');
+        db.run('DROP TRIGGER IF EXISTS memory_relationship_history_delete');
+        const supported = new Set(SQLITE_TABLES.filter(spec => spec.databaseFile === 'fable_whatsapp.db').map(spec => spec.table));
+        const tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
+        for (const raw of tables) {
+          const name = readSqlRow(raw).name;
+          if (typeof name === 'string' && name !== table && !supported.has(name)) {
+            if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error('Unexpected fixture table name');
+            db.run(`DROP TABLE IF EXISTS ${name}`);
+          }
+        }
+        expect(db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)).toEqual({ name: table });
+      } finally { db.close(); }
+      let postgresTouched = false;
+      await expectRejection(importSqliteToPostgres({
+        dataDir: root, legacyBrand: 'brand-a', apply: true,
+        client: { begin: async () => { postgresTouched = true; throw new Error('PG should remain untouched'); } }
+      }), new RegExp('Unaccounted SQLite tables.*' + table));
+      expect(postgresTouched).toBe(false);
     });
   });
 

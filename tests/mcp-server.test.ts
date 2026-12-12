@@ -68,6 +68,33 @@ describe('WhatsApp MCP Server', () => {
     }
   });
 
+  it('forwards a finite asOf timestamp to the memory graph over MCP', async () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    const em = memory.getEnterpriseMemoryStore();
+    const scopeId = 'graph-test';
+    const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+    const target = em.upsertEntity({ scopeId, name: 'Later', now: 300 });
+    em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 300 });
+    const server = createWhatsAppMcpServer({
+      memoryStore: memory,
+      moderatorAgent: new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory),
+      whatsappClient: new WhatsAppSocketClient()
+    });
+    const client = await connectClient(server);
+    try {
+      const result: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 200 }));
+      expect(result).toMatchObject({ relationships: [] });
+      const effective: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 400 }));
+      expect(effective).toMatchObject({ relationships: [expect.objectContaining({ targetEntityId: target.id })] });
+      const previous: unknown = JSON.parse(await callTool(client, 'whatsapp_get_memory_graph', { scopeId, query: 'Person', asOf: 400, knownAt: 0 }));
+      expect(previous).toMatchObject({ relationships: [] });
+      const invalidKnownAt: unknown = await client.callTool({ name: 'whatsapp_get_memory_graph', arguments: { scopeId, query: 'Person', knownAt: '200' } }).then(() => undefined, (error: unknown) => error);
+      expect(invalidKnownAt).toMatchObject({ message: expect.stringContaining('knownAt') });
+      const invalid: unknown = await client.callTool({ name: 'whatsapp_get_memory_graph', arguments: { scopeId, query: 'Person', asOf: '200' } }).then(() => undefined, (error: unknown) => error);
+      expect(invalid).toMatchObject({ message: expect.stringContaining('asOf') });
+    } finally { await client.close(); await server.close(); memory.close(); }
+  });
+
   it('registers all 7 essential whatsapp agent tools', async () => {
     const memory = new MemoryStore({ dataDir: './data/test-mcp-1' });
     const agent = new ModeratorAgent({ generateContent: async () => ({ text: '{}' }) }, memory);

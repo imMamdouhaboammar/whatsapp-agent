@@ -59,6 +59,31 @@ test('S02 dashboard mutations accept their actual same-origin host and port', as
   expect(disconnects).toBe(1);
 });
 
+test('memory graph HTTP accepts a finite asOf and rejects malformed values', async () => {
+  const deps = createTestDeps();
+  const em = deps.memoryStore.getEnterpriseMemoryStore();
+  const scopeId = '201000000001@s.whatsapp.net';
+  const source = em.upsertEntity({ scopeId, name: 'Person', now: 100 });
+  const target = em.upsertEntity({ scopeId, name: 'Later', now: 300 });
+  em.addRelationship({ scopeId, sourceEntityId: source.id, targetEntityId: target.id, relation: 'works_at', validFrom: 300 });
+  const app = createApiServer(deps);
+  const base = '/api/chats/' + encodeURIComponent(scopeId) + '/memory-graph?query=Person';
+  const response = await app.request(base + '&asOf=200');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ graph: { relationships: [] } });
+  const effective = await app.request(base + '&asOf=400');
+  expect(await effective.json()).toMatchObject({ graph: { relationships: [expect.objectContaining({ targetEntityId: target.id })] } });
+  const previouslyKnown = await app.request(base + '&asOf=400&knownAt=0');
+  expect(previouslyKnown.status).toBe(200);
+  expect(await previouslyKnown.json()).toMatchObject({ graph: { relationships: [] } });
+  for (const bad of ['', 'NaN', 'Infinity', 'abc', '%20']) {
+    expect((await app.request(base + '&knownAt=' + bad)).status).toBe(400);
+  }
+  for (const bad of ['', 'NaN', 'Infinity', 'abc', '%20']) {
+    expect((await app.request(base + '&asOf=' + bad)).status).toBe(400);
+  }
+});
+
 test('GET /api/funnel/methods does not leak target credentials', async () => {
   const { FableFunnelEngine } = await import('../src/funnel/engine');
   const { FunnelRegistry } = await import('../src/funnel/registry');
