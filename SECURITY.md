@@ -113,7 +113,8 @@ WhatsApp Agent is designed primarily for self-hosted use
 Operators should:
 
 - Keep the dashboard bound to `127.0.0.1` unless remote access is required
-- Configure a strong, randomly generated `AGENT_DASHBOARD_TOKEN` before exposing the dashboard beyond localhost
+- Configure a strong, randomly generated `AGENT_DASHBOARD_TOKEN` (at least 24 characters for non-loopback binds; prefer 32 random bytes encoded as base64url) before exposing the dashboard beyond localhost
+- Apply login throttling at trusted reverse proxies as well. Application throttling uses the direct peer address, so clients sharing a proxy also share an attempt budget
 - Set `AGENT_CAPABILITIES_OWNER_TOKEN` to protect owner-level capability endpoints
 - Use HTTPS and explicitly configure allowed origins for remote dashboard access
 - Protect WhatsApp session credentials, local databases, backups, and environment files
