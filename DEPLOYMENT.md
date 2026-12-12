@@ -47,6 +47,21 @@ stock image, and voice notes (which use Google Cloud TTS) need Vertex credential
 - `DATABASE_URL` switches persistence from local SQLite WAL to PostgreSQL;
   see `docs/POSTGRES_MIGRATION.md`.
 
+## Optional system dependencies
+
+Some features shell out to system binaries. The stock image installs the ones
+that work without extra credentials; the rest are listed so a self-hosted build
+can add them deliberately.
+
+| Binary | Feature | In the stock image | Without it |
+|---|---|---|---|
+| `cwebp` (Debian `webp`) | Sticker Studio (`POST /api/media/sticker`, `POST /api/chats/:chatId/stickers`) | Yes | Sticker endpoints answer `503 cwebp utility is not installed on this server` |
+| `ffmpeg` | Voice-note replies (WAV to OGG Opus) | No | Voice synthesis fails; it also needs Google Cloud credentials from `gcloud`, which the stock image does not include |
+| `gcloud` | `GEMINI_PROVIDER=vertex` or `auto` credential lookup | No | Use `GEMINI_PROVIDER=api_key` with `GEMINI_API_KEY` (the image default) |
+
+To add a missing tool, extend the runner stage with
+`apt-get install -y --no-install-recommends <package>` before `USER bun`.
+
 ## RepoCloud / One-Click Docker Deployment
 
 Deploy directly from the prebuilt GHCR image (`ghcr.io/immamdouhaboammar/whatsapp-agent:latest`) or via `docker-compose.yml`:
