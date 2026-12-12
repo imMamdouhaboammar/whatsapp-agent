@@ -772,8 +772,8 @@ ${message.text || message.transcription || `[${message.type}]`}
     const finalAction: AutonomyAction = evalResult.action;
     parsedDecision.action = finalAction;
 
-    // The disclosure goes on every text the contact may read, including a handoff the policy kept as a draft.
-    if (parsedDecision.replyText && (sendsText(finalAction) || finalAction === 'draft')) {
+    // The disclosure goes on every text the contact may read: a reply, any draft, and every copilot draft.
+    if (parsedDecision.replyText && (sendsText(finalAction) || finalAction === 'draft' || agentMode === 'copilot')) {
       parsedDecision.replyText = withDisclosure(parsedDecision.replyText, disclosure, this.persona, {
         firstReplyInChat: !history.some((entry) => entry.isFromMe)
       });

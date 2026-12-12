@@ -15,12 +15,12 @@ afterEach(() => {
   for (const memory of memories.splice(0)) memory.close();
 });
 
-async function runTurn(replyText: string, action = 'reply', defaultAction: PolicyConfig['defaultAction'] = 'reply') {
+async function runTurn(replyText: string, action = 'reply', defaultAction: PolicyConfig['defaultAction'] = 'reply', options: { mode?: 'autopilot' | 'copilot'; confidence?: number } = {}) {
   const memory = new MemoryStore({ dbPath: ':memory:' });
   memories.push(memory);
   const gemini: Pick<GeminiClient, 'generateContent'> = {
     generateContent: async () => ({
-      text: JSON.stringify({ action, intent: 'other', replyText, reasoning: 'answer', confidence: 0.95 }),
+      text: JSON.stringify({ action, intent: 'other', replyText, reasoning: 'answer', confidence: options.confidence ?? 0.95 }),
     }),
   };
   const moderator = new ModeratorAgent(gemini, memory, {
@@ -29,7 +29,7 @@ async function runTurn(replyText: string, action = 'reply', defaultAction: Polic
   });
   const message = { id: `m-${crypto.randomUUID()}`, chatId: CHAT, sender: CHAT, text: 'مين معايا؟', timestamp: Date.now(), isFromMe: false, isGroup: false, type: 'text' as const };
   memory.addMessage(message);
-  memory.setChatMode(CHAT, 'autopilot');
+  memory.setChatMode(CHAT, options.mode ?? 'autopilot');
   return moderator.processInboundMessage(message);
 }
 
@@ -66,6 +66,12 @@ describe('a saved default of reply keeps guardrail drafts', () => {
     const result = await runTurn('', 'ignore');
     expect(result.decision.action).toBe('ignore');
     expect(result.draftCreated).toBeUndefined();
+  });
+
+  it('adds the disclosure to a copilot draft the policy handed off for low confidence', async () => {
+    const result = await runTurn('أهلاً، أقدر أساعدك في إيه؟', 'reply', 'reply', { mode: 'copilot', confidence: 0.3 });
+    expect(result.decision.action).toBe('human');
+    expect(result.draftCreated?.proposedReply).toContain(DISCLOSURE_TEXT);
   });
 
   it('still sends an ordinary reply under that default', async () => {
