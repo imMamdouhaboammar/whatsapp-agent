@@ -2,6 +2,7 @@ import { isRecord } from './sqlite-values';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import { SendLedger } from './send-ledger';
 import { FoldRepository } from './fold-repository';
 import { EntityGraphStore } from './entity-graph';
@@ -233,18 +234,24 @@ export class SqliteStore {
     }
 
     this.db = new Database(this.dbPath);
-    this.init();
-    this.sendLedger = new SendLedger(this.db);
-    this.inboundJobLedger = new InboundJobLedger(this.db);
-    this.foldRepository = new FoldRepository(this.db);
-    this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
-    this.entityGraph = new EntityGraphStore(this.db);
-    this.predictiveScores = new PredictiveScoreStore(this.db);
-    this.mclBus = new MetadataChangeLogBus();
-    this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
-    this.experienceLedger = new ExperienceEvolutionLedger(this.db);
-    this.broadcastStore = new BroadcastStore(this.db, options.brandId);
-    this.crmStore = new CrmStore(this.db, options.brandId);
+    try {
+      this.init();
+      this.sendLedger = new SendLedger(this.db);
+      this.inboundJobLedger = new InboundJobLedger(this.db);
+      this.foldRepository = new FoldRepository(this.db);
+      this.enterpriseMemory = new EnterpriseMemoryStore(this.db);
+      this.entityGraph = new EntityGraphStore(this.db);
+      this.predictiveScores = new PredictiveScoreStore(this.db);
+      this.mclBus = new MetadataChangeLogBus();
+      this.aspectMemory = new AspectMemoryStore(this.db, { mclBus: this.mclBus });
+      this.experienceLedger = new ExperienceEvolutionLedger(this.db);
+      this.broadcastStore = new BroadcastStore(this.db, options.brandId);
+      this.crmStore = new CrmStore(this.db, options.brandId);
+    } catch (error) {
+      // A refused or failed schema upgrade must not keep the data file open.
+      this.db.close();
+      throw error;
+    }
 
     if (options.legacyDataDir) {
       this.importLegacyJson(options.legacyDataDir);
@@ -257,6 +264,11 @@ export class SqliteStore {
     this.db.run('PRAGMA busy_timeout = 5000;');
     this.db.run('PRAGMA temp_store = MEMORY;');
     this.db.run('PRAGMA cache_size = -16000;');
+    runMigrations(this.db, 'memory.core', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+  }
+
+  /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
+  private createBaselineSchema() {
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS chats (
@@ -271,11 +283,7 @@ export class SqliteStore {
         avatar_url TEXT
       );
     `);
-    try {
-      this.db.run(`ALTER TABLE chats ADD COLUMN group_policy TEXT;`);
-    } catch {
-      // Column already exists on upgraded databases.
-    }
+    addColumnIfMissing(this.db, 'chats', 'group_policy', 'group_policy TEXT');
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_chats_last_timestamp ON chats(last_timestamp DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_chats_last_timestamp_coalesce ON chats(COALESCE(last_timestamp, 0) DESC);`);
 
@@ -326,11 +334,7 @@ export class SqliteStore {
         tool_call TEXT
       );
     `);
-    try {
-      this.db.run(`ALTER TABLE drafts ADD COLUMN tool_call TEXT;`);
-    } catch {
-      // Column already exists on upgraded databases.
-    }
+    addColumnIfMissing(this.db, 'drafts', 'tool_call', 'tool_call TEXT');
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_pending ON drafts(status, created_at DESC);`);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_drafts_chat_status ON drafts(chat_id, status, created_at DESC);`);
 

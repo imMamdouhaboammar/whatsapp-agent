@@ -2,6 +2,7 @@ import { decodeStickerBase64 } from '../agent/media-bounds';
 import { isRecord } from './sqlite-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
+import { addColumnIfMissing, runMigrations } from '../persistence/sqlite/migrations';
 import type { RecipientBinding } from '../identity/contact-directory';
 import { isTeamSendProvenance, isTeamTextInput, teamApprovalDigest,
   type TeamDeliveryVerifier, type TeamSendProvenance } from '../agent/team-coordinator/delivery';
@@ -231,6 +232,11 @@ function isTemplateEligibility(value: unknown): value is SendTemplateEligibility
 
 export class SendLedger {
   constructor(private readonly db: Database) {
+    runMigrations(db, 'memory.send_ledger', [{ version: 1, name: 'baseline', up: () => this.createBaselineSchema() }]);
+  }
+
+  /** The schema as releases up to 1.9 created it; safe to run on any of their databases. */
+  private createBaselineSchema() {
     this.db.run(`
       CREATE TABLE IF NOT EXISTS send_intents (
         id TEXT PRIMARY KEY,
@@ -254,16 +260,9 @@ export class SendLedger {
         UNIQUE(source_kind, source_id, source_revision, action_kind)
       )
     `);
-    const columns = this.db.prepare('PRAGMA table_info(send_intents)').all().map(readRow);
-    if (!columns.some((column) => column.name === 'parent_intent_id')) {
-      this.db.run('ALTER TABLE send_intents ADD COLUMN parent_intent_id TEXT');
-    }
-    if (!columns.some((column) => column.name === 'batch_id')) {
-      this.db.run('ALTER TABLE send_intents ADD COLUMN batch_id TEXT');
-    }
-    if (!columns.some((column) => column.name === 'batch_ordinal')) {
-      this.db.run('ALTER TABLE send_intents ADD COLUMN batch_ordinal INTEGER');
-    }
+    addColumnIfMissing(this.db, 'send_intents', 'parent_intent_id', 'parent_intent_id TEXT');
+    addColumnIfMissing(this.db, 'send_intents', 'batch_id', 'batch_id TEXT');
+    addColumnIfMissing(this.db, 'send_intents', 'batch_ordinal', 'batch_ordinal INTEGER');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_send_intents_due ON send_intents(state, next_attempt_at)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_send_intents_batch ON send_intents(batch_id, batch_ordinal)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_send_intents_native ON send_intents(chat_id, native_message_id)');
