@@ -10,7 +10,7 @@ import { ProductionTeamCoordinatorHost } from './agent/team-coordinator/producti
 import type { ProductionHostState } from './server/team-coordinator-host-routes';
 import { ShadowMetaIngress, validateShadowMetaSetup, type ShadowMetaSetup } from './agent/team-coordinator/shadow-ingress';
 import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ceo-settings';
-import { CeoCommandHandler } from './agent/team-coordinator/executive/ceo-command-handler';
+import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
@@ -264,6 +264,13 @@ export async function createFableWhatsAppAgent(options: {
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
   });
+  try {
+    const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
+    if (retiredLeadDossiers > 0) logEvent('info', 'executive_lead_dossiers_retired', { count: retiredLeadDossiers });
+  } catch (err: unknown) {
+    // A best-effort cleanup never stops the agent from starting.
+    logEvent('warn', 'executive_lead_dossier_cleanup_failed', { error: describeError(err) });
+  }
 
   const coordinator = new AgentTurnCoordinator({
     moderator: moderatorAgent,

@@ -4,14 +4,14 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { AgentDraft, ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
-import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type FollowUpThreadState } from './ceo-settings';
+import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply } from './reply-classifier';
 import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
-  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getDossier' | 'saveDossier' | 'getChat' | 'saveChat'>;
+  memoryStore: Pick<MemoryStore, 'getMessages' | 'saveDraft' | 'getChat' | 'saveChat'>;
   geminiClient: Pick<GeminiClient, 'generateContent'>;
   /** #254: logicalId names the message, so a retry of the same reply is not sent twice. */
   sendDirectMessage: (chatId: string, text: string, logicalId: string) => Promise<void>;
@@ -48,6 +48,48 @@ function buildReplyDecision(replyText: string, intent = 'executive_command'): De
   };
 }
 
+/** A staff message is the executive module's: the customer lanes must not answer it. */
+function staffTurn(intent: 'executive_employee_reply' | 'executive_staff_message'): DecisionResult {
+  return {
+    decision: {
+      action: 'ignore',
+      intent,
+      reasoning: 'Team member chat handled by the executive module',
+      confidence: 1,
+      simulatedDelayMs: 0,
+    },
+    shouldSendImmediately: false,
+  };
+}
+
+const DELEGATION_NOTE = '[CEO Follow-up Task]';
+
+/**
+ * Older versions wrote a lead dossier, or a task note on an existing dossier, when the CEO
+ * delegated a task. The task lines are dropped; a dossier that held nothing else is archived.
+ * Returns how many changed; running it again changes nothing.
+ */
+export function retireDelegatedLeadDossiers(deps: {
+  store: Pick<CeoExecutiveSettingsStore, 'listFollowUpChatIds'>;
+  memoryStore: Pick<MemoryStore, 'getDossier' | 'saveDossier' | 'listDossiers'>;
+}): number {
+  // Approval-mode delegations wrote a dossier without a follow-up thread, so recent dossiers are scanned too.
+  const dossiers = new Map(deps.memoryStore.listDossiers().map((d) => [d.chatId, d]));
+  for (const chatId of deps.store.listFollowUpChatIds()) {
+    const dossier = dossiers.has(chatId) ? undefined : deps.memoryStore.getDossier(chatId);
+    if (dossier) dossiers.set(chatId, dossier);
+  }
+  let retired = 0;
+  for (const dossier of dossiers.values()) {
+    if (!dossier.notes?.includes(DELEGATION_NOTE)) continue;
+    const notes = dossier.notes.split('\n').filter((line) => !line.startsWith(DELEGATION_NOTE)).join('\n').trim();
+    const onlyDelegation = dossier.stage === 'lead' && !notes && !dossier.facts.length && !dossier.commitments.length;
+    deps.memoryStore.saveDossier({ ...dossier, stage: onlyDelegation ? 'archived' : dossier.stage, notes, updatedAt: Date.now() });
+    retired++;
+  }
+  return retired;
+}
+
 function parseJsonResponse(raw: string): ParsedCeoCommand | null {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -81,12 +123,14 @@ function mapDecisionChoice(text: string): 'A' | 'B' | null {
 export class CeoCommandHandler {
   constructor(private readonly deps: CeoCommandHandlerDeps) {}
 
+  /**
+   * Returns null only when the message is not the executive module's. Team members' chats
+   * always get a decision, so the customer lanes never answer staff.
+   */
   async tryHandle(message: ChatMessage): Promise<DecisionResult | null> {
-    if (message.isFromMe || (message.type !== 'text' && message.type !== 'audio') || !message.text.trim()) return null;
-    if (!this.deps.store.isVerifiedCeoSender(message.sender)) {
-      await this.handleEmployeeReply(message);
-      return null;
-    }
+    if (message.isFromMe) return null;
+    if (!this.deps.store.isVerifiedCeoSender(message.sender)) return this.handleStaffMessage(message);
+    if ((message.type !== 'text' && message.type !== 'audio') || !message.text.trim()) return null;
 
     const choice = mapDecisionChoice(message.text);
     if (choice) {
@@ -206,8 +250,10 @@ export class CeoCommandHandler {
     const taskSummary = parsed.taskSummary?.trim() || message.text.slice(0, 160);
     const settings = this.deps.store.getSettings();
 
-    const existingChat = this.deps.memoryStore.getChat(targetChatId);
-    if (!existingChat) {
+    // Executive messages go out as autopilot sends, which need an autopilot chat. The customer
+    // lanes stay out because tryHandle claims every message from an active follow-up. No lead
+    // dossier is written, and an existing customer chat stays as the owner set it.
+    if (!this.deps.memoryStore.getChat(targetChatId)) {
       this.deps.memoryStore.saveChat({
         id: targetChatId,
         name: resolvedName || `+${digits}`,
@@ -219,22 +265,6 @@ export class CeoCommandHandler {
         agentMode: 'autopilot',
       });
     }
-    const existingDossier = this.deps.memoryStore.getDossier(targetChatId);
-    const updatedNotes = [
-      existingDossier?.notes?.trim(),
-      `[CEO Follow-up Task]: ${taskSummary}`,
-    ].filter(Boolean).join('\n');
-    this.deps.memoryStore.saveDossier({
-      chatId: targetChatId,
-      name: existingDossier?.name || resolvedName || `+${digits}`,
-      phone: `+${digits}`,
-      stage: existingDossier?.stage || 'lead',
-      facts: existingDossier?.facts || [],
-      commitments: existingDossier?.commitments || [],
-      preferredTone: existingDossier?.preferredTone,
-      notes: updatedNotes,
-      updatedAt: Date.now(),
-    });
 
     if (settings.executionMode === 'approval') {
       const draft: AgentDraft = {
@@ -283,10 +313,20 @@ export class CeoCommandHandler {
     }
   }
 
-  private async handleEmployeeReply(message: ChatMessage): Promise<void> {
+  private async handleStaffMessage(message: ChatMessage): Promise<DecisionResult | null> {
     const thread = this.deps.store.getFollowUpThread(message.chatId);
-    if (!thread || thread.status !== 'active') return;
+    if (thread?.status === 'active') {
+      // A caption counts as the reply. A failure here must not hand the employee to the customer lanes.
+      if (message.text.trim()) {
+        await this.handleEmployeeReply(message, thread)
+          .catch((err: unknown) => logEvent('warn', 'executive_employee_reply_failed', { error: describeErrorDetail(err) }));
+      }
+      return staffTurn('executive_employee_reply');
+    }
+    return this.deps.store.getRosterMemberByChatId(message.chatId)?.active ? staffTurn('executive_staff_message') : null;
+  }
 
+  private async handleEmployeeReply(message: ChatMessage, thread: CeoFollowUpThread): Promise<void> {
     const now = Date.now();
     const phone = thread.chatId.replace(/@.*/, '');
     const label = thread.employeeName ? `${thread.employeeName} (+${phone})` : `+${phone}`;

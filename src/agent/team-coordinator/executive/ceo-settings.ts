@@ -638,6 +638,10 @@ export class CeoExecutiveSettingsStore {
     return this.mapFollowUpRow(row);
   }
 
+  listFollowUpChatIds(): string[] {
+    return this.db.query<{ chat_id: string }, []>('SELECT chat_id FROM ceo_followup_threads').all().map((row) => row.chat_id);
+  }
+
   pageFollowUps(status:'active'|'completed',offset:number,limit:number) {
     const total=this.db.query<{n:number},[string]>('SELECT COUNT(*) AS n FROM ceo_followup_threads WHERE status=?').get(status)?.n??0;
     const items=this.db.query('SELECT * FROM ceo_followup_threads WHERE status=? ORDER BY updated_at DESC, chat_id ASC LIMIT ? OFFSET ?')
