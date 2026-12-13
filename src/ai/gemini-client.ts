@@ -120,6 +120,8 @@ export class GeminiClient {
   private accessToken?: string;
   private tokenExpiresAt = 0;
 
+  private unifiedModel?: () => string | undefined;
+
   constructor(options: { apiKey?: string; project?: string; location?: string; provider?: 'vertex' | 'api_key' | 'auto' } = {}) {
     const provider = options.provider ?? process.env.GEMINI_PROVIDER;
     this.vertexOnly = provider === 'vertex';
@@ -186,6 +188,14 @@ export class GeminiClient {
   /**
    * Generates content using either Gemini Developer API or Vertex AI
    */
+  /**
+   * Makes the owner's Settings model the only text model: every generateContent call uses what
+   * `resolver` returns (when it returns a model). Voice notes use their own TTS model.
+   */
+  setUnifiedModel(resolver: () => string | undefined): void {
+    this.unifiedModel = resolver;
+  }
+
   async generateContent(contents: ChatContent[], options: GeminiGenerateOptions = {}): Promise<{
     text: string;
     groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> };
@@ -193,7 +203,11 @@ export class GeminiClient {
     usage?: { promptTokens?: number; candidatesTokens?: number };
   }> {
     const auth = await this.ensureAuth();
-    const model = options.model ?? 'gemini-4-argon';
+    // The owner's Settings model answers every conversation (customers, team, CEO) whatever
+    // model a caller asked for. A thinking level chosen for another model is dropped with it.
+    const unified = this.unifiedModel?.()?.trim();
+    const model = unified || options.model || 'gemini-4-argon';
+    const thinkingConfig = unified && options.model && options.model !== unified ? undefined : options.thinkingConfig;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -224,14 +238,12 @@ export class GeminiClient {
     if (options.maxOutputTokens !== undefined) generationConfig.maxOutputTokens = options.maxOutputTokens;
     if (options.responseMimeType) generationConfig.responseMimeType = options.responseMimeType;
     if (options.responseSchema) generationConfig.responseSchema = options.responseSchema;
-    if (options.thinkingConfig) {
+    if (thinkingConfig) {
+      // Send only the camelCase field: the API treats thinkingConfig and
+      // thinking_config as one oneof and rejects a request that sets both (400).
       generationConfig.thinkingConfig = {
-        thinkingLevel: options.thinkingConfig.thinkingLevel,
-        thinkingBudget: options.thinkingConfig.thinkingBudget
-      };
-      generationConfig.thinking_config = {
-        thinking_level: options.thinkingConfig.thinkingLevel,
-        thinking_budget: options.thinkingConfig.thinkingBudget
+        thinkingLevel: thinkingConfig.thinkingLevel,
+        thinkingBudget: thinkingConfig.thinkingBudget
       };
     }
 
@@ -262,8 +274,10 @@ export class GeminiClient {
 
     let apiResult = await readGeminiResponse(await callApi(model));
 
-    // Fallback gracefully if model not yet enabled or rate limited on Vertex AI endpoint
-    if (!apiResult.ok && (apiResult.status === 404 || apiResult.status === 429) && auth.type === 'vertex') {
+    // Fall back when the model is not available (404) on either endpoint, e.g. a model the
+    // Developer API has retired for new keys, or when Vertex rate-limits it (429). Auth failures
+    // (401/403) never switch models.
+    if (!apiResult.ok && (apiResult.status === 404 || (apiResult.status === 429 && auth.type === 'vertex'))) {
       let fallbackModel = 'gemini-3.8-flash';
       if (model.includes('carbon')) {
         fallbackModel = 'gemini-4-argon';

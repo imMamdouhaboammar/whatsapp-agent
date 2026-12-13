@@ -42,6 +42,7 @@ import { planFablePatch } from './ai/fable-patch-planner';
 import { SSEBroadcaster } from './server/sse';
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent } from './transport/meta-cloud-api';
 import { metaInboundMediaMessage } from './transport/meta-inbound-media';
 import { sharedMediaLimiter } from './agent/media-bounds';
@@ -152,7 +153,7 @@ export async function createFableWhatsAppAgent(options: {
   };
   const capabilities = createCapabilities(dataDir, options.capabilityModel ?? geminiClient, { resolveFollowUpContact, directoryContactId });
   const audioTranscriber = new AudioTranscriber(geminiClient);
-  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex'}) : undefined;
+  const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
 
   // WA-009: the Postgres learning mirror activates only through the explicit resolver.
@@ -225,6 +226,9 @@ export async function createFableWhatsAppAgent(options: {
     toolRegistry: capabilities.registry,
     brandId: learningBrandId
   });
+
+  // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
+  geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
 
   const inboundPlanner = createInboundPlanner({
     planner: capabilities.planner,
@@ -515,11 +519,15 @@ export async function createFableWhatsAppAgent(options: {
       )) return;
     }
 
-    if (!msg.isFromMe && !delivery?.historical) {
+    // WhatsApp's own service account (welcome and security notices) is stored so the owner
+    // sees it, but it is not a customer: no reply job, broadcast tracking or follow-up.
+    const fromWhatsAppService = isWhatsAppServiceChat(msg.chatId);
+
+    if (!msg.isFromMe && !delivery?.historical && !fromWhatsAppService) {
       deferredServices.broadcastOrchestrator?.onInboundMessage(msg.chatId, msg.text ?? '');
     }
 
-    if (!msg.isFromMe && recipientDirectory && brandId) {
+    if (!msg.isFromMe && !fromWhatsAppService && recipientDirectory && brandId) {
       const identity = recipientDirectory.observeAlias({ brandId, jid: msg.chatId });
       proactiveScheduler?.onCustomerMessage({
         brandId, contactId: identity.contactId, text: msg.text, historical: delivery?.historical === true,
@@ -531,7 +539,7 @@ export async function createFableWhatsAppAgent(options: {
     // WA-005: decide eligibility BEFORE the atomic persist so the message and
     // its response job commit together; historical and self traffic is stored
     // without a job, exactly as before.
-    let eligible = !msg.isFromMe && !delivery?.historical;
+    let eligible = !msg.isFromMe && !delivery?.historical && !fromWhatsAppService;
     if (eligible && transportMode === 'baileys') {
       const ownPhone = whatsappClient?.getState().connectedUser?.phone;
       if (ownPhone && msg.chatId.startsWith(ownPhone)) eligible = false;

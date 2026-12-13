@@ -18,6 +18,7 @@ import type { Readable } from 'node:stream';
 import { readStreamWithCap, MediaTooLargeError } from '../agent/media-bounds';
 import pino from 'pino';
 import { SessionOwnership } from './session-ownership';
+import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
 import { resolveDataPath } from '../domain/data-dir';
@@ -256,7 +257,7 @@ export class WhatsAppSocketClient {
   /** Trust the current authenticated socket, never a browser or parsed chat identity. */
   getVerifiedReceivingAccount(): string | undefined {
     const socket=this.sock;
-    if(this.currentState.state!=='connected'||!socket?.authState.creds.registered||!socket.user?.id)return undefined;
+    if(this.currentState.state!=='connected'||!isPairedCreds(socket?.authState.creds)||!socket?.user?.id)return undefined;
     const jid=jidNormalizedUser(socket.user.id);
     return directPhoneJid.test(jid)?jid:undefined;
   }

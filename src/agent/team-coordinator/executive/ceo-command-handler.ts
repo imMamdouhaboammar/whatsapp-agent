@@ -4,12 +4,13 @@ import type { MemoryStore } from '../../../domain/memory-store';
 import type { ChatMessage } from '../../../domain/types';
 import type { SSEEventType } from '../../../server/sse';
 import { isRecord } from '../../../domain/sqlite-values';
-import { normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
+import { describeRosterMember, normalizePhoneDigits, type CeoExecutiveSettingsStore, type CeoFollowUpThread, type FollowUpThreadState } from './ceo-settings';
 import { classifyEmployeeReply, type ClassifiedEmployeeReply } from './reply-classifier';
 import { isAcknowledgementOnly, messagesCeoNow, routeEmployeeReply, type ReplyRouting, type ReplyRoutingReason } from './reply-triage';
 import { EXECUTIVE_LOCALE_LANGUAGE, executiveMessages } from './message-templates';
 import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
+import { zonedLocalToEpoch, zonedSlot } from '../../../domain/zoned-time';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
 
 export interface CeoCommandHandlerDeps {
@@ -21,6 +22,8 @@ export interface CeoCommandHandlerDeps {
   sendDirectVoiceMessage?: (chatId: string, text: string, logicalId: string) => Promise<void>;
   publishSse: (event: SSEEventType, data: unknown) => void;
   conflictMediator?: Pick<ConflictMediator, 'mediate'>;
+  /** Test seam for the clock that resolves reminder times. */
+  now?: () => number;
 }
 
 interface ParsedCeoCommand {
@@ -32,6 +35,12 @@ interface ParsedCeoCommand {
   messageToSend?: string;
   taskSummary?: string;
   sendAsVoiceNote?: boolean;
+  isReminder?: boolean;
+  reminderTopic?: string;
+  reminderMessage?: string;
+  remindAtLocal?: string;
+  reminderAck?: string;
+  cancelReminderId?: string;
 }
 
 type DecisionResult = Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
@@ -110,6 +119,12 @@ function parseJsonResponse(raw: string): ParsedCeoCommand | null {
       messageToSend: typeof parsed.messageToSend === 'string' ? parsed.messageToSend : undefined,
       taskSummary: typeof parsed.taskSummary === 'string' ? parsed.taskSummary : undefined,
       sendAsVoiceNote: typeof parsed.sendAsVoiceNote === 'boolean' ? parsed.sendAsVoiceNote : undefined,
+      isReminder: typeof parsed.isReminder === 'boolean' ? parsed.isReminder : undefined,
+      reminderTopic: typeof parsed.reminderTopic === 'string' ? parsed.reminderTopic : undefined,
+      reminderMessage: typeof parsed.reminderMessage === 'string' ? parsed.reminderMessage : undefined,
+      remindAtLocal: typeof parsed.remindAtLocal === 'string' ? parsed.remindAtLocal : undefined,
+      reminderAck: typeof parsed.reminderAck === 'string' ? parsed.reminderAck : undefined,
+      cancelReminderId: typeof parsed.cancelReminderId === 'string' ? parsed.cancelReminderId : undefined,
     };
   } catch {
     return null;
@@ -130,6 +145,30 @@ export class CeoCommandHandler {
    * Returns null only when the message is not the executive module's. Team members' chats
    * always get a decision, so the customer lanes never answer staff.
    */
+  /** Records (or cancels) something the CEO wants brought up later; the autopilot sends it when due. */
+  private handleReminder(parsed: ParsedCeoCommand, message: ChatMessage, nowMs: number, zone: string | null): DecisionResult | null {
+    const ack = parsed.reminderAck?.trim();
+    if (parsed.cancelReminderId) {
+      const cancelled = this.deps.store.reminders.cancel(parsed.cancelReminderId);
+      return buildReplyDecision(cancelled ? (ack || 'تمام، لغيت التذكير.') : 'مش لاقي التذكير ده، ممكن يكون اتبعت أو اتلغى قبل كده.', 'executive_reminder_cancelled');
+    }
+    const dueAt = parsed.remindAtLocal ? zonedLocalToEpoch(parsed.remindAtLocal, zone) : null;
+    const topic = parsed.reminderTopic?.trim();
+    const reminderMessage = parsed.reminderMessage?.trim();
+    if (dueAt === null || dueAt <= nowMs || !topic || !reminderMessage) {
+      return buildReplyDecision('تمام، بس أفكّر حضرتك إمتى بالظبط؟ قولي اليوم والساعة وأنا أرجعلك فيها.', 'executive_reminder_clarify');
+    }
+    try {
+      const reminder = this.deps.store.reminders.add({ ceoChatId: message.chatId, topic, message: reminderMessage, dueAt, sourceMessageId: message.id }, nowMs);
+      this.deps.publishSse('chat_updated', { chatId: message.chatId });
+      const when = zonedSlot(reminder.dueAt, zone);
+      return buildReplyDecision(ack || `تمام، هفكّر حضرتك يوم ${when.dateKey} الساعة ${when.hhmm} بموضوع: ${topic}`, 'executive_reminder_set');
+    } catch (err) {
+      logEvent('warn', 'executive_reminder_rejected', { error: describeErrorDetail(err) });
+      return buildReplyDecision('معلش، مقدرتش أسجّل التذكير ده. ممكن تحدد وقت خلال الـ 6 شهور الجايين؟', 'executive_reminder_clarify');
+    }
+  }
+
   async tryHandle(message: ChatMessage): Promise<DecisionResult | null> {
     if (message.isFromMe) return null;
     startSentCommandFollowUps(this.deps);
@@ -160,7 +199,7 @@ export class CeoCommandHandler {
     const roster = this.deps.store.listRoster(true);
     const rosterContext = roster.length === 0
       ? 'None'
-      : roster.map((m) => `- ${m.name} (${m.role}): ${m.phone}${m.aliases.length ? ` [aliases: ${m.aliases.join(', ')}]` : ''}`).join('\n');
+      : roster.map((m) => describeRosterMember(m)).join('\n');
 
     // #308: how the CEO likes messages to the team written. Style only: it never changes who gets
     // a message or whether the CEO approves it first.
@@ -186,12 +225,21 @@ export class CeoCommandHandler {
           ].join('\n');
         }).join('\n');
 
+    const nowMs = this.deps.now?.() ?? Date.now();
+    const zone = this.deps.store.getSettings().timeZone;
+    const localNow = zonedSlot(nowMs, zone);
+    const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', ...(zone ? { timeZone: zone } : {}) }).format(new Date(nowMs));
+    const openReminders = this.deps.store.reminders.listPending(20);
+    const reminderContext = openReminders.length === 0
+      ? 'None'
+      : openReminders.map((r) => `- id=${r.id} | due ${zonedSlot(r.dueAt, zone).dateKey} ${zonedSlot(r.dueAt, zone).hhmm} | ${r.topic}`).join('\n');
+
     const prompt = [
       'You are the executive assistant router for the verified CEO.',
       'Determine whether the CEO\'s latest message (text or transcribed voice note) is:',
       '1) An instruction to send a message or follow up with a team member / another WhatsApp number:',
       '   - isExecutiveCommand: true, isStatusInquiry: false',
-      '   - targetPhone: phone number digits (resolve from Team Roster below if CEO only gave a name or role!)',
+      '   - targetPhone: phone number digits (resolve from Team Roster below if CEO only gave a name or role!). When the CEO names a task or area instead of a person (e.g. "اللي ماسك الـ ads"), pick the member whose responsibilities in the roster cover it.',
       '   - employeeName: person\'s name if mentioned or matched in Team Roster',
       '   - messageToSend: natural, polite, ready-to-send WhatsApp message in the same language/tone the CEO wants (addressed to the employee, NOT to the CEO)',
       '   - taskSummary: short 1-sentence summary of the task/follow-up goal',
@@ -199,7 +247,14 @@ export class CeoCommandHandler {
       '2) A question/inquiry about whether a tracked employee replied or what their status is:',
       '   - isExecutiveCommand: false, isStatusInquiry: true',
       '   - statusAnswer: accurate, concise reply in the CEO\'s language grounded STRICTLY in the Active follow-up threads & messages below (quote or summarize their actual reply if present; never say they did not reply if an inbound reply is shown).',
-      '3) Neither (general chat, greeting, unrelated question):',
+      '3) Something the CEO wants to come back to later: an explicit "remind me" (فكرني / ذكرني / remind me), or a plan or decision the CEO says will happen at a later time ("بكرة نفكر في الحملة", "الأسبوع الجاي نشوف موضوع العميل", "بعد الاجتماع نقرر"), so the assistant should bring it up itself when that time comes:',
+      '   - isExecutiveCommand: false, isStatusInquiry: false, isReminder: true',
+      '   - remindAtLocal: the CEO\'s local wall-clock time to bring it up, formatted YYYY-MM-DDTHH:MM, resolved from the current local time below. If only a day is given use 10:00 that day; "later today" means 3 hours from now; never a time in the past.',
+      '   - reminderTopic: a short label of what to come back to, in the CEO\'s language',
+      '   - reminderMessage: the message the assistant will SEND to the CEO at that time to open the conversation. Write it as the CEO\'s senior account manager in Egyptian Arabic, mixing natural English business terms (campaign, client, follow-up, next steps) the way an AUC graduate talks. Remind the CEO what they said (paraphrase their words and the day they said it, e.g. "حضرتك كنت قايلي امبارح إن…"), then ask what the next step is and offer concrete help (أتابع مع حد من التيم؟ أجهز draft؟ نأجلها؟). 2-4 short sentences, no emojis overload.',
+      '   - reminderAck: a short reply sent now confirming when you will bring it up, in the same style (e.g. "تمام، هفكّر حضرتك بكرة الساعة 10 الصبح بموضوع الحملة.")',
+      '   If the CEO asks to cancel or forget one of the open reminders below, set isReminder: true and cancelReminderId to its id, with reminderAck confirming the cancellation.',
+      '4) Neither (general chat, greeting, unrelated question):',
       '   - return {"isExecutiveCommand": false, "isStatusInquiry": false}.',
       'Return ONLY valid JSON.',
       ...(preferenceLines.length > 0 ? [
@@ -213,6 +268,11 @@ export class CeoCommandHandler {
       '',
       'Active follow-up threads & employee chat messages:',
       followUpContext,
+      '',
+      `Current CEO local time: ${weekday} ${localNow.dateKey} ${localNow.hhmm}${zone ? ` (${zone})` : ''}`,
+      '',
+      'Open reminders:',
+      reminderContext,
       '',
       'Recent CEO conversation:',
       contextLines,
@@ -232,6 +292,7 @@ export class CeoCommandHandler {
     }
 
     if (!parsed) return null;
+    if (parsed.isReminder) return this.handleReminder(parsed, message, nowMs, zone);
     if (!parsed.isExecutiveCommand) {
       if (parsed.isStatusInquiry && parsed.statusAnswer?.trim()) {
         return buildReplyDecision(parsed.statusAnswer.trim(), 'executive_status_inquiry');
@@ -398,7 +459,7 @@ export class CeoCommandHandler {
         employeeLabel: label,
         taskSummary: thread.taskSummary,
         messageText: replyText,
-        rosterNames: this.deps.store.listRoster(true).map((m) => `${m.name} (${m.role})`),
+        rosterNames: this.deps.store.listRoster(true).map((m) => m.context.trim() ? `${m.name} (${m.role}; responsible for: ${m.context.replace(/\s+/g, ' ').trim().slice(0, 160)})` : `${m.name} (${m.role})`),
         ceoLanguage: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
       });
     const route: { routing: ReplyRouting; reason: ReplyRoutingReason } = acknowledgement

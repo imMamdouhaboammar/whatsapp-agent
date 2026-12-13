@@ -68,9 +68,27 @@ function mapThinkingLevel(model: string, tier: OrchestratorTier): 'LOW' | 'MEDIU
 /**
  * Selects the optimal Gemini model and execution configuration for an inbound message.
  */
+/**
+ * Routes an inbound turn. The tier, role and reason still describe the turn (and set the
+ * thinking level), but the model is always the one the owner chose in Settings: one unified
+ * model answers customers, the team and the CEO alike.
+ */
 export function orchestrateModel(input: OrchestrationInput): OrchestrationDecision {
-  const start = performance.now();
   const personaModel = input.personaModel?.trim() || 'gemini-4-argon';
+  const routed = classifyTurn(input, personaModel);
+  if (routed.selectedModel === personaModel) return routed;
+  return {
+    ...routed,
+    selectedModel: personaModel,
+    thinkingLevel: mapThinkingLevel(personaModel, routed.tier),
+    fallbackChain: resolveModelChain(personaModel, process.env.GEMINI_FALLBACK_MODELS),
+    // The signal that classified the turn stays; the model it would once have picked does not.
+    reason: `${routed.reason.replace(/;?\s*(?:escalated|routed|fast-pathed) to \S+$/, '')}; answered by the Settings model ${personaModel}`,
+  };
+}
+
+function classifyTurn(input: OrchestrationInput, personaModel: string): OrchestrationDecision {
+  const start = performance.now();
 
   // 1. Honor explicit external Jev decision when active (not bypassed)
   if (input.jevDecision && !input.jevDecision.bypassed) {
