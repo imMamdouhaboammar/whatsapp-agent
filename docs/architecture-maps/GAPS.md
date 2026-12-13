@@ -44,9 +44,9 @@ The following modules exist on disk but are either orphaned or uninvoked by acti
 
 ## 3. Unverifiable Components & Host-Dependent Boundaries
 
-1. **Cloudflare Key Transparency Network Proof**:
-   - `src/identity/contact-directory.ts` contains integration stubs for Cloudflare Key Transparency log audits.
-   - **Verification Boundary:** Verified locally with cryptographic mock assertions; live network verification requires external Cloudflare credentials not available in hermetic test environments.
+1. **Cloudflare Key Transparency Root Audit**:
+   - `src/security/key-transparency.ts` fetches the Plexi namespace metadata, validates the `<epoch>/<64-hex>` root format, and reports metadata fields; it does not verify cryptographic signatures or inclusion proofs.
+   - **Verification Boundary:** `tests/waflare-inspired-features.test.ts` covers root format parsing and snapshot fallback using mocked `fetch` responses rather than cryptographic proof verification; live Plexi endpoint checks require external network access.
 2. **Python Document OCR Subprocess**:
    - `workers/media-python/document_worker.py` relies on host `python3` and `tesseract` binaries.
    - **Verification Boundary:** On developer environments lacking system `tesseract`, the subprocess exits non-zero and Bun fails open to plain text handling. Tested via hermetic fixture tests in `tests/media-service.test.ts`.
