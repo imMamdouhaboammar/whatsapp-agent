@@ -8,7 +8,7 @@ import {
   resolveModelChain,
   executeWithModelFallback
 } from '../src/ai/model-fallback';
-import { GeminiClient } from '../src/ai/gemini-client';
+import { GeminiClient, functionCallTurn, type ChatContent } from '../src/ai/gemini-client';
 import { ModeratorAgent, DEFAULT_MODERATOR_PERSONA } from '../src/ai/moderator-agent';
 import { MemoryStore } from '../src/domain/memory-store';
 
@@ -210,6 +210,34 @@ describe('unified Settings model', () => {
       expect(calls.map((call) => call.model)).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-carbon']);
       // A thinking level picked for another model is not sent to the substituted one.
       expect(calls[0]?.thinking).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('thought signatures on tool calls', () => {
+  it('returns the signature with each function call and sends it back on the next turn', async () => {
+    const client = new GeminiClient({ apiKey: ['test', 'key'].join('-'), provider: 'api_key' });
+    const signature = ['sig', 'abc123'].join('-');
+    const bodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(typeof init?.body === 'string' ? JSON.parse(init.body) : null);
+      return bodies.length === 1
+        ? Response.json({ candidates: [{ content: { parts: [{ functionCall: { name: 'catalog_lookup', args: { q: 'price' } }, thoughtSignature: signature }] } }] })
+        : Response.json({ candidates: [{ content: { parts: [{ text: 'done' }] } }] });
+    };
+    try {
+      const history: ChatContent[] = [{ role: 'user', parts: [{ text: 'How much?' }] }];
+      const first = await client.generateContent(history, { model: 'gemini-4-neon' });
+      expect(first.functionCalls).toEqual([{ name: 'catalog_lookup', args: { q: 'price' }, thoughtSignature: signature }]);
+
+      history.push(functionCallTurn(first.functionCalls ?? []));
+      history.push({ role: 'user', parts: [{ functionResponse: { name: 'catalog_lookup', response: { price: 100 } } }] });
+      await client.generateContent(history, { model: 'gemini-4-neon' });
+      // Without the signature on the echoed call, Gemini answers 400 and the turn goes to human review.
+      expect(JSON.stringify(bodies[1])).toContain(`"thoughtSignature":"${signature}"`);
     } finally {
       globalThis.fetch = originalFetch;
     }

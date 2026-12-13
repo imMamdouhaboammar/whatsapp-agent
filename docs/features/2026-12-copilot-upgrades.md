@@ -31,9 +31,15 @@ Not affected: text-to-speech keeps its own voice model (for example `gemini-3.8-
 
 **Safety net.** A `404` (model unavailable) now falls back along the chain for both API-key and Vertex auth, not only Vertex. `401`/`403` still fail closed and never switch models (FL-059, AGENTS.md §2). With the unified model, this fallback only matters if the chosen model itself is retired.
 
-**Code.** `src/ai/gemini-client.ts`, `src/ai/model-orchestrator.ts`, `src/index.ts`, `src/mcp/cli.ts`, `src/cli.ts`.
+**Thought signatures on tool calls.** Gemini thinking models (such as `gemini-4-neon`) attach a `thoughtSignature` to each function call. When the call is sent back in history with the tool result, the signature must stay on the same part. Otherwise the API answers `400 Function call is missing a thought_signature`. The client dropped it, so every turn that used a tool, such as a catalog lookup for a price question, failed and went to human review with no reply. Now:
 
-**Tests.** `tests/gemini-4-models.test.ts` covers the unified model: it overrides the caller's model, follows Settings changes and drops a mismatched thinking config. It also covers 404 fallback on the API key and no switch on 403. `tests/model-orchestrator*.test.ts` now expect the Settings model for every tier.
+- `GeminiClient` returns the signature with each function call (`GeminiFunctionCall`).
+- `functionCallTurn(calls)` rebuilds the model turn with the signature on each call.
+- The MCP tool loop (`src/mcp/gemini-tool-adapter.ts`) and the bounded planner (`src/agent/bounded-planner.ts`) both use it.
+
+**Code.** `src/ai/gemini-client.ts`, `src/ai/model-orchestrator.ts`, `src/mcp/gemini-tool-adapter.ts`, `src/agent/bounded-planner.ts`, `src/index.ts`, `src/mcp/cli.ts`, `src/cli.ts`.
+
+**Tests.** `tests/gemini-4-models.test.ts` covers the signature round trip; that test fails without the fix. It also covers the unified model: it overrides the caller's model, follows Settings changes and drops a mismatched thinking config. It also covers 404 fallback on the API key and no switch on 403. `tests/model-orchestrator*.test.ts` now expect the Settings model for every tier.
 
 ---
 

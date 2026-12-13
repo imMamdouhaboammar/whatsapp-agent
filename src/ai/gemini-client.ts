@@ -24,6 +24,11 @@ export interface ContentPart {
   text?: string;
   functionCall?: {name:string;args?:Record<string,unknown>};
   functionResponse?: {name:string;response:unknown};
+  /**
+   * Opaque signature Gemini thinking models attach to a function call. A model turn sent
+   * back in history must carry it on the same part, or the API rejects the request (400).
+   */
+  thoughtSignature?: string;
   inlineData?: {
     mimeType: string;
     data: string; // Base64
@@ -38,6 +43,26 @@ export interface ChatContent {
 interface GeminiApiCandidatePart {
   text?: string;
   functionCall?: { name: string; args?: Record<string, unknown> };
+  thoughtSignature?: string;
+}
+
+/** A function call the model asked for, with the signature to echo back in history. */
+export interface GeminiFunctionCall {
+  name: string;
+  args: Record<string, unknown>;
+  thoughtSignature?: string;
+}
+
+/** The model turn to put back in history for these calls, signatures included. */
+export function functionCallTurn(calls: readonly GeminiFunctionCall[]): ChatContent {
+  return {
+    role: 'model',
+    parts: calls.map((call) => {
+      const part: ContentPart = { functionCall: { name: call.name, args: call.args } };
+      if (call.thoughtSignature) part.thoughtSignature = call.thoughtSignature;
+      return part;
+    }),
+  };
 }
 
 interface GeminiApiResponse {
@@ -56,6 +81,7 @@ interface GeminiApiResponse {
 
 function isCandidatePart(value: unknown): value is GeminiApiCandidatePart {
   if (!isRecord(value) || (value.text !== undefined && typeof value.text !== 'string')) return false;
+  if (value.thoughtSignature !== undefined && typeof value.thoughtSignature !== 'string') return false;
   const call = value.functionCall;
   return call === undefined || (isRecord(call) && typeof call.name === 'string' &&
     (call.args === undefined || isRecord(call.args)));
@@ -199,7 +225,7 @@ export class GeminiClient {
   async generateContent(contents: ChatContent[], options: GeminiGenerateOptions = {}): Promise<{
     text: string;
     groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> };
-    functionCalls?: Array<{name:string;args:Record<string,unknown>}>;
+    functionCalls?: GeminiFunctionCall[];
     usage?: { promptTokens?: number; candidatesTokens?: number };
   }> {
     const auth = await this.ensureAuth();
@@ -315,7 +341,11 @@ export class GeminiClient {
     const textPart = parts.map((part) => part.text ?? '').join('');
     const functionCalls = parts
       .filter((part): part is GeminiApiCandidatePart & { functionCall: { name: string; args?: Record<string, unknown> } } => Boolean(part.functionCall))
-      .map((part) => ({ name: part.functionCall.name, args: part.functionCall.args ?? {} }));
+      .map((part): GeminiFunctionCall => {
+        const call: GeminiFunctionCall = { name: part.functionCall.name, args: part.functionCall.args ?? {} };
+        if (part.thoughtSignature) call.thoughtSignature = part.thoughtSignature;
+        return call;
+      });
     const usage = data.usageMetadata
       ? {
           promptTokens: data.usageMetadata.promptTokenCount,
