@@ -175,7 +175,7 @@ export function describeRosterMember(member: TeamRosterMember, maxContext = 400)
   const aliases = member.aliases.length ? ` [aliases: ${member.aliases.join(', ')}]` : '';
   const context = member.context.replace(/\s+/g, ' ').trim();
   const about = context ? ` — responsible for: ${context.length > maxContext ? `${context.slice(0, maxContext)}…` : context}` : '';
-  return `- ${member.name} (${member.role}): ${member.phone}${aliases}${about}`;
+  return `- [id: ${member.id}] ${member.name} (${member.role}): ${member.phone}${aliases}${about}`;
 }
 
 /** #295: the colleague an employee waits on: their roster chat, or only the name the employee gave. */

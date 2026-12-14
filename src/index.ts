@@ -277,6 +277,7 @@ export async function createFableWhatsAppAgent(options: {
     sendDirectVoiceMessage: executiveSenders.sendVoice,
     publishSse: (event, data) => sse.broadcast(event, data),
     conflictMediator,
+    assistantName: () => moderatorAgent.getPersona().name,
   });
   try {
     const retiredLeadDossiers = retireDelegatedLeadDossiers({ store: ceoSettings, memoryStore });
@@ -512,6 +513,20 @@ export async function createFableWhatsAppAgent(options: {
     if (!msg.text?.trim() && msg.type === 'text') return;
     if (msg.text === '[رسالة]') return;
 
+    // A contact first seen under a WhatsApp LID, now known by number: fold the old LID chat
+    // into this one so the dashboard shows a single conversation with its full history.
+    const lidChatId = whatsappClient?.lidFor?.(msg.chatId);
+    if (lidChatId && memoryStore.getChat(lidChatId)) {
+      try {
+        if (memoryStore.mergeChat(lidChatId, msg.chatId)) {
+          logEvent('info', 'lid_chat_merged', { chat: hashChatId(msg.chatId) });
+          sse.broadcast('chat_updated', { chatId: msg.chatId, mergedFrom: lidChatId });
+        }
+      } catch (err) {
+        logEvent('warn', 'lid_chat_merge_failed', { error: describeErrorDetail(err) });
+      }
+    }
+
     if (delivery?.historical === false && delivery.provenance) {
       const prior = memoryStore.getInboundJobLedger().getJob(InboundJobLedger.jobIdFor(msg.chatId, msg.id));
       if (prior?.provenance?.shadow || shadowIngress?.accept(
@@ -651,6 +666,12 @@ export async function createFableWhatsAppAgent(options: {
     onMessage: handleInboundMessage
     };
     whatsappClient = new WhatsAppSocketClient(options.baileys ? {...socketOptions,...options.baileys} : socketOptions);
+    // The CEO and the team can write from a LID chat that carries no phone number; let the
+    // transport match those chats to the numbers saved in Settings and the Team tab.
+    whatsappClient.setKnownPhonesProvider(() => [
+      ceoSettings.getSettings().ceoPhone ?? '',
+      ...ceoSettings.listRoster(true).map((member) => member.phone),
+    ]);
   }
 
   const handleMetaEvent = async (event: MetaCloudWebhookEvent): Promise<void> => {

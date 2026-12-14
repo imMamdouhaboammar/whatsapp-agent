@@ -129,7 +129,7 @@ describe('employee reply triage (#306)', () => {
     try {
       const file: ChatMessage = { ...message('تمام 👍'), type: 'document' };
       await f.handleRaw(file);
-      expect(f.prompts).toHaveLength(1);
+      expect(f.prompts.filter((p) => !p.includes('Write your next WhatsApp message'))).toHaveLength(1);
       expect(f.store.getFollowUpThread(EMPLOYEE)?.status).toBe('completed');
     } finally {
       f.store.close();
@@ -158,9 +158,10 @@ describe('employee reply triage (#306)', () => {
     }
   });
 
-  it('keeps a progress update for the digest', async () => {
+  it('keeps a later progress update for the digest', async () => {
     const f = fixture({ intent: 'general_update', ceoSummary: 'Sara is halfway through the deck.' });
     try {
+      f.store.updateFollowUpThreadState(EMPLOYEE, { lastEmployeeReplyAt: Date.now() - 60_000 });
       await f.reply('شغالة فيه ووصلت للنص');
       expect(f.sent).toEqual([]);
       expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => r.routing)).toEqual(['digest']);
@@ -292,6 +293,7 @@ describe('reply routing log (#306)', () => {
   it('puts the latest digest summary and the agreed time in the digest', async () => {
     const f = fixture({ intent: 'eta_committed', etaMinutesFromNow: 120, ceoSummary: 'Sara will send the deck in two hours.' });
     try {
+      f.store.updateFollowUpThreadState(EMPLOYEE, { lastEmployeeReplyAt: Date.now() - 60_000 });
       await f.reply('هبعته كمان ساعتين');
       expect(f.sent).toEqual([]);
       const now = Date.now();
@@ -399,6 +401,94 @@ describe('reply routing schema (#306)', () => {
       check.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the first answer to a CEO request and the reply to the team member', () => {
+  it('tells the CEO the first answer right away, even when it would wait for the digest', async () => {
+    const f = fixture({ intent: 'eta_committed', etaMinutesFromNow: 4 * 24 * 60, ceoSummary: 'Sara needs three to four more days.' });
+    try {
+      await f.reply('لسه شغالة، محتاجة تلات أربع أيام');
+      expect(f.sent.filter((s) => s.chatId === CEO).map((s) => s.text).join('\n')).toContain('Sara needs three to four more days.');
+      await f.reply('وصلت للنص');
+      expect(f.sent.filter((s) => s.chatId === CEO)).toHaveLength(1);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+const CEO_CHAT: ChatSummary = { id: CEO, name: 'Kaswara', unreadCount: 0, isGroup: false, agentMode: 'autopilot' };
+
+function followUpFixture(executionMode: 'direct' | 'approval') {
+  const store = new CeoExecutiveSettingsStore(':memory:');
+  store.updateSettings({ ceoPhone: '+201092677269', executionMode });
+  store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Q1 deck', ceoChatId: CEO });
+  const sent: Array<{ chatId: string; text: string; logicalId: string }> = [];
+  const prompts: string[] = [];
+  const handler = new CeoCommandHandler({
+    store,
+    memoryStore: {
+      getMessages: () => [],
+      saveDraft: () => {},
+      getDraftOutcome: () => 'waiting' as const,
+      getChat: (chatId: string) => (chatId === CEO ? CEO_CHAT : undefined),
+      saveChat: () => {},
+    },
+    geminiClient: {
+      generateContent: async (contents) => {
+        const part = contents[0]?.parts?.[0];
+        const prompt = part && 'text' in part && typeof part.text === 'string' ? part.text : '';
+        prompts.push(prompt);
+        if (prompt.includes('Write your next WhatsApp message')) {
+          return { text: JSON.stringify({ reply: 'أنا يحيى، شغال مع Kaswara. تمام، هتابع معاكي بعد أربع أيام.' }) };
+        }
+        return { text: JSON.stringify({ intent: 'eta_committed', etaMinutesFromNow: 4 * 24 * 60, ceoSummary: 'Sara needs four days.' }) };
+      },
+    },
+    sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
+    publishSse: () => {},
+    assistantName: () => 'يحيى',
+  });
+  return { store, sent, prompts, handler };
+}
+
+describe('the assistant answers the team member in direct mode', () => {
+  it('acknowledges the agreed time and says who it is', async () => {
+    const f = followUpFixture('direct');
+    try {
+      const m = message('محتاجة أربع أيام، بس إنت مين؟');
+      await f.handler.tryHandle(m);
+      const toEmployee = f.sent.filter((s) => s.chatId === EMPLOYEE);
+      expect(toEmployee).toEqual([{ chatId: EMPLOYEE, text: expect.stringContaining('يحيى'), logicalId: `employee_followup:${EMPLOYEE}:${m.id}` }]);
+      const prompt = f.prompts.find((p) => p.includes('Write your next WhatsApp message')) ?? '';
+      expect(prompt).toContain('You are يحيى');
+      expect(prompt).toContain('on behalf of Kaswara');
+      expect(prompt).toContain('agreed time');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('stays silent toward the team member in approval mode', async () => {
+    const f = followUpFixture('approval');
+    try {
+      await f.handler.tryHandle(message('محتاجة أربع أيام'));
+      expect(f.sent.filter((s) => s.chatId === EMPLOYEE)).toEqual([]);
+      expect(f.prompts.some((p) => p.includes('Write your next WhatsApp message'))).toBe(false);
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('does not answer a plain acknowledgement', async () => {
+    const f = followUpFixture('direct');
+    try {
+      await f.handler.tryHandle(message('تمام'));
+      expect(f.sent.filter((s) => s.chatId === EMPLOYEE)).toEqual([]);
+    } finally {
+      f.store.close();
     }
   });
 });

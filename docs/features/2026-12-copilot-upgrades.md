@@ -211,13 +211,28 @@ These came up while setting the app up on a single machine.
 
 ---
 
+## 8. CEO and team chats on WhatsApp's hidden IDs, and follow-ups that keep going
+
+These came up when the CEO used the assistant to follow up with a team member.
+
+- **LID senders are matched to their phone.** WhatsApp can deliver a chat from an `@lid` id with no phone attached, so the CEO went unrecognised and was answered by the customer lane. `canonicalizeJid` (`src/transport/whatsapp-socket.ts`) now uses, in order: the phone in `key.remoteJidAlt` / `key.participantAlt`, the stored LID mapping, Baileys' `lidMapping.getPNForLID`, and finally `getLIDForPN` for the CEO and roster phones (at most once a minute, up to 60 phones). The pairs are cached both ways.
+- **One chat per person.** When a phone chat arrives for which an older `@lid` chat exists, `mergeChat` (`src/domain/db.ts`) moves its messages, drafts and contact memory into the phone chat in one transaction and removes the duplicate. Send intents and inbound jobs stay as audit records.
+- **Names in any language.** Roster lines carry the member id (`[id: …]`) and the CEO router returns `rosterMemberId`, so "ممدوح" resolves to the roster member "mamdouh". The name match remains the fallback.
+- **The CEO hears the first answer.** The first reply on a follow-up the CEO asked for is sent to the CEO right away, even when the policy would keep it for the digest. Later progress updates still go to the digest, and `digest_only` still sends nothing right away.
+- **The assistant answers the team member.** In direct mode, `composeEmployeeFollowUp` (`employee-follow-up.ts`) writes a short reply: it acknowledges, confirms an agreed time, and, when asked, says who it is (the persona name, working with the CEO). It promises nothing on the CEO's behalf, skips acknowledgements, and sends with the deterministic id `employee_followup:<chat>:<message>`. Approval mode stays silent toward the team.
+- **Introductions.** Roster members the assistant has never written to are flagged in the router prompt, so the first message introduces the assistant.
+
+**Tests.** `tests/lid-chat-merge.test.ts`, the LID cases in `tests/bounded-caches.test.ts`, the roster-id case in `tests/team-coordinator/ceo-command-handler.test.ts`, and the follow-up cases in `tests/team-coordinator/employee-reply-triage.test.ts`.
+
+---
+
 ## Verification
 
 Run on macOS with Bun 1.4.4 and Node 26:
 
 | Command | Result |
 | --- | --- |
-| `bun run test` (parallel) | 2505 pass, 0 fail |
+| `bun run test` (parallel) | 2515 pass, 0 fail |
 | `bun run typecheck` | pass |
 | `bun run lint:ts` | pass |
 | `cd ui && bun run build` | pass |

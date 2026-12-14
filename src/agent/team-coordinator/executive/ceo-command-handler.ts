@@ -12,6 +12,7 @@ import type { ConflictMediator } from './conflict-mediator';
 import { describeErrorDetail, logEvent } from '../../../observability/safe-log';
 import { zonedLocalToEpoch, zonedSlot } from '../../../domain/zoned-time';
 import { saveExecutiveDraft, startSentCommandFollowUps } from './executive-drafts';
+import { composeEmployeeFollowUp, type AssistantIdentity } from './employee-follow-up';
 
 export interface CeoCommandHandlerDeps {
   store: CeoExecutiveSettingsStore;
@@ -24,6 +25,8 @@ export interface CeoCommandHandlerDeps {
   conflictMediator?: Pick<ConflictMediator, 'mediate'>;
   /** Test seam for the clock that resolves reminder times. */
   now?: () => number;
+  /** The assistant's own name (the persona's), so the team knows who is writing to them. */
+  assistantName?: () => string;
 }
 
 interface ParsedCeoCommand {
@@ -32,6 +35,8 @@ interface ParsedCeoCommand {
   statusAnswer?: string;
   targetPhone?: string;
   employeeName?: string;
+  /** The roster id of the member the CEO means, however the name was spelled or written. */
+  rosterMemberId?: string;
   messageToSend?: string;
   taskSummary?: string;
   sendAsVoiceNote?: boolean;
@@ -116,6 +121,7 @@ function parseJsonResponse(raw: string): ParsedCeoCommand | null {
       statusAnswer: typeof parsed.statusAnswer === 'string' ? parsed.statusAnswer : undefined,
       targetPhone: typeof parsed.targetPhone === 'string' ? parsed.targetPhone : undefined,
       employeeName: typeof parsed.employeeName === 'string' ? parsed.employeeName : undefined,
+      rosterMemberId: typeof parsed.rosterMemberId === 'string' ? parsed.rosterMemberId : undefined,
       messageToSend: typeof parsed.messageToSend === 'string' ? parsed.messageToSend : undefined,
       taskSummary: typeof parsed.taskSummary === 'string' ? parsed.taskSummary : undefined,
       sendAsVoiceNote: typeof parsed.sendAsVoiceNote === 'boolean' ? parsed.sendAsVoiceNote : undefined,
@@ -199,7 +205,7 @@ export class CeoCommandHandler {
     const roster = this.deps.store.listRoster(true);
     const rosterContext = roster.length === 0
       ? 'None'
-      : roster.map((m) => describeRosterMember(m)).join('\n');
+      : roster.map((m) => describeRosterMember(m) + (this.hasWrittenTo(m.chatId) ? '' : ' (you have never messaged them: introduce yourself first in messageToSend)')).join('\n');
 
     // #308: how the CEO likes messages to the team written. Style only: it never changes who gets
     // a message or whether the CEO approves it first.
@@ -240,7 +246,9 @@ export class CeoCommandHandler {
       '1) An instruction to send a message or follow up with a team member / another WhatsApp number:',
       '   - isExecutiveCommand: true, isStatusInquiry: false',
       '   - targetPhone: phone number digits (resolve from Team Roster below if CEO only gave a name or role!). When the CEO names a task or area instead of a person (e.g. "اللي ماسك الـ ads"), pick the member whose responsibilities in the roster cover it.',
-      '   - employeeName: person\'s name if mentioned or matched in Team Roster',
+      '   - rosterMemberId: the [id: …] of the Team Roster member the CEO means. Match names across languages and spellings: "ممدوح" is "Mamdouh"/"mamdouh", "منى" is "Mona", "عمر" is "Omar". Fill this whenever a roster member matches, even if you also fill targetPhone.',
+      '   - employeeName: person\'s name if mentioned or matched in Team Roster (use the roster spelling when matched)',
+      `   - When a roster line says you have never messaged that person, messageToSend opens by introducing yourself: you are ${this.identity().assistantName}, working with ${this.identity().ceoName ?? 'the CEO'} and following up with the team.`,
       '   - messageToSend: natural, polite, ready-to-send WhatsApp message in the same language/tone the CEO wants (addressed to the employee, NOT to the CEO)',
       '   - taskSummary: short 1-sentence summary of the task/follow-up goal',
       '   - sendAsVoiceNote: true if the CEO requested a voice note / فويس نوت / رسالة صوتية / بصوت, otherwise false',
@@ -302,6 +310,13 @@ export class CeoCommandHandler {
 
     let digits = normalizePhoneDigits(parsed.targetPhone);
     let resolvedName = parsed.employeeName;
+    // The roster id the model picked is the reliable match: the CEO may write the name in
+    // Arabic while the Team tab has it in English, which no string comparison would pair.
+    const byId = parsed.rosterMemberId ? this.deps.store.getRosterMemberById(parsed.rosterMemberId.trim()) : undefined;
+    if (byId?.active) {
+      digits = normalizePhoneDigits(byId.phone);
+      resolvedName = byId.name;
+    }
     if (!digits && parsed.employeeName) {
       const rosterMatch = this.deps.store.resolveRosterMember(parsed.employeeName);
       if (rosterMatch) {
@@ -432,6 +447,43 @@ export class CeoCommandHandler {
     return bestThread;
   }
 
+  private identity(): AssistantIdentity {
+    const assistantName = this.deps.assistantName?.().trim() || 'the assistant';
+    const ceoPhone = this.deps.store.getSettings().ceoPhone;
+    const ceoChat = ceoPhone ? this.deps.memoryStore.getChat(`${ceoPhone}@s.whatsapp.net`) : undefined;
+    const ceoName = ceoChat?.name && !/^\+?\d+$/.test(ceoChat.name) ? ceoChat.name : null;
+    return { assistantName, ceoName };
+  }
+
+  private hasWrittenTo(chatId: string): boolean {
+    return this.deps.memoryStore.getMessages(chatId, 20).some((m) => m.isFromMe);
+  }
+
+  /**
+   * In direct mode the assistant answers the team member who replied: it acknowledges, confirms
+   * an agreed time and answers what they asked. In approval mode nothing goes to the team
+   * without the CEO, so it stays silent as before.
+   */
+  private async replyToEmployee(thread: CeoFollowUpThread, message: ChatMessage, classified: ClassifiedEmployeeReply, agreedTime: string | null): Promise<void> {
+    const settings = this.deps.store.getSettings();
+    if (settings.executionMode !== 'direct') return;
+    const recentLines = this.deps.memoryStore.getMessages(thread.chatId, 8)
+      .map((m) => `${m.isFromMe ? 'You' : (thread.employeeName ?? 'Them')}: ${m.text}`);
+    const reply = await composeEmployeeFollowUp(this.deps.geminiClient, {
+      identity: this.identity(),
+      employeeName: thread.employeeName,
+      taskSummary: thread.taskSummary,
+      employeeMessage: message.text.trim(),
+      intent: classified.intent,
+      agreedTime,
+      recentLines,
+      language: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
+    });
+    if (!reply) return;
+    await this.deps.sendDirectMessage(thread.chatId, reply, `employee_followup:${message.chatId}:${message.id}`);
+    this.deps.publishSse('chat_updated', { chatId: thread.chatId });
+  }
+
   /** Returns whether the CEO's copy went out. */
   private async forwardToCeo(thread: CeoFollowUpThread, message: ChatMessage, text: string): Promise<boolean> {
     try {
@@ -471,7 +523,11 @@ export class CeoCommandHandler {
     }, now);
 
     const firstInterval = (settings.nudgeIntervalsMinutes[0] ?? 180) * 60_000;
-    const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing);
+    // The first answer to a follow-up the CEO asked for is the answer they are waiting for: it
+    // reaches them now, whatever the digest policy says about routine updates.
+    // An owner who chose "digest_only" still gets nothing right away.
+    const firstAnswer = thread.lastEmployeeReplyAt === null && route.routing !== 'ignore' && settings.notifyPolicy !== 'digest_only';
+    const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing) || firstAnswer;
     const verbatim = (badge: string) => `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`;
 
     if (acknowledgement || classified.unreadable) {
@@ -557,6 +613,12 @@ export class CeoCommandHandler {
         decisionNeeded: route.routing === 'decide',
       });
     record(messageCeo && await this.forwardToCeo(thread, message, notifyText));
+
+    const agreedTime = etaAt === null ? null : new Date(etaAt).toLocaleString('en-GB', {
+      timeZone: settings.timeZone ?? undefined, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+    });
+    await this.replyToEmployee(thread, message, classified, agreedTime)
+      .catch((err: unknown) => logEvent('warn', 'executive_employee_followup_failed', { error: describeErrorDetail(err) }));
 
     if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {
       await this.deps.conflictMediator.mediate({

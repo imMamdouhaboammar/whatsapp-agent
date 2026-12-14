@@ -92,7 +92,7 @@ describe('team roster context', () => {
     const store = newStore();
     const mona = store.upsertRosterMember({ name: 'Mona', role: 'team', phone: '+201000000011', context: 'Runs paid campaigns and the ads budget' });
     const omar = store.upsertRosterMember({ name: 'Omar', role: 'team', phone: '+201000000022', context: 'Designs the brand visuals' });
-    expect(describeRosterMember(mona)).toBe('- Mona (team): +201000000011 — responsible for: Runs paid campaigns and the ads budget');
+    expect(describeRosterMember(mona)).toBe(`- [id: ${mona.id}] Mona (team): +201000000011 — responsible for: Runs paid campaigns and the ads budget`);
     expect(describeRosterMember(omar, 7)).toContain('responsible for: Designs…');
 
     const engine = new TaskSwitchEngine({ dbPath: ':memory:' });
