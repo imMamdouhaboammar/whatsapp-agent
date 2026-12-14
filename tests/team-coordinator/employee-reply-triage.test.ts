@@ -86,7 +86,7 @@ describe('employee reply triage (#306)', () => {
   });
 
   it('tells acknowledgements apart from short replies that carry news', () => {
-    for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم', '🙏🏽']) expect(isAcknowledgementOnly(text)).toBe(true);
+    for (const text of ['ok', 'تمام 👍', '👌👌', 'تسلم', '🙏🏽', 'اوكاي']) expect(isAcknowledgementOnly(text)).toBe(true);
     // A yes or no answers the last reminder's question, and a status emoji is news.
     for (const text of ['تم', 'خلصت', 'ok but the printer is broken', 'بكرة الصبح', 'مش هقدر النهاردة', '', 'أيوه', 'آه', 'اكيد', 'sure', 'ان شاء الله', '✅', '❌', '🤒', '?', 'تمام ✅', 'ok 🤒', 'okay но не успею', 'تمام؟', 'ok?']) {
       expect(isAcknowledgementOnly(text)).toBe(false);
@@ -421,7 +421,7 @@ describe('the first answer to a CEO request and the reply to the team member', (
 
 const CEO_CHAT: ChatSummary = { id: CEO, name: 'Kaswara', unreadCount: 0, isGroup: false, agentMode: 'autopilot' };
 
-function followUpFixture(executionMode: 'direct' | 'approval') {
+function followUpFixture(executionMode: 'direct' | 'approval', classification: unknown = { intent: 'eta_committed', etaMinutesFromNow: 4 * 24 * 60, ceoSummary: 'Sara needs four days.' }) {
   const store = new CeoExecutiveSettingsStore(':memory:');
   store.updateSettings({ ceoPhone: '+201092677269', executionMode });
   store.upsertFollowUpThread({ chatId: EMPLOYEE, employeeName: 'Sara', taskSummary: 'Q1 deck', ceoChatId: CEO });
@@ -444,7 +444,7 @@ function followUpFixture(executionMode: 'direct' | 'approval') {
         if (prompt.includes('Write your next WhatsApp message')) {
           return { text: JSON.stringify({ reply: 'أنا يحيى، شغال مع Kaswara. تمام، هتابع معاكي بعد أربع أيام.' }) };
         }
-        return { text: JSON.stringify({ intent: 'eta_committed', etaMinutesFromNow: 4 * 24 * 60, ceoSummary: 'Sara needs four days.' }) };
+        return { text: JSON.stringify(classification) };
       },
     },
     sendDirectMessage: async (chatId, text, logicalId) => { sent.push({ chatId, text, logicalId }); },
@@ -487,6 +487,74 @@ describe('the assistant answers the team member in direct mode', () => {
     try {
       await f.handler.tryHandle(message('تمام'));
       expect(f.sent.filter((s) => s.chatId === EMPLOYEE)).toEqual([]);
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('a reply with no news about the task', () => {
+  it('answers the question and keeps the agreed time and the digest summary', async () => {
+    const f = followUpFixture('direct', { intent: 'general_update', taskNews: false, ceoSummary: 'unclear reply' });
+    try {
+      const eta = Date.now() + 3 * 24 * 60 * 60_000;
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000, lastEmployeeReplyAt: Date.now() - 60_000 });
+      const taskKey = f.store.getFollowUpThread(EMPLOYEE)?.taskKey ?? '';
+      f.store.recordReplyRouting({ chatId: EMPLOYEE, taskKey, messageId: 'earlier', routing: 'digest', reason: 'new_time', messagedCeo: false, summary: 'Sara needs three more days.' }, Date.now() - 60_000);
+      await f.handler.tryHandle(message('قولت لقسورة دا؟'));
+      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'eta_committed', etaAt: eta });
+      expect(f.store.latestReplySummaries().get(EMPLOYEE)).toBe('Sara needs three more days.');
+      expect(f.sent.filter((s) => s.chatId === CEO)).toEqual([]);
+      expect(f.sent.filter((s) => s.chatId === EMPLOYEE)).toHaveLength(1);
+      const prompt = f.prompts.find((p) => p.includes('Write your next WhatsApp message')) ?? '';
+      expect(prompt).toContain('Never say you have not told Kaswara');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('keeps the agreed time when a progress update names no new one', async () => {
+    const f = followUpFixture('direct', { intent: 'general_update', ceoSummary: 'Sara is still on it.' });
+    try {
+      const eta = Date.now() + 3 * 24 * 60 * 60_000;
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000, lastEmployeeReplyAt: Date.now() - 60_000 });
+      await f.handler.tryHandle(message('لسه شغالة عليه'));
+      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000 });
+    } finally {
+      f.store.close();
+    }
+  });
+});
+
+describe('a team member who moves their own deadline', () => {
+  it('keeps the original deadline, asks the CEO to decide right away and pushes back', async () => {
+    const f = followUpFixture('direct', { intent: 'eta_committed', etaMinutesFromNow: 5 * 24 * 60, asksCeo: true, ceoSummary: 'Sara now wants five days.' });
+    try {
+      const eta = Date.now() + 3 * 24 * 60 * 60_000;
+      f.store.updateFollowUpThreadState(EMPLOYEE, { state: 'eta_committed', etaAt: eta, nextNudgeAt: eta + 30 * 60_000, lastEmployeeReplyAt: Date.now() - 60_000 });
+      await f.handler.tryHandle(message('اسأل قسورة هل هو تمام مع ال 5 أيام؟'));
+      expect(f.store.getFollowUpThread(EMPLOYEE)).toMatchObject({ state: 'eta_committed', etaAt: eta });
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason, r.messagedCeo])).toEqual([['decide', 'deadline_extension', true]]);
+      const toCeo = f.sent.filter((s) => s.chatId === CEO).map((s) => s.text).join('\n');
+      expect(toCeo).toContain('Sara now wants five days.');
+      expect(toCeo).toContain('الميعاد الأصلي ماشي لحد ما توافق');
+      const prompt = f.prompts.find((p) => p.includes('Write your next WhatsApp message')) ?? '';
+      expect(prompt).toContain('Do not accept it');
+      expect(prompt).toContain('you have raised it with Kaswara now');
+    } finally {
+      f.store.close();
+    }
+  });
+
+  it('takes a question for the CEO to them right away', async () => {
+    const f = followUpFixture('direct', { intent: 'general_update', asksCeo: true, ceoSummary: 'Sara asks whether the client wants the old logo.' });
+    try {
+      f.store.updateFollowUpThreadState(EMPLOYEE, { lastEmployeeReplyAt: Date.now() - 60_000 });
+      await f.handler.tryHandle(message('اسأل قسورة العميل عايز اللوجو القديم ولا الجديد؟'));
+      expect(f.store.listReplyRoutings(EMPLOYEE).map((r) => [r.routing, r.reason, r.messagedCeo])).toEqual([['decide', 'asks_ceo', true]]);
+      const toCeo = f.sent.filter((s) => s.chatId === CEO).map((s) => s.text).join('\n');
+      expect(toCeo).toContain('old logo');
+      expect(toCeo).not.toContain('مد الميعاد');
     } finally {
       f.store.close();
     }

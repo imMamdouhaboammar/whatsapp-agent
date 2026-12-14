@@ -1337,7 +1337,7 @@ export class CeoExecutiveSettingsStore {
 
 const REPLY_ROUTINGS: readonly ReplyRouting[] = ['ignore', 'digest', 'notify', 'decide'];
 const REPLY_ROUTING_REASONS: readonly ReplyRoutingReason[] = [
-  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update', 'unreadable'
+  'acknowledgement', 'completion_claim', 'absence', 'blocker', 'waiting_on_peer', 'new_time', 'progress_update', 'no_task_news', 'deadline_extension', 'asks_ceo', 'unreadable'
 ];
 
 function toReplyRoutingRecord(row: unknown): ReplyRoutingRecord | null {

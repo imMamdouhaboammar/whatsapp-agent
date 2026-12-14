@@ -464,11 +464,25 @@ export class CeoCommandHandler {
    * an agreed time and answers what they asked. In approval mode nothing goes to the team
    * without the CEO, so it stays silent as before.
    */
-  private async replyToEmployee(thread: CeoFollowUpThread, message: ChatMessage, classified: ClassifiedEmployeeReply, agreedTime: string | null): Promise<void> {
+  private recentLines(thread: CeoFollowUpThread): string[] {
+    return this.deps.memoryStore.getMessages(thread.chatId, 8)
+      .map((m) => `${m.isFromMe ? 'You' : (thread.employeeName ?? 'Them')}: ${m.text}`);
+  }
+
+  private describeTime(at: number | null, timeZone: string | null): string | null {
+    const locale = this.deps.store.getSettings().messageLocale.startsWith('ar') ? 'ar-EG' : 'en-GB';
+    return at === null ? null : new Date(at).toLocaleString(locale, {
+      timeZone: timeZone ?? undefined, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+    });
+  }
+
+  private async replyToEmployee(
+    thread: CeoFollowUpThread, message: ChatMessage, classified: ClassifiedEmployeeReply,
+    facts: { agreedTime: string | null; recentLines: string[]; ceoInformed: 'now' | 'summary'; deadlineSlip?: { committed: string; requested: string } },
+  ): Promise<void> {
+    const { agreedTime, recentLines, ceoInformed } = facts;
     const settings = this.deps.store.getSettings();
     if (settings.executionMode !== 'direct') return;
-    const recentLines = this.deps.memoryStore.getMessages(thread.chatId, 8)
-      .map((m) => `${m.isFromMe ? 'You' : (thread.employeeName ?? 'Them')}: ${m.text}`);
     const reply = await composeEmployeeFollowUp(this.deps.geminiClient, {
       identity: this.identity(),
       employeeName: thread.employeeName,
@@ -477,6 +491,8 @@ export class CeoCommandHandler {
       intent: classified.intent,
       agreedTime,
       recentLines,
+      ceoInformed,
+      ...(facts.deadlineSlip ? { deadlineSlip: facts.deadlineSlip } : {}),
       language: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
     });
     if (!reply) return;
@@ -505,6 +521,7 @@ export class CeoCommandHandler {
     // #306: an acknowledgement needs no model call and never reaches the CEO under the default policy.
     // A file's caption is never one: the file itself may be the finished work.
     const acknowledgement = message.type === 'text' && isAcknowledgementOnly(replyText);
+    const recentLines = this.recentLines(thread);
     const classified: ClassifiedEmployeeReply = acknowledgement
       ? { intent: 'general_update', etaMinutesFromNow: null, blockerReason: null, peerNameOrRole: null, ceoSummary: null }
       : await classifyEmployeeReply(this.deps.geminiClient, {
@@ -513,9 +530,18 @@ export class CeoCommandHandler {
         messageText: replyText,
         rosterNames: this.deps.store.listRoster(true).map((m) => m.context.trim() ? `${m.name} (${m.role}; responsible for: ${m.context.replace(/\s+/g, ' ').trim().slice(0, 160)})` : `${m.name} (${m.role})`),
         ceoLanguage: EXECUTIVE_LOCALE_LANGUAGE[settings.messageLocale],
+        recentLines,
       });
+    // A later time than the one the employee committed to is a slip, not a routine new time: the
+    // CEO decides it, and the time already agreed stands until they do.
+    const committedEta = thread.etaAt;
+    const requestedEta = classified.intent === 'eta_committed' && classified.etaMinutesFromNow ? now + classified.etaMinutesFromNow * 60_000 : null;
+    const extension = committedEta !== null && requestedEta !== null && requestedEta > committedEta + 60 * 60_000;
     const route: { routing: ReplyRouting; reason: ReplyRoutingReason } = acknowledgement
       ? { routing: 'ignore', reason: 'acknowledgement' }
+      : extension ? { routing: 'decide', reason: 'deadline_extension' }
+      : classified.asksCeo && !classified.unreadable && classified.intent !== 'blocked' ? { routing: 'decide', reason: 'asks_ceo' }
+      : classified.noTaskNews ? { routing: 'ignore', reason: 'no_task_news' }
       : routeEmployeeReply(classified.intent, classified.unreadable === true);
     const summary = classified.intent === 'sick_leave' ? null : classified.ceoSummary;
     const record = (messagedCeo: boolean) => this.deps.store.recordReplyRouting({
@@ -529,6 +555,16 @@ export class CeoCommandHandler {
     const firstAnswer = thread.lastEmployeeReplyAt === null && route.routing !== 'ignore' && settings.notifyPolicy !== 'digest_only';
     const messageCeo = messagesCeoNow(settings.notifyPolicy, route.routing) || firstAnswer;
     const verbatim = (badge: string) => `${badge} من ${label} بخصوص "${thread.taskSummary}":\n\n"${replyText}"`;
+
+    if (classified.noTaskNews) {
+      // A question to the assistant or small talk changes nothing about the task: the agreed time and the
+      // digest summary stay, the CEO is not pinged, and the assistant answers the question.
+      this.deps.store.updateFollowUpThreadState(thread.id || thread.chatId, { lastEmployeeReplyAt: now }, now);
+      record(false);
+      await this.replyToEmployee(thread, message, classified, { agreedTime: this.describeTime(thread.etaAt, settings.timeZone), recentLines, ceoInformed: 'summary' })
+        .catch((err: unknown) => logEvent('warn', 'executive_employee_followup_failed', { error: describeErrorDetail(err) }));
+      return;
+    }
 
     if (acknowledgement || classified.unreadable) {
       // An acknowledgement or a reply nobody could read says nothing new about the task, so an agreed time,
@@ -563,6 +599,12 @@ export class CeoCommandHandler {
       nextState = 'sick_snoozed';
       snoozedUntil = now + 24 * 60 * 60_000;
       badge = '🤒 إجازة / تعب (تم إيقاف المتابعة 24 ساعة)';
+    } else if (extension && committedEta !== null && committedEta > now) {
+      // The original commitment stands until the CEO approves the new time.
+      nextState = 'eta_committed';
+      etaAt = committedEta;
+      nextNudgeAt = thread.nextNudgeAt ?? committedEta + 30 * 60_000;
+      badge = '⏰ طلب مد الميعاد';
     } else if (classified.intent === 'eta_committed' && classified.etaMinutesFromNow) {
       nextState = 'eta_committed';
       etaAt = now + classified.etaMinutesFromNow * 60_000;
@@ -578,6 +620,11 @@ export class CeoCommandHandler {
       const peer = match?.chatId === message.chatId ? undefined : match;
       waitingOnMemberId = peer?.id ?? null;
       badge = `🔗 منتظر زميل (${peer?.name ?? classified.peerNameOrRole ?? 'غير محدد'})`;
+    } else if (classified.intent === 'general_update' && thread.state === 'eta_committed' && thread.etaAt !== null && thread.etaAt > now && thread.checkInSentAt === null) {
+      // A progress update that names no new time keeps the time already agreed.
+      nextState = 'eta_committed';
+      etaAt = thread.etaAt;
+      nextNudgeAt = thread.nextNudgeAt ?? thread.etaAt + 30 * 60_000;
     } else if (thread.checkInSentAt !== null || (route.routing === 'digest' && settings.notifyPolicy !== 'all')) {
       // #303: an answer to the check-in that names no new time keeps the missed task followed up.
       // #306: so does a reply kept for the digest, since the CEO was not told about it right away.
@@ -610,14 +657,22 @@ export class CeoCommandHandler {
           : classified.intent === 'done' || classified.intent === 'waiting_on_peer' ? classified.intent : 'other',
         summary,
         blocker: classified.intent === 'sick_leave' ? null : classified.blockerReason,
-        decisionNeeded: route.routing === 'decide',
+        decisionNeeded: route.routing === 'decide' && route.reason !== 'asks_ceo',
+        ...(extension && committedEta !== null && requestedEta !== null ? {
+          deadlineChange: { from: this.describeTime(committedEta, settings.timeZone) ?? '', to: this.describeTime(requestedEta, settings.timeZone) ?? '' },
+        } : {}),
       });
-    record(messageCeo && await this.forwardToCeo(thread, message, notifyText));
+    const ceoTold = messageCeo && await this.forwardToCeo(thread, message, notifyText);
+    record(ceoTold);
 
-    const agreedTime = etaAt === null ? null : new Date(etaAt).toLocaleString('en-GB', {
-      timeZone: settings.timeZone ?? undefined, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-    });
-    await this.replyToEmployee(thread, message, classified, agreedTime)
+    await this.replyToEmployee(thread, message, classified, {
+      agreedTime: this.describeTime(etaAt, settings.timeZone),
+      recentLines,
+      ceoInformed: ceoTold ? 'now' : 'summary',
+      ...(extension ? {
+        deadlineSlip: { committed: this.describeTime(committedEta, settings.timeZone) ?? '', requested: this.describeTime(requestedEta, settings.timeZone) ?? '' },
+      } : {}),
+    })
       .catch((err: unknown) => logEvent('warn', 'executive_employee_followup_failed', { error: describeErrorDetail(err) }));
 
     if (classified.intent === 'waiting_on_peer' && classified.peerNameOrRole && this.deps.conflictMediator && updatedThread) {

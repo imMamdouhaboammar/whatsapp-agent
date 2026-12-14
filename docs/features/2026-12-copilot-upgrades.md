@@ -213,7 +213,7 @@ These came up while setting the app up on a single machine.
 
 ## 8. CEO and team chats on WhatsApp's hidden IDs, and follow-ups that keep going
 
-These came up when the CEO used the assistant to follow up with a team member.
+These came up when the CEO used the assistant to follow up with a team member. Each problem, its cause and its fix are described in [2026-12-team-follow-up-fixes.md](./2026-12-team-follow-up-fixes.md).
 
 - **LID senders are matched to their phone.** WhatsApp can deliver a chat from an `@lid` id with no phone attached, so the CEO went unrecognised and was answered by the customer lane. `canonicalizeJid` (`src/transport/whatsapp-socket.ts`) now uses, in order: the phone in `key.remoteJidAlt` / `key.participantAlt`, the stored LID mapping, Baileys' `lidMapping.getPNForLID`, and finally `getLIDForPN` for the CEO and roster phones (at most once a minute, up to 60 phones). The pairs are cached both ways.
 - **One chat per person.** When a phone chat arrives for which an older `@lid` chat exists, `mergeChat` (`src/domain/db.ts`) moves its messages, drafts and contact memory into the phone chat in one transaction and removes the duplicate. Send intents and inbound jobs stay as audit records.
@@ -221,6 +221,7 @@ These came up when the CEO used the assistant to follow up with a team member.
 - **The CEO hears the first answer.** The first reply on a follow-up the CEO asked for is sent to the CEO right away, even when the policy would keep it for the digest. Later progress updates still go to the digest, and `digest_only` still sends nothing right away.
 - **The assistant answers the team member.** In direct mode, `composeEmployeeFollowUp` (`employee-follow-up.ts`) writes a short reply: it acknowledges, confirms an agreed time, and, when asked, says who it is (the persona name, working with the CEO). It promises nothing on the CEO's behalf, skips acknowledgements, and sends with the deterministic id `employee_followup:<chat>:<message>`. Approval mode stays silent toward the team.
 - **Introductions.** Roster members the assistant has never written to are flagged in the router prompt, so the first message introduces the assistant.
+- **Holding the team to their word.** A later deadline than the one committed to is escalated to the CEO for a decision (`deadline_extension`), and the original deadline stands until they approve. A request for the CEO's answer is escalated too (`asks_ceo`). The assistant pushes back on slips and vague answers, and a question with no task news (`no_task_news`) no longer clears the deadline.
 
 **Tests.** `tests/lid-chat-merge.test.ts`, the LID cases in `tests/bounded-caches.test.ts`, the roster-id case in `tests/team-coordinator/ceo-command-handler.test.ts`, and the follow-up cases in `tests/team-coordinator/employee-reply-triage.test.ts`.
 
@@ -232,7 +233,7 @@ Run on macOS with Bun 1.4.4 and Node 26:
 
 | Command | Result |
 | --- | --- |
-| `bun run test` (parallel) | 2515 pass, 0 fail |
+| `bun run test` (parallel) | 2519 pass, 0 fail |
 | `bun run typecheck` | pass |
 | `bun run lint:ts` | pass |
 | `cd ui && bun run build` | pass |
