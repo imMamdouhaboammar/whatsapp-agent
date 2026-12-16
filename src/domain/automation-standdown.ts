@@ -22,3 +22,31 @@ export interface StandDownInput {
 export function shouldStandDownForAutomation(input: StandDownInput): boolean {
   return input.automationReplied && input.shouldSendImmediately && input.hasReply;
 }
+
+export interface StandDownTrace {
+  chatId: string;
+  messageId: string;
+  reason: string;
+  /** The draft that holds the reply the model would have sent, when one was saved. */
+  draftId: string | null;
+}
+
+/**
+ * What the cockpit is told when a turn stood down, or null when it did not. Built from the settled
+ * decision rather than from a flag, so the trace can only claim a stand-down that actually happened.
+ */
+export function standDownTrace(input: {
+  chatId: string;
+  messageId: string;
+  action: string;
+  reasoning: string;
+  draftId: string | null;
+}): StandDownTrace | null {
+  if (input.action !== 'draft' || !input.reasoning.includes(AUTOMATION_STANDDOWN_REASON)) return null;
+  return {
+    chatId: input.chatId,
+    messageId: input.messageId,
+    reason: AUTOMATION_STANDDOWN_REASON,
+    draftId: input.draftId
+  };
+}

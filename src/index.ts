@@ -4,6 +4,7 @@ import { createCapabilities, registerCapabilityRoutes } from './agent/capabiliti
 import type { SalesFollowUpContactResolver } from './sales/follow-up-routing';
 import { runInboundAutomations } from './crm/inbound-automations';
 import { isRecord } from './domain/sqlite-values';
+import { standDownTrace } from './domain/automation-standdown';
 import { AgentTurnCoordinator } from './agent/turn-coordinator';
 import { createInboundPlanner } from './agent/inbound-planner';
 import { ProductionParticipantAuthorization } from './agent/team-coordinator/production-participant-authorization';
@@ -405,6 +406,16 @@ export async function createFableWhatsAppAgent(options: {
           logEvent('info', 'draft_created', { chat: hashChatId(fusedMsg.chatId) });
           sse.broadcast('new_draft', result.draftCreated);
         }
+
+        // #415: the cockpit shows why no autopilot reply went out on this turn.
+        const stoodDown = standDownTrace({
+          chatId: fusedMsg.chatId,
+          messageId: fusedMsg.id,
+          action: result.decision.action,
+          reasoning: result.decision.reasoning,
+          draftId: result.draftCreated?.id ?? null
+        });
+        if (stoodDown) sse.broadcast('autopilot_stood_down', stoodDown);
 
         // #333: an acknowledgement can be a reaction with no text; it is delivered on its own.
         if (result.shouldSendImmediately && (result.decision.replyText || result.decision.suggestedReaction)) {

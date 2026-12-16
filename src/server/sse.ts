@@ -21,7 +21,9 @@ export type SSEEventType =
   | 'template_status_updated'
   | 'template_quality_updated'
   | 'retention_sweep'
-  | 'security_alert';
+  | 'security_alert'
+  /** #415: a deterministic automation replied, so the model's reply was kept as a draft. */
+  | 'autopilot_stood_down';
 
 export interface SSEMessage {
   event: SSEEventType;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { AgentTurnCoordinator } from '../src/agent/turn-coordinator';
-import { AUTOMATION_STANDDOWN_REASON, shouldStandDownForAutomation } from '../src/domain/automation-standdown';
+import { AUTOMATION_STANDDOWN_REASON, shouldStandDownForAutomation, standDownTrace } from '../src/domain/automation-standdown';
 import type { ModeratorAgent } from '../src/ai/moderator-agent';
 import type { MemoryStore } from '../src/domain/memory-store';
 import type { AutonomousOperator } from '../src/agent/autonomous-operator';
@@ -73,5 +73,19 @@ describe('the stand-down rule itself (#415)', () => {
     expect(shouldStandDownForAutomation({ automationReplied: false, shouldSendImmediately: true, hasReply: true })).toBe(false);
     expect(shouldStandDownForAutomation({ automationReplied: true, shouldSendImmediately: false, hasReply: true })).toBe(false);
     expect(shouldStandDownForAutomation({ automationReplied: true, shouldSendImmediately: true, hasReply: false })).toBe(false);
+  });
+});
+
+describe('the stand-down trace the cockpit reads (#415)', () => {
+  const base = { chatId: 'c1', messageId: 'm1', draftId: 'd1' };
+
+  it('reports a stand-down from the settled decision, with the draft that holds the reply', () => {
+    const trace = standDownTrace({ ...base, action: 'draft', reasoning: `base | stood down: ${AUTOMATION_STANDDOWN_REASON}` });
+    expect(trace).toEqual({ chatId: 'c1', messageId: 'm1', reason: AUTOMATION_STANDDOWN_REASON, draftId: 'd1' });
+  });
+
+  it('reports nothing when the turn sent or the reason is absent', () => {
+    expect(standDownTrace({ ...base, action: 'reply', reasoning: `base | stood down: ${AUTOMATION_STANDDOWN_REASON}` })).toBeNull();
+    expect(standDownTrace({ ...base, action: 'draft', reasoning: 'held for the owner' })).toBeNull();
   });
 });
