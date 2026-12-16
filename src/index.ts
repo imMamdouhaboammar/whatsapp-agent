@@ -336,6 +336,9 @@ export async function createFableWhatsAppAgent(options: {
       reflectionWorker?.recordActivity(fusedMsg.chatId, fusedMsg.timestamp);
 
       const isNewContact = newContactChats.delete(fusedMsg.chatId);
+      // #415: a deterministic automation that already replied owns this turn; the model's reply
+      // becomes a draft instead of a second message to the same customer.
+      let automationReplied = false;
       const crmStore = memoryStore.getCrmStore();
       if (crmStore.listAutomations().some((rule) => rule.enabled)) {
         try {
@@ -364,6 +367,7 @@ export async function createFableWhatsAppAgent(options: {
               });
             }
           });
+          automationReplied = autoResult.sentReplies.length > 0;
           if (autoResult.appliedTags.length > 0 || autoResult.updatedStage) {
             sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
           }
@@ -374,7 +378,8 @@ export async function createFableWhatsAppAgent(options: {
 
       try {
         // #334: the burst size is what the reply shape needs; the fused text alone hides it.
-        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length });
+        // #415: an automation that already replied takes the turn from the model.
+        const result = await coordinator.processInboundMessage(fusedMsg, { burstSize: burst.messages.length, automationReplied });
 
         // Broadcast thought & reasoning to live UI
         sse.broadcast('agent_thought', {

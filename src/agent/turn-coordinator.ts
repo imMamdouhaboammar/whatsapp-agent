@@ -9,6 +9,7 @@ import type {SalesAgent} from '../sales/sales-agent';
 import type {CeoCommandHandler} from './team-coordinator/executive/ceo-command-handler';
 import {ConversationQueueError, ExecutionQueue} from './execution-queue';
 import {hashChatId, logEvent} from '../observability/safe-log';
+import { AUTOMATION_STANDDOWN_REASON, shouldStandDownForAutomation } from '../domain/automation-standdown';
 
 type DecisionResult=Awaited<ReturnType<ModeratorAgent['processInboundMessage']>>;
 type CoordinatorDependencies={
@@ -32,7 +33,7 @@ export class AgentTurnCoordinator {
     this.turnTimeoutMs = options.turnTimeoutMs ?? 45_000;
     this.queue = new ExecutionQueue({ timeoutMs: this.turnTimeoutMs, maxKeys: options.maxChats ?? 1000 });
   }
-  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;burstSize?:number}):Promise<DecisionResult>{
+  async processInboundMessage(message:ChatMessage,delivery?:{historical?:boolean;replayed?:boolean;burstSize?:number;automationReplied?:boolean}):Promise<DecisionResult>{
     if(delivery?.historical||delivery?.replayed)return {
       decision:{action:'ignore',intent:'replay',reasoning:'Historical or replayed inbound message',confidence:1,simulatedDelayMs:0},
       shouldSendImmediately:false
@@ -66,12 +67,13 @@ export class AgentTurnCoordinator {
 
     let turnTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([
+      const settled = await Promise.race([
         processPromise,
         new Promise<never>((_resolve, reject) => {
           turnTimer = setTimeout(() => reject(new Error(`Agent turn timed out after ${this.turnTimeoutMs}ms`)), this.turnTimeoutMs);
         })
       ]);
+      return this.automationOutcome(message, settled, delivery?.automationReplied === true);
     }
     catch (err: unknown) {
       // Fail closed with an ignore decision: a timed-out turn must not publish,
@@ -90,6 +92,40 @@ export class AgentTurnCoordinator {
     finally {
       if (turnTimer) clearTimeout(turnTimer);
     }
+  }
+  /**
+   * #415: a deterministic automation already replied on this turn, so the model's reply becomes a
+   * draft with a recorded reason instead of a second message. A draft that cannot be saved still
+   * sends nothing: the customer has one answer either way.
+   */
+  private automationOutcome(message:ChatMessage,result:DecisionResult,automationReplied:boolean):DecisionResult{
+    const hasReply=Boolean(result.decision.replyText||result.decision.suggestedReaction);
+    if(!shouldStandDownForAutomation({automationReplied,shouldSendImmediately:result.shouldSendImmediately,hasReply}))return result;
+    const decision:AgentDecision={
+      ...result.decision,
+      action:'draft',
+      reasoning:`${result.decision.reasoning} | stood down: ${AUTOMATION_STANDDOWN_REASON}`
+    };
+    logEvent('info','autopilot_stood_down_for_automation',{chat:hashChatId(message.chatId),reason:AUTOMATION_STANDDOWN_REASON});
+    if(!this.deps.memory.saveDraft)return {decision,shouldSendImmediately:false};
+    const draftCreated:AgentDraft={
+      id:`draft_automation_${crypto.randomUUID()}`,
+      chatId:message.chatId,
+      incomingMessageId:message.id,
+      incomingText:message.text??'',
+      proposedReply:decision.replyText??'',
+      reasoning:decision.reasoning,
+      confidence:decision.confidence,
+      status:'pending',
+      createdAt:Date.now()
+    };
+    try{
+      this.deps.memory.saveDraft(draftCreated);
+    }catch(err:unknown){
+      logEvent('warn','automation_standdown_draft_save_failed',{error:describeError(err)});
+      return {decision,shouldSendImmediately:false};
+    }
+    return {decision,draftCreated,shouldSendImmediately:false};
   }
   /**
    * #318: a sales reply the agent held is kept as a draft for the owner. If the draft cannot
