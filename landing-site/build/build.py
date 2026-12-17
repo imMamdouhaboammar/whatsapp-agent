@@ -4,9 +4,11 @@ sys.path.insert(0, HERE)
 from content import LANGS
 
 css = open(os.path.join(HERE, 'base.css'), encoding='utf-8').read()
-css = css.replace('main[data-l=ar]', 'main[dir=rtl]')
-css = css.replace('html[data-lang=ar] main[data-l=en],html[data-lang=en] main[data-l=ar]{display:none}',
+VIS = 'html[data-lang=ar] main[data-l=en],html[data-lang=en] main[data-l=ar]{display:none}'
+assert VIS in css, 'base.css language-visibility rule changed; update build.py'
+css = css.replace(VIS,
                   'main{display:none}html[data-lang=eg] main[data-l=eg],html[data-lang=sa] main[data-l=sa],html[data-lang=en] main[data-l=en]{display:block}')
+css = css.replace('main[data-l=ar]', 'main[dir=rtl]')
 css += """
 .sw{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;padding:0;min-height:0}
 .sw button{background:none;border:0;min-height:42px;padding:0 12px;color:var(--mut);font:inherit;font-size:14px;cursor:pointer}
@@ -113,7 +115,13 @@ script = '''<script>
   const h = location.hash.slice(1, 3);
   if (keys.includes(h)) l = h;
   set(l);
-  document.querySelectorAll('[data-switch]').forEach(b => b.addEventListener('click', () => { set(b.dataset.switch); window.scrollTo(0, 0); }));
+  document.querySelectorAll('[data-switch]').forEach(b => b.addEventListener('click', () => {
+    const n = b.dataset.switch;
+    set(n);
+    const m = location.hash.match(/^#(eg|sa|en)(-.*)?$/);
+    if (m) { try { history.replaceState(null, '', '#' + n + (m[2] || '')); } catch (e) { location.hash = n; } }
+    window.scrollTo(0, 0);
+  }));
 }
 </script>
 </body>
