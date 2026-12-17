@@ -1,3 +1,4 @@
+import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
 import { validateInteractivePayload } from '../domain/interactive-message';
 import { secureHeaders } from 'hono/secure-headers';
@@ -64,6 +65,7 @@ import { UserMemoryManager } from '../domain/user-memory';
 import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
+import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
@@ -194,6 +196,8 @@ export interface ApiDependencies {
   funnelEngine?: FableFunnelEngine;
   dashboardToken?: string;
   ownerAgenda?: OwnerAgenda;
+  ownerAttributionReport?: OwnerAttributionReport;
+  ownerIdentityReview?: OwnerIdentityReview;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -322,6 +326,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
   };
 
   let delivery = deps.sendIntents;
+  const interactiveDelivery = () =>
+    deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
@@ -416,6 +422,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.use('*', cors({origin:(origin,c)=>trustedOrigin(origin)||origin===getEffectiveRequestOrigin(c)?origin:''}));
   const isVerifiedDashboardOwner = registerDashboardAuth(app, dashboardToken, hostPinning);
   if (deps.ownerAgenda && dashboardToken.trim()) registerOwnerAgendaRoutes(app, deps.ownerAgenda, isVerifiedDashboardOwner);
+  if (deps.ownerIdentityReview && dashboardToken.trim()) {
+    registerOwnerIdentityReview(app, deps.ownerIdentityReview, isVerifiedDashboardOwner);
+  }
+  if (deps.ownerAttributionReport && dashboardToken.trim()) {
+    registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
+  }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
   // bearer/local callers, so one session's keys never replay into another.
@@ -893,11 +905,17 @@ export function createApiServer(deps: ApiDependencies): Hono {
     });
   });
 
-  // WA-023: capability matrix for the active runtime profile
+  // A transport's wire support does not grant permission to send from the dashboard.
   app.get('/api/runtime/capabilities', (c) => {
+    const capability = 'owner:interactive-send';
+    const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
+    c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
-      capabilities: deps.capabilityMatrix ?? []
+      capabilities: [
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability),
+        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' }
+      ]
     });
   });
 
@@ -1322,8 +1340,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   app.post('/api/chats/:chatId/interactive', async (c) => {
     if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
-    const service = getDelivery();
-    if (!service.interactiveAvailable) return c.json({ error: 'Meta interactive delivery unavailable' }, 503);
+    const service = interactiveDelivery();
+    if (!service) return c.json({ error: 'Meta interactive delivery unavailable' }, 503);
     const chatId = c.req.param('chatId');
     if (!/^\d{5,20}@s\.whatsapp\.net$/.test(chatId)) return c.json({ error: 'A direct phone chat is required' }, 400);
     const body: unknown = await c.req.json().catch(() => null);

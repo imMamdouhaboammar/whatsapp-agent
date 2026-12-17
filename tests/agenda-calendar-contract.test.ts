@@ -52,3 +52,25 @@ test('future or invalid freshness and missing credentials fail before fetch', as
   await rejects(provider.fetchBusy(window));
   expect(fetched).toBe(false);
 });
+
+test('aborting while a calendar token is pending prevents any later network request', async () => {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const controller = new AbortController();
+  let calls = 0;
+  const provider = new GoogleCalendarProvider({
+    calendarId: 'fake',
+    getAccessToken: (signal) => {
+      expect(signal).toBe(controller.signal);
+      return promise;
+    },
+    fetchFn: () => {
+      calls += 1;
+      return Promise.resolve(ok({ ...coverage, calendars: { fake: { busy: [] } } }));
+    },
+  });
+  const pending = provider.fetchBusy(window, controller.signal);
+  controller.abort(new Error('Cancelled'));
+  resolve('fixture-calendar-token');
+  await rejects(pending, /Cancelled/);
+  expect(calls).toBe(0);
+});

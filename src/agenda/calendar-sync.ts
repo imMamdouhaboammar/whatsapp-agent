@@ -16,7 +16,7 @@ export interface CalendarBusyResult {
 
 export interface CalendarProvider {
   readonly name: string;
-  fetchBusy(range: { fromMs: number; toMs: number }): Promise<CalendarBusyResult>;
+  fetchBusy(range: { fromMs: number; toMs: number }, signal?: AbortSignal): Promise<CalendarBusyResult>;
 }
 
 export function isSyncStale(syncedAtMs: number, nowMs: number, staleAfterMs: number): boolean {
@@ -24,7 +24,7 @@ export function isSyncStale(syncedAtMs: number, nowMs: number, staleAfterMs: num
     nowMs < syncedAtMs || !Number.isSafeInteger(staleAfterMs) || staleAfterMs <= 0 || nowMs - syncedAtMs >= staleAfterMs;
 }
 
-type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: 'error' }) => Promise<{
+type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: 'error'; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
@@ -35,7 +35,7 @@ const MAX_BUSY_ENTRIES = 250;
 const WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/u;
 const UTC_CLOCK = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?$/u;
 
-function validateRange(range: { fromMs: number; toMs: number }): void {
+export function validateCalendarRange(range: { fromMs: number; toMs: number }): void {
   if (!Number.isSafeInteger(range.fromMs) || !Number.isSafeInteger(range.toMs) ||
       range.fromMs <= 0 || range.toMs <= range.fromMs || range.toMs - range.fromMs > MAX_RANGE_MS ||
       range.toMs > Date.UTC(9998, 0, 1)) throw new Error('Invalid calendar range');
@@ -67,17 +67,19 @@ export class GoogleCalendarProvider implements CalendarProvider {
   readonly name = 'google';
   constructor(private readonly deps: {
     fetchFn: FetchFn;
-    getAccessToken: () => Promise<string>;
+    getAccessToken: (signal?: AbortSignal) => Promise<string>;
     calendarId: string;
     now?: () => number;
   }) {}
 
-  async fetchBusy(range: { fromMs: number; toMs: number }): Promise<CalendarBusyResult> {
-    validateRange(range);
-    const token = (await this.deps.getAccessToken()).trim();
+  async fetchBusy(range: { fromMs: number; toMs: number }, signal?: AbortSignal): Promise<CalendarBusyResult> {
+    validateCalendarRange(range);
+    signal?.throwIfAborted();
+    const token = (await this.deps.getAccessToken(signal)).trim();
+    signal?.throwIfAborted();
     if (!token) throw new Error('Calendar credential unavailable');
     const response = await this.deps.fetchFn('https://www.googleapis.com/calendar/v3/freeBusy', {
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'error', signal,
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         timeMin: new Date(range.fromMs).toISOString(),
@@ -110,19 +112,21 @@ export class MicrosoftCalendarProvider implements CalendarProvider {
   readonly name = 'microsoft';
   constructor(private readonly deps: {
     fetchFn: FetchFn;
-    getAccessToken: () => Promise<string>;
+    getAccessToken: (signal?: AbortSignal) => Promise<string>;
     now?: () => number;
   }) {}
 
-  async fetchBusy(range: { fromMs: number; toMs: number }): Promise<CalendarBusyResult> {
-    validateRange(range);
-    const token = (await this.deps.getAccessToken()).trim();
+  async fetchBusy(range: { fromMs: number; toMs: number }, signal?: AbortSignal): Promise<CalendarBusyResult> {
+    validateCalendarRange(range);
+    signal?.throwIfAborted();
+    const token = (await this.deps.getAccessToken(signal)).trim();
+    signal?.throwIfAborted();
     if (!token) throw new Error('Calendar credential unavailable');
     const start = encodeURIComponent(new Date(range.fromMs).toISOString());
     const end = encodeURIComponent(new Date(range.toMs).toISOString());
     const response = await this.deps.fetchFn(
       `https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${start}&endDateTime=${end}&$select=start,end,showAs&$top=250`,
-      { method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${token}`, prefer: 'outlook.timezone="UTC"' } },
+      { method: 'GET', redirect: 'error', signal, headers: { authorization: `Bearer ${token}`, prefer: 'outlook.timezone="UTC"' } },
     );
     if (!response.ok) throw new Error(`Microsoft calendarView failed: ${response.status}`);
     const payload: unknown = await response.json();
