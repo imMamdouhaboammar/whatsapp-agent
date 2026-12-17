@@ -16,6 +16,7 @@ export type FastDecisionLifecycleState = 'off' | 'observing' | 'deciding';
 export type FastDecisionCoverageReason =
   | 'timeout'
   | 'http_error'
+  | 'low_confidence'
   | 'invalid_response'
   | 'not_configured'
   | 'empty_content'
@@ -124,23 +125,23 @@ export function resolveEffectiveState(
   input: {
     stored?: unknown;
     envOverride?: unknown;
-    jevConfigured: boolean;
-    routerEnabled: boolean;
-    ownerOptIn?: boolean;
-    promotionVerified?: boolean;
+    jevConfigured: unknown;
+    routerEnabled: unknown;
+    ownerOptIn?: unknown;
+    promotionVerified?: unknown;
   },
 ): EffectiveStateResolution {
   const blockers: string[] = [];
   const requested = isLifecycleState(input.stored) ? input.stored : 'off';
   if (input.stored !== undefined && !isLifecycleState(input.stored)) blockers.push('invalid_stored_state');
   if (input.envOverride !== undefined && !isLifecycleState(input.envOverride)) blockers.push('invalid_env_override');
-  if (!input.ownerOptIn) blockers.push('owner_opt_in_required');
-  if (!input.routerEnabled) blockers.push('router_disabled');
-  if (!input.jevConfigured) blockers.push('jev_not_configured');
+  if (input.ownerOptIn !== true) blockers.push('owner_opt_in_required');
+  if (input.routerEnabled !== true) blockers.push('router_disabled');
+  if (input.jevConfigured !== true) blockers.push('jev_not_configured');
   if (blockers.length > 0 || input.envOverride === 'off') return { state: 'off', requested, blockers };
   if (requested === 'deciding') {
     if (task.observeOnly) blockers.push('observe_only');
-    if (!input.promotionVerified) blockers.push('promotion_not_verified');
+    if (input.promotionVerified !== true) blockers.push('promotion_not_verified');
     if (input.envOverride === 'observing') blockers.push('env_observing_ceiling');
     if (blockers.length > 0) return { state: 'observing', requested, blockers };
   }
@@ -210,11 +211,16 @@ export interface CircuitBreakerSnapshot {
   consecutiveFailures: number;
 }
 
+interface CircuitBreakerPermit {
+  settle(outcome: 'success' | 'failure' | 'cancelled'): void;
+}
+
 /** Per-task circuit breaker: opens after consecutive Jev failures, probes once after cooldown. */
 export class FastDecisionCircuitBreaker {
   private consecutiveFailures = 0;
   private openedAt: number | null = null;
   private probeInFlight = false;
+  private generation = 0;
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
   private readonly now: () => number;
@@ -231,24 +237,32 @@ export class FastDecisionCircuitBreaker {
     return { state, consecutiveFailures: this.consecutiveFailures };
   }
 
-  allow(): boolean {
+  acquire(): CircuitBreakerPermit | null {
     const state = this.snapshot().state;
-    if (state === 'closed') return true;
-    if (state === 'open' || this.probeInFlight) return false;
-    this.probeInFlight = true;
-    return true;
-  }
-
-  recordSuccess(): void {
-    this.consecutiveFailures = 0;
-    this.openedAt = null;
-    this.probeInFlight = false;
-  }
-
-  recordFailure(): void {
-    this.probeInFlight = false;
-    this.consecutiveFailures += 1;
-    if (this.consecutiveFailures >= this.failureThreshold) this.openedAt = this.now();
+    if (state === 'open' || this.probeInFlight) return null;
+    const probe = state === 'half_open';
+    if (probe) this.probeInFlight = true;
+    const generation = this.generation;
+    let settled = false;
+    return {
+      settle: (outcome) => {
+        if (settled || generation !== this.generation) return;
+        settled = true;
+        if (probe) this.probeInFlight = false;
+        if (outcome === 'cancelled') return;
+        if (outcome === 'success') {
+          this.consecutiveFailures = 0;
+          this.openedAt = null;
+          if (probe) this.generation += 1;
+          return;
+        }
+        this.consecutiveFailures += 1;
+        if (probe || this.consecutiveFailures >= this.failureThreshold) {
+          this.openedAt = this.now();
+          this.generation += 1;
+        }
+      },
+    };
   }
 }
 
@@ -272,9 +286,8 @@ export const PROMOTION_MIN_CONCORDANCE = 0.8;
 export const PROMOTION_MAX_COVERAGE_RATE = 0.2;
 
 /**
- * Promotion checklist data for the operator surface. Shown, not silently auto-enforced:
- * the owner may promote past unmet items by explicitly acknowledging the blockers.
- * (Observe-only refusal and confirmation are enforced separately.)
+ * Comparison checklist for the operator surface. Passing it does not grant owner opt-in
+ * or substitute for verification when applying a promotion.
  */
 export function promotionChecklist(
   task: FastDecisionTask,
@@ -313,8 +326,8 @@ export function promotionChecklist(
     },
     {
       id: 'circuit_closed',
-      label: 'Circuit breaker is not open',
-      met: evidence.breakerState !== 'open',
+      label: 'Circuit breaker is closed',
+      met: evidence.breakerState === 'closed',
       detail: evidence.breakerState,
     },
   ];

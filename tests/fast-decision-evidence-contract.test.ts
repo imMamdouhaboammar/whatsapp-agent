@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { FastDecisionStore } from '../src/ai/fast-decision/observation-store';
-import { FastDecisionCircuitBreaker, getFastDecisionTask, resolveEffectiveState } from '../src/ai/fast-decision/tasks';
+import { FastDecisionCircuitBreaker, getFastDecisionTask, promotionChecklist, resolveEffectiveState } from '../src/ai/fast-decision/tasks';
 
 const task = getFastDecisionTask('model_route');
 if (!task) throw new Error('Expected model-route task');
@@ -14,6 +14,11 @@ test('external comparison stays off until the owner explicitly opts in', () => {
   expect(resolveEffectiveState(task, { ...ready, stored: 'observing', ownerOptIn: true, envOverride: 'bogus' }).state).toBe('off');
 });
 
+test('truthy configuration values are not owner authorization or verified evidence', () => {
+  expect(resolveEffectiveState(task, { ...ready, stored: 'observing', ownerOptIn: 'false' }).state).toBe('off');
+  expect(resolveEffectiveState(task, { ...ready, stored: 'deciding', ownerOptIn: true, promotionVerified: 'true' }).state).toBe('observing');
+});
+
 test('environment cannot promote, and stored promotion still needs explicit verified evidence', () => {
   expect(resolveEffectiveState(task, { ...ready, ownerOptIn: true, envOverride: 'deciding' }).state).toBe('off');
   expect(resolveEffectiveState(task, { ...ready, ownerOptIn: true, stored: 'deciding' }).state).toBe('observing');
@@ -21,16 +26,47 @@ test('environment cannot promote, and stored promotion still needs explicit veri
   expect(resolveEffectiveState(task, { ...ready, ownerOptIn: true, stored: 'deciding', promotionVerified: true, envOverride: 'off' }).state).toBe('off');
 });
 
-test('the circuit breaker gives only one probe permission after cooldown', () => {
+test('the circuit breaker reserves one half-open probe and ignores previous-generation results', () => {
   let now = 1_000;
   const breaker = new FastDecisionCircuitBreaker({ failureThreshold: 1, cooldownMs: 10, now: () => now });
-  breaker.recordFailure();
-  expect(breaker.allow()).toBe(false);
+  const slowSuccess = breaker.acquire();
+  const slowFailure = breaker.acquire();
+  breaker.acquire()?.settle('failure');
+  expect(breaker.acquire()).toBeNull();
+  slowSuccess?.settle('success');
+  expect(breaker.snapshot().state).toBe('open');
   now += 10;
-  expect(breaker.allow()).toBe(true);
-  expect(breaker.allow()).toBe(false);
-  breaker.recordSuccess();
-  expect(breaker.allow()).toBe(true);
+  const probe = breaker.acquire();
+  expect(probe).not.toBeNull();
+  expect(breaker.acquire()).toBeNull();
+  slowFailure?.settle('failure');
+  expect(breaker.snapshot().state).toBe('half_open');
+  expect(breaker.acquire()).toBeNull();
+  probe?.settle('success');
+  expect(breaker.snapshot().state).toBe('closed');
+  probe?.settle('failure');
+  expect(breaker.snapshot().state).toBe('closed');
+});
+
+test('failing the probe starts a fresh cooldown without admitting a competing probe', () => {
+  let now = 1_000;
+  const breaker = new FastDecisionCircuitBreaker({ failureThreshold: 1, cooldownMs: 10, now: () => now });
+  breaker.acquire()?.settle('failure');
+  now += 10;
+  const probe = breaker.acquire();
+  expect(probe).not.toBeNull();
+  probe?.settle('failure');
+  expect(breaker.acquire()).toBeNull();
+  now += 9;
+  expect(breaker.acquire()).toBeNull();
+  now += 1;
+  expect(breaker.acquire()).not.toBeNull();
+});
+
+test('promotion checklist requires a closed circuit, including after a cooldown', () => {
+  const comparison = { jevConfigured: true, compared30d: 30, concordanceRate30d: 0.95, coverageRate30d: 0 };
+  expect(promotionChecklist(task, { ...comparison, breakerState: 'half_open' }).blockers).toContain('circuit_open');
+  expect(promotionChecklist(task, { ...comparison, breakerState: 'closed' }).blockers).toEqual([]);
 });
 
 test('coverage and replay cannot poison live comparison evidence', () => {

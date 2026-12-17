@@ -67,7 +67,7 @@ const RETENTION_MS = 35 * 86_400_000;
 const MAX_STATS_ROWS = 20_000;
 
 const COVERAGE_REASONS: ReadonlySet<string> = new Set([
-  'timeout', 'http_error', 'invalid_response', 'not_configured', 'empty_content',
+  'timeout', 'http_error', 'low_confidence', 'invalid_response', 'not_configured', 'empty_content',
   'invalid_endpoint', 'invalid_config', 'circuit_open', 'incumbent_covered', 'router_error',
 ]);
 
