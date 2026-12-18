@@ -42,14 +42,19 @@ function waitedLabel(createdAt: number, now: number, tr: (arabic: string, englis
 
 /** The contact behind a chat id: its saved name and number, or the number in a phone-based id. */
 function contactLabel(chatId: string, contacts: ModeratorDrawerProps['contacts']): { name: string; phone?: string } | undefined {
+  const [user, server] = chatId.split('@');
+  // A @lid id is WhatsApp's internal number, not the customer's phone. The chat store
+  // also saves it as the chat's phone and, with no sender name, as its name.
+  const lid = server === 'lid';
   const known = contacts?.[chatId];
-  const phone = known?.phone?.trim() || undefined;
-  const name = known?.name?.trim();
+  const isLidNumber = (value?: string) => lid && Boolean(value) && value?.replace(/\D/g, '') === user;
+  const storedPhone = known?.phone?.trim() || undefined;
+  const phone = isLidNumber(storedPhone) ? undefined : storedPhone;
+  const savedName = known?.name?.trim();
+  const name = isLidNumber(savedName) ? undefined : savedName;
   if (name) return { name, phone: phone && phone.replace(/\D/g, '') !== name.replace(/\D/g, '') ? phone : undefined };
   if (phone) return { name: phone };
-  const [user, server] = chatId.split('@');
-  // A @lid id is WhatsApp's internal number, not the customer's phone, so it never names anyone.
-  return server === 'lid' || !user ? undefined : { name: user };
+  return lid || !user ? undefined : { name: user };
 }
 
 function confidenceLabel(value: number): string {
@@ -88,8 +93,10 @@ export function ModeratorDrawer({
   useEffect(() => {
     if (!hasPendingDrafts) return undefined;
     // Keep each card's waiting time current while someone is waiting.
+    // Start from the current time: drafts can arrive after a quiet spell with a stale clock.
+    const refresh = window.setTimeout(() => setNow(Date.now()), 0);
     const timer = window.setInterval(() => setNow(Date.now()), MINUTE / 2);
-    return () => window.clearInterval(timer);
+    return () => { window.clearTimeout(refresh); window.clearInterval(timer); };
   }, [hasPendingDrafts]);
   const activeTab = assistantTab ?? localTab;
   const memoryVisible = view === 'memory' || (view === 'assistant' && activeTab === 'memory');

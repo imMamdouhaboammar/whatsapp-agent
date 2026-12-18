@@ -39,6 +39,19 @@ await test('queue card names the contact instead of the raw WhatsApp id', () => 
   assert.doesNotMatch(visible, /208123456789012/, 'internal LID must not be shown as the contact');
 });
 
+await test('a @lid chat never shows its internal number, even where the store saved it as phone or name', () => {
+  const visible = text(render('en', {
+    drafts: [draft('d1', '208123456789012@lid', 3), draft('d2', '208999888777666@lid', 2)],
+    contacts: {
+      '208123456789012@lid': { name: '+208123456789012', phone: '+208123456789012' },
+      '208999888777666@lid': { name: 'Karim', phone: '+208999888777666' }
+    }
+  }));
+  assert.doesNotMatch(visible, /208123456789012|208999888777666/);
+  assert.match(visible, /Unsaved contact/);
+  assert.match(visible, /Karim/);
+});
+
 await test('queue card falls back to the phone part of a phone-number chat id', () => {
   const visible = text(render('en', { drafts: [draft('d1', '201001234567@s.whatsapp.net', 3)] }));
   assert.match(visible, /201001234567/);
