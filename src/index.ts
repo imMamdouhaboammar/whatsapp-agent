@@ -41,6 +41,7 @@ import { SendIntentService, type VerifiedTemplateAuthorization } from './domain/
 import { WebhookReplayService } from './domain/webhook-archive';
 import { classifyFailure } from './domain/failure-classification';
 import type { SendIntent } from './domain/send-ledger';
+import { validateInteractivePayload } from './domain/interactive-message';
 import { DiagnosticsCore } from './observability/diagnostics-core';
 import { HumanRateLimiter } from './domain/rate-limiter';
 import type { ChatMessage } from './domain/types';
@@ -76,7 +77,7 @@ import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
 import { toNativeChoiceReceipt } from './domain/interactive-message';
-import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
+import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic, flushConversions, metaSenderFromEnv, syncConversions } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
 import { bootWithRuntimeAttach, readRuntimeAttachConfig, type RuntimeReadMcpHandler } from './server/runtime-attach';
@@ -198,6 +199,34 @@ export async function createFableWhatsAppAgent(options: {
       .filter((m) => !m.isFromMe && m.text.trim().length > 0)
       .map((m) => ({ id: m.id, text: m.text, at: m.timestamp }))
   });
+  // #463: keep the conversion ledger current for the brand this runtime captures attribution
+  // for, then deliver what is due. The sender exists only when the owner's ad-account values
+  // are configured; without them the conversions wait in the outbox as pending rather than
+  // going to an endpoint nobody configured, and a repeat sync cannot enqueue one twice.
+  const conversionSender = metaSenderFromEnv(process.env);
+  const conversionSyncTimer = attributionStore && brandId
+    ? setInterval(() => {
+        void (async () => {
+          try {
+            syncConversions(attributionStore, capabilities.salesPipeline.listPipeline(brandId, 500));
+          } catch (error) {
+            logEvent('warn', 'attribution_conversion_sync_failed', { error: describeError(error) });
+            return;
+          }
+          if (!conversionSender) return;
+          try {
+            const flushed = await flushConversions(attributionStore, conversionSender);
+            if (flushed.sent || flushed.failed || flushed.dead) {
+              logEvent('info', 'attribution_conversions_flushed', { ...flushed });
+            }
+          } catch (error) {
+            logEvent('warn', 'attribution_conversion_flush_failed', { error: describeError(error) });
+          }
+        })();
+      }, 15 * 60_000)
+    : undefined;
+  conversionSyncTimer?.unref();
+
   const audioTranscriber = new AudioTranscriber(geminiClient);
   const voiceSynthesizer = runtimeProfile.voiceEnabled ? new VoiceSynthesizer({vertexOnly: modelProvider.provider === 'vertex', provider: modelProvider.provider, apiKey: process.env.GEMINI_API_KEY}) : undefined;
   const rateLimiter = new HumanRateLimiter();
@@ -370,7 +399,8 @@ export async function createFableWhatsAppAgent(options: {
         isFromMe: false,
         type: 'text',
         replyToId: burst.replyToId,
-        quotedMessage: burst.quotedMessage
+        quotedMessage: burst.quotedMessage,
+        ...(burst.interactiveSelection ? { interactiveSelection: burst.interactiveSelection } : {})
       };
 
       logEvent('info', 'burst_fused', describeBurst(fusedMsg));
@@ -393,6 +423,25 @@ export async function createFableWhatsAppAgent(options: {
             chatId: fusedMsg.chatId,
             text: fusedMsg.text ?? '',
             isNewContact,
+            selection: fusedMsg.interactiveSelection,
+            sendInteractive: async (targetChatId, payload) => {
+              const sendIntents = deferredServices.sendIntents;
+              if (!sendIntents) return;
+              const replyIdx = ++autoReplyIndex;
+              await rateLimiter.enqueue(targetChatId, async () => {
+                await sendIntents.sendInteractive({
+                  sourceKind: 'autopilot',
+                  sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:automation-interactive:${replyIdx}`,
+                  sourceRevision: 1,
+                  actionKind: 'interactive',
+                  chatId: targetChatId,
+                  text: payload.body,
+                  interactive: payload,
+                  policyRevision: moderatorAgent.getPolicy().version
+                });
+                sse.broadcast('chat_updated', { chatId: targetChatId });
+              });
+            },
             sendText: async (targetChatId, text) => {
               const sendIntents = deferredServices.sendIntents;
               if (!sendIntents) return { disposition: 'failed' as const, state: 'unavailable' };
@@ -523,6 +572,31 @@ export async function createFableWhatsAppAgent(options: {
               if (!replyText) {
                 sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
                 return;
+              }
+
+              // #418: an offered prompt goes out as choices (native on Meta,
+              // numbered text on Baileys), with the final reply text as its body.
+              if (result.decision.interactive) {
+                const validated = validateInteractivePayload({ ...result.decision.interactive, body: replyText });
+                if (validated.ok) {
+                  const interactiveResult = await sendIntents.sendInteractive({
+                    sourceKind: 'autopilot',
+                    sourceId: `${fusedMsg.chatId}:${fusedMsg.id}:interactive`,
+                    sourceRevision: 1,
+                    actionKind: 'interactive',
+                    chatId: fusedMsg.chatId,
+                    text: validated.value.body,
+                    interactive: validated.value,
+                    replyToMessageId: fusedMsg.id,
+                    policyRevision: moderatorAgent.getPolicy().version
+                  });
+                  if (!['accepted', 'delivered', 'read'].includes(interactiveResult.intent.state)) {
+                    logEvent('warn', 'interactive_delivery_pending', { state: interactiveResult.intent.state });
+                  }
+                  sse.broadcast('chat_updated', { chatId: fusedMsg.chatId });
+                  return;
+                }
+                logEvent('warn', 'interactive_prompt_dropped', { reason: 'final reply text broke Meta caps; sending text' });
               }
 
               // 2. Decide between Voice Note (PTT) vs Split Text Bubbles
@@ -1475,6 +1549,7 @@ export async function createFableWhatsAppAgent(options: {
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
+      ledger: () => attributionStore.listConversions(brandId, 100),
       readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
@@ -1629,6 +1704,7 @@ export async function createFableWhatsAppAgent(options: {
     }
     await webhookDrainFinished;
     clearInterval(attributionTimer);
+    if (conversionSyncTimer) clearInterval(conversionSyncTimer);
     attributionStore?.close();
     memoryStore.close();
     rsiLedger.close();

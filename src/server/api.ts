@@ -1,6 +1,6 @@
 import { registerOwnerAttributionReport, type OwnerAttributionReport } from '../attribution/owner-report';
+import { registerOwnerPromptRoutes, type OwnerPromptReport } from '../prompts/routes';
 import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-agenda';
-import { validateInteractivePayload } from '../domain/interactive-message';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
@@ -20,6 +20,7 @@ import type { MemoryStore } from '../domain/memory-store';
 import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
+import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
@@ -197,6 +198,8 @@ export interface ApiDependencies {
   dashboardToken?: string;
   ownerAgenda?: OwnerAgenda;
   ownerAttributionReport?: OwnerAttributionReport;
+  /** #459: the composed prompt a scope resolves to right now; read-only. */
+  ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
@@ -427,6 +430,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   }
   if (deps.ownerAttributionReport && dashboardToken.trim()) {
     registerOwnerAttributionReport(app, deps.ownerAttributionReport, isVerifiedDashboardOwner);
+  }
+  if (deps.ownerPromptReport && dashboardToken.trim()) {
+    registerOwnerPromptRoutes(app, deps.ownerPromptReport, isVerifiedDashboardOwner);
   }
   // #454: dashboard writes reserve idempotency receipts scoped to the
   // owner session (browser epoch) or the shared owner identity for
@@ -1256,12 +1262,14 @@ export function createApiServer(deps: ApiDependencies): Hono {
       : new Map<string, number>();
 
     const outstanding: ChatMessage[] = outstandingIntents.map((intent): ChatMessage => {
-      return {
+      const message: ChatMessage = {
         id: `intent:${intent.id}`,
         sendIntentId: intent.id,
         chatId: intent.chatId,
         sender: 'me',
-        text: intent.text,
+        text: intent.actionKind === 'interactive' && intent.interactive
+          ? renderInteractiveSummary(intent.interactive)
+          : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
         type: intent.actionKind === 'voice' ? 'audio' : 'text',
@@ -1271,6 +1279,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         lastAttemptAt: lastAttemptMap.get(intent.id),
         nativeMessageId: intent.nativeMessageId
       };
+      if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      return message;
     });
     messages.push(...outstanding);
     messages.sort((a, b) => a.timestamp - b.timestamp);
@@ -2742,6 +2752,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     memoryStore: deps.memoryStore,
     usageLedger,
     trafficRadar,
+    isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
+    fastDecisionRunner: deps.moderatorAgent.getFastDecisionRunner(),
   });
   registerFounderRoutes(app);
   registerFablePatchRoutes(app, {

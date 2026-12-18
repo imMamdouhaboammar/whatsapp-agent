@@ -35,6 +35,28 @@ async function handleResponse<T>(res: Response, fallbackError: string, matches: 
   return value;
 }
 
+/** #456: one Jev fast-decision operator card. */
+export interface FastDecisionCardDto {
+  id: string;
+  family: 'replace' | 'add' | 'cascade';
+  incumbent: string;
+  observeOnly: boolean;
+  storedState: 'off' | 'observing' | 'deciding' | null;
+  effectiveState: 'off' | 'observing' | 'deciding';
+  blockers: string[];
+  checklist: Array<{ id: string; label: string; met: boolean; detail: string }>;
+  concordance: {
+    d7: { compared: number; agreed: number; rate: number | null };
+    d30: { compared: number; agreed: number; rate: number | null };
+    replay: { compared: number; agreed: number; rate: number | null };
+  };
+  coverage: { count30d: number; rate30d: number; byReason: Record<string, unknown> };
+  latency: { avgMs: number | null; p95Ms: number | null };
+  costMicroUsd30d: number;
+  breaker: { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number };
+  lastObservationAt: number | null;
+}
+
 export interface BrandScope { brandId: string; token?: string }
 export interface BrandSourceInput { type: 'faq' | 'text' | 'csv'; authority: 'official' | 'working' | 'external'; locator: string; content: string }
 
@@ -579,6 +601,16 @@ export const api = {
     return handleResponse(res, 'Failed to send interactive prompt', responseContracts.sendInteractive);
   },
 
+  /** #418: sends reply buttons/a list; deliveryMode says native choices vs numbered-text fallback. */
+  async sendInteractiveMessage(chatId: string, interactive: InteractivePayload, replyToMessageId?: string, clientMutationId?: string): Promise<{ success: boolean; message?: ChatMessage; state: string; intentId: string; deliveryMode?: 'interactive' | 'text_fallback' }> {
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/interactive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interactive, replyToMessageId, clientMutationId: clientMutationId || crypto.randomUUID() })
+    });
+    return handleResponse(res, 'Failed to send interactive message', responseContracts.sendInteractive);
+  },
+
   async retrySendIntent(intentId: string, clientMutationId: string): Promise<{ success: boolean; state: string; intentId: string }> {
     const res = await fetch(`${BASE_URL}/send-intents/${encodeURIComponent(intentId)}/retry`, {
       method: 'POST',
@@ -821,6 +853,25 @@ export const api = {
     const body: unknown = await res.json().catch(() => null);
     if (!responseContracts.compactionResolution(body)) throw new ApiError('Failed to save the decision on the rule merge', res.status);
     return body.status;
+  },
+
+  /** #456: Jev fast-decision operator cards. */
+  async getFastDecisions(): Promise<{ tasks: FastDecisionCardDto[] }> {
+    const res = await fetch(`${BASE_URL}/ai/fast-decisions`);
+    return handleResponse(res, 'Failed to load fast-decision tasks', responseContracts.fastDecisions);
+  },
+
+  /** #456: explicit owner promotion/demotion; the server enforces confirmation and blockers. */
+  async setFastDecisionState(
+    taskId: string,
+    input: { state: 'off' | 'observing' | 'deciding'; confirm: boolean; acknowledgeBlockers?: boolean; reason?: string },
+  ): Promise<{ task: FastDecisionCardDto }> {
+    const res = await fetch(`${BASE_URL}/ai/fast-decisions/${encodeURIComponent(taskId)}/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return handleResponse(res, 'Fast-decision state change refused', responseContracts.fastDecisionState);
   },
 
   async getWorkspaceStats(): Promise<WorkspaceStats> {

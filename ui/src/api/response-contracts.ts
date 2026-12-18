@@ -1,3 +1,4 @@
+import type { InteractivePayload } from './types';
 import { isNativeChoiceReceipt } from '../../../src/domain/interactive-message';
 
 export type ResponseContract<T> = (value: unknown) => value is T;
@@ -136,6 +137,23 @@ type ReturnTypeFromStatus = ContractOutput<typeof pairingStatus> | ContractOutpu
 const quotedMessage = fields({
   id: string, sender: string, senderName: optionalString, text: string, type: optionalString,
 });
+const interactiveButton = fields({ id: string, title: string });
+const interactiveRow = fields({ id: string, title: string, description: optionalString });
+const interactivePayload = (value: unknown): value is InteractivePayload => {
+  if (!record(value) || typeof value.body !== 'string') return false;
+  if (value.kind === 'buttons') return Array.isArray(value.buttons) && value.buttons.every(interactiveButton);
+  if (value.kind === 'list') {
+    return typeof value.buttonLabel === 'string' && Array.isArray(value.sections) &&
+      value.sections.every((section) => record(section) && Array.isArray(section.rows) && section.rows.every(interactiveRow));
+  }
+  return false;
+};
+const interactiveSelection = fields({
+  status: oneOf('matched', 'unknown_selection', 'stale_prompt', 'expired_prompt', 'no_prompt'),
+  tapKind: oneOf('button_reply', 'list_reply', 'template_button', 'text_fallback'),
+  selectedId: string, selectedTitle: string, selectedDescription: optionalString,
+  promptMessageId: optionalString, promptIntentId: optionalString,
+});
 const chatMessage = fields({
   id: string, chatId: string, sender: string, senderName: optionalString, text: string,
   timestamp: number, isFromMe: boolean, type: oneOf('text', 'audio', 'image', 'video', 'document', 'other'),
@@ -143,7 +161,9 @@ const chatMessage = fields({
   quotedMessage: optional(quotedMessage), reactions: optional(strings),
   status: optional(oneOf('pending', 'sent', 'delivered', 'read')), sendIntentId: optionalString,
   deliveryState: optional(oneOf('queued', 'attempting', 'uncertain', 'failed')),
-  lastAttemptAt: optionalNumber, nativeMessageId: optionalString, nativeChoice: optional(isNativeChoiceReceipt),
+  lastAttemptAt: optionalNumber, nativeMessageId: optionalString,
+  interactive: optional(interactivePayload), interactiveSelection: optional(interactiveSelection),
+  nativeChoice: optional(isNativeChoiceReceipt),
 });
 
 const chatSummary = fields({
@@ -188,6 +208,7 @@ const agentDraft = fields({
   status: oneOf('pending', 'approved', 'rejected', 'sent', 'expired'), createdAt: number,
   expiresAt: optionalNumber, hold: optional(draftHold),
   modelRouting: optional(modelRouting), toolCall: optional(pendingToolCall), claimGate: optional(claimGateTrace),
+  interactive: optional(interactivePayload),
 });
 const dossier = fields({
   chatId: string, name: string, phone: optionalString,
@@ -307,6 +328,24 @@ const compactionProposal = fields({
   id: string, createdAt: number, originalRules: strings, proposedRules: strings, droppedRules: strings,
 });
 
+const fastDecisionConcordance = fields({ compared: number, agreed: number, rate: nullable(number) });
+const fastDecisionCard = fields({
+  id: string,
+  family: oneOf('replace', 'add', 'cascade'),
+  incumbent: string,
+  observeOnly: boolean,
+  storedState: nullable(oneOf('off', 'observing', 'deciding')),
+  effectiveState: oneOf('off', 'observing', 'deciding'),
+  blockers: strings,
+  checklist: array(fields({ id: string, label: string, met: boolean, detail: string })),
+  concordance: fields({ d7: fastDecisionConcordance, d30: fastDecisionConcordance, replay: fastDecisionConcordance }),
+  coverage: fields({ count30d: number, rate30d: number, byReason: record }),
+  latency: fields({ avgMs: nullable(number), p95Ms: nullable(number) }),
+  costMicroUsd30d: number,
+  breaker: fields({ state: oneOf('closed', 'open', 'half_open'), consecutiveFailures: number }),
+  lastObservationAt: nullable(number),
+});
+
 const interactiveSendShape = fields({
   success: boolean,
   state: oneOf('queued', 'attempting', 'accepted', 'delivered', 'read', 'uncertain', 'failed', 'superseded'),
@@ -321,8 +360,9 @@ const sendInteractive: ResponseContract<ContractOutput<typeof interactiveSendSha
   && value.intentId.trim().length > 0
   && value.success === ['accepted', 'delivered', 'read'].includes(value.state)
   && value.needsReconciliation === (value.state === 'uncertain');
-
 export const responseContracts = {
+  fastDecisions: fields({ tasks: array(fastDecisionCard) }),
+  fastDecisionState: fields({ task: fastDecisionCard }),
   brandSources: fields({sources:array(brandSource)}),
   brandTools: fields({tools:array(fields({name:string,kind:oneOf('read','write'),scope:string}))}),
   brandConflicts: fields({conflicts:array(fields({field:oneOf('returns_days'),values:array(number),sourceIds:strings,versionIds:strings}))}),

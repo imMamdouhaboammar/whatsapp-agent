@@ -1,4 +1,4 @@
-import { renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
+import { renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -9,6 +9,7 @@ import { RecipientBindingChangedError } from '../identity/contact-directory';
 import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import type { DiagnosticsCore, DiagnosticStage, DiagnosticOutcome, ReceiptState } from '../observability/diagnostics-core';
 import { MessageSplitter } from './message-splitter';
+import { canonicalizeParticipantJid, phoneVariantChatIds } from '../crm/phone';
 import { describeError, logEvent } from '../observability/safe-log';
 import { metaRetryDecision, type MetaErrorExplanation } from '../transport/meta-error';
 import { MetaCloudNotSentError, MetaCloudTransportError } from '../transport/meta-cloud-api';
@@ -29,6 +30,7 @@ export interface SendResult {
   intent: SendIntent;
   message?: ChatMessage;
   metaError?: MetaErrorExplanation;
+  interactiveDelivery?: 'interactive' | 'text_fallback';
 }
 
 type SendText = (
@@ -218,6 +220,38 @@ export class SendIntentService {
     return Boolean(this.options.interactiveTransport && this.options.recipientDirectory && this.options.brandId);
   }
 
+  async sendInteractive(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'interactive' || !input.interactive) {
+      throw new Error('Interactive delivery requires an interactive payload');
+    }
+    const validated = validateInteractivePayload(input.interactive);
+    if (!validated.ok) throw new Error('Invalid interactive payload');
+    this.requireAutopilotMode(input);
+    const transport = this.options.interactiveTransport;
+    if (transport && this.interactiveAvailable) {
+      const ledger = this.options.memoryStore.getSendLedger();
+      const { intent, created } = ledger.createIntentWithStatus(this.captureRecipient({
+        ...input,
+        text: validated.value.body,
+        interactive: validated.value,
+        transportAccountId: input.transportAccountId ?? transport.accountId,
+      }));
+      if (created) this.observeCreated(intent);
+      const res = await this.dispatch(intent.id);
+      return { ...res, interactiveDelivery: 'interactive' };
+    }
+    const fallbackText = renderInteractiveFallbackText(validated.value);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input,
+      actionKind: 'text',
+      text: fallbackText,
+      interactive: undefined,
+    }));
+    if (created) this.observeCreated(intent);
+    const res = await this.dispatch(intent.id);
+    return { ...res, interactiveDelivery: 'text_fallback' };
+  }
+
   async sendOwnerInteractive(input: { chatId: string; sourceId: string; payload: InteractivePayload }): Promise<SendResult> {
     const transport = this.options.interactiveTransport;
     if (!transport || !this.interactiveAvailable) throw new Error('Interactive delivery unavailable');
@@ -240,20 +274,25 @@ export class SendIntentService {
   }
 
   private captureRecipient(input: SendIntentInput): SendIntentInput {
+    // One canonical identity at the send boundary (#414): phone-variant chat
+    // ids route and record under the canonical id; group/LID/broadcast ids
+    // pass through exactly.
+    const canonicalChatId = canonicalizeParticipantJid(input.chatId);
+    const canonicalInput = canonicalChatId === input.chatId ? input : { ...input, chatId: canonicalChatId };
     const directory = this.options.recipientDirectory;
-    if (!directory) return input;
+    if (!directory) return canonicalInput;
     if (!this.options.brandId) {
       throw new Error('brandId is required when recipientDirectory is configured');
     }
     const binding = directory.bindRecipient({
       brandId: this.options.brandId,
-      jid: input.chatId
+      jid: canonicalInput.chatId
     });
-    if (input.recipientBinding &&
-        JSON.stringify(input.recipientBinding) !== JSON.stringify(binding)) {
+    if (canonicalInput.recipientBinding &&
+        JSON.stringify(canonicalInput.recipientBinding) !== JSON.stringify(binding)) {
       throw new RecipientBindingChangedError();
     }
-    return { ...input, recipientBinding: binding };
+    return { ...canonicalInput, recipientBinding: binding };
   }
 
   private destinationFor(intent: SendIntent): string {
@@ -311,7 +350,18 @@ export class SendIntentService {
   }
 
   private requireAutopilotMode(input: SendIntentInput): void {
-    if (input.sourceKind === 'autopilot' && this.options.memoryStore.getChat(input.chatId)?.agentMode !== 'autopilot') {
+    if (input.sourceKind !== 'autopilot') return;
+    // A variant chat id (legacy trunk/00 form) holding a non-autopilot mode
+    // blocks the send too: canonical routing must not bypass the owner's
+    // manual handling of the same person under a variant id (#414).
+    const chatIds = phoneVariantChatIds(input.chatId);
+    const candidates = chatIds.length ? chatIds : [input.chatId];
+    const blocked = candidates.some((chatId) => {
+      const mode = this.options.memoryStore.getChat(chatId)?.agentMode;
+      return mode !== undefined && mode !== 'autopilot';
+    });
+    const canonicalMode = this.options.memoryStore.getChat(canonicalizeParticipantJid(input.chatId))?.agentMode;
+    if (blocked || canonicalMode !== 'autopilot') {
       throw new Error('Auto-Pilot send blocked because chat mode is not autopilot');
     }
   }

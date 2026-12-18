@@ -1,15 +1,20 @@
 import type { AgentMode, ContactStage, ConversationMetrics } from '../domain/types';
+import type { InteractivePayload } from '../domain/interactive-message';
 
 export type AutomationTrigger =
   | { type: 'keyword_contains'; keywords: string[]; caseSensitive?: boolean }
   | { type: 'keyword_exact'; keywords: string[]; caseSensitive?: boolean }
   | { type: 'regex'; pattern: string; flags?: string }
   | { type: 'new_contact' }
-  | { type: 'stage_changed'; toStage?: ContactStage };
+  | { type: 'stage_changed'; toStage?: ContactStage }
+  /** #418: fires on a matched interactive tap; selectionIds narrows to specific choices. */
+  | { type: 'interactive_selection'; selectionIds?: string[] };
 
 export type AutomationAction =
   | { type: 'send_text'; text: string }
   | { type: 'send_quick_reply'; quickReplyId: string }
+  /** #418: offers reply buttons/a list; the payload is validated like every interactive send. */
+  | { type: 'send_interactive'; interactive: InteractivePayload }
   | { type: 'add_tag'; tagName: string }
   | { type: 'set_stage'; stage: ContactStage }
   | { type: 'set_agent_mode'; mode: AgentMode }
@@ -163,4 +168,18 @@ export interface CrmOverview {
   };
   /** #419: conversation lifecycle counts and first-response aggregates. */
   conversations?: ConversationMetrics;
+}
+
+/** Audit row for an applied contact merge (#414); the source snapshot keeps the merged-away dossier reconstructable. */
+export interface ContactMergeAudit {
+  id: string;
+  survivorChatId: string;
+  sourceChatId: string;
+  canonicalDigits: string;
+  actor: string;
+  idempotencyKey?: string;
+  fieldDecisions: string[];
+  counts: Record<string, number | boolean>;
+  sourceSnapshot: Record<string, unknown>;
+  createdAt: number;
 }
