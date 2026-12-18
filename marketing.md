@@ -94,7 +94,7 @@ Businesses paying for WhatsApp sales today face two compounding costs:
 - During onboarding, handle Google Cloud project and Vertex AI configuration and guide the customer through billing-account verification and credit activation. Google determines eligibility; the customer retains account ownership.
 - Pricing cards: show a distinct green/gold bonus pill on Partnership and Flexibility offers. ROI calculator: place the bonus below Fable's annual cost, without subtracting unused credit or double-counting savings. FAQ: explain eligible usage is covered until the credit expires or runs out, whichever comes first; subsequent usage is billed according to Google terms.
 - Mandatory footnote: خاضع لشروط Google Cloud للحسابات الجديدة / Subject to Google Cloud eligibility terms for new billing accounts. Eligible services only; up to 90 days or until credit is exhausted. Currency anchors are illustrative (50 EGP/USD; 3.75 SAR/USD).
-- No cashback, cash redemption, guaranteed savings, unconditional zero-cost period, or claim that Fable funds Google's credit. Hosting, Fable fees and other providers remain separate. Verify current terms and model eligibility at onboarding: https://cloud.google.com/free/docs/free-cloud-features.
+- No cashback, cash redemption, guaranteed savings, unconditional zero-cost period, or claim that Fable funds Google's credit. Hosting, Fable fees and other providers remain separate. Verify current terms and model eligibility at onboarding: <https://cloud.google.com/free/docs/free-cloud-features>.
 - Closing response: إحنا بنتولى إعداد Google Cloud وVertex AI وبنساعدك تفعل الرصيد لو حسابك مؤهل. تقدر تقيس العائد قبل ما تدفع مقابل استهلاك AI المؤهل، طالما الرصيد مكفي ولسه صالح.
 
 

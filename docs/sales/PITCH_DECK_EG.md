@@ -95,7 +95,7 @@ Fable مش مجرد حساب AI بنوصله بواتساب. بنجهزه بمع
 ثلاث حالات ولقطة لمسودة قابلة للتعديل والموافقة
 
 ### سكريبت الـ BD
-طبيعي تخاف إن الـ AI يقول سعر غلط أو يوعد العميل بحاجة مش عندك. عشان كده مش بنبدأ بالرد التلقائي. في Human فريقك بيرد، وفي Copilot التطبيق بيقترح رد ودرجة ثقة وسبب، والموظف يراجع ويعدل أو يوافق بضغطة. بعد اختبار الأسعار والخصومات والاستثناءات ممكن نسمح بالرد التلقائي في الحالات المتفق عليها. مفيش AI معصوم من الغلط ودرجة الثقة مش ضمان. إيه أكتر نوع سؤال مش عايز رد عليه يطلع من غير موافقة؟
+طبيعي تخاف إن الـ AI يقول سعر غلط أو يوعد العميل بحاجة مش عندك. عشان كده عندنا وضع Copilot: التطبيق يقترح رد ودرجة ثقة وسبب، والموظف يراجع ويعدل أو يوافق بضغطة، وفي Human فريقك يرد بنفسه. مهم تبقى عارف إن بعد حفظ إعدادات المساعد، أي محادثة جديدة بتبدأ افتراضيًا على Autopilot (ومفيش إعداد عام يغيّر الافتراضي لكل المحادثات الجديدة قبل ما تتفتح، التغيير بيحصل لكل محادثة بعد إنشائها). لو كل رد لازم يتراجع من أول رسالة، بنبدأ الاختبار على رقم تجريبي معزول الأول قبل ربط رقم الشركة الأساسي، وبعد اختبار الأسعار والخصومات والاستثناءات نحدد الحالات اللي ينفع تفضل Autopilot. مفيش AI معصوم من الغلط ودرجة الثقة مش ضمان. إيه أكتر نوع سؤال مش عايز رد عليه يطلع من غير موافقة؟
 
 ---
 
@@ -231,7 +231,7 @@ Fable مش مجرد حساب AI بنوصله بواتساب. بنجهزه بمع
 ثلاث مراحل وبوابة موافقة قبل الإطلاق؛ الجدول مستهدف وليس ضمانًا
 
 ### سكريبت الـ BD
-لو السيرفر والملفات والصلاحيات جاهزة، هدفنا نبدأ تجربة تشغيل خلال أسبوع. أول يومين تجهيز الاستضافة والمعلومات، وبعدها Copilot وتدريب الفريق على المراجعة. آخر تلات أيام نختبر الأسعار والخصومات والتحويل للموظف، ولو النتائج مقبولة نبدأ إطلاق محدود بموافقتك. لو الربط أو الاختبارات محتاجة وقت زيادة مش هنستعجل على حساب رقم الشركة. بنقيس وقت أول رد ونسبة الردود اللي احتاجت تعديل والمحادثات المستنية متابعة
+لو السيرفر والملفات والصلاحيات جاهزة، هدفنا نبدأ تجربة تشغيل خلال أسبوع. أول يومين تجهيز الاستضافة والمعلومات، وبعدها نختبر على رقم تجريبي معزول ونحوّل المحادثات التجريبية لـ Copilot لتدريب الفريق على المراجعة (لأن المحادثات الجديدة بتبدأ افتراضيًا على Autopilot لحد ما تتغير يدويًا). آخر تلات أيام نختبر الأسعار والخصومات والتحويل للموظف، ولو النتائج مقبولة نبدأ إطلاق محدود على الرقم الفعلي بموافقتك. لو الربط أو الاختبارات محتاجة وقت زيادة مش هنستعجل على حساب رقم الشركة. بنقيس وقت أول رد ونسبة الردود اللي احتاجت تعديل والمحادثات المستنية متابعة
 
 ---
 
@@ -280,7 +280,7 @@ Fable مش مجرد حساب AI بنوصله بواتساب. بنجهزه بمع
 # Internal execution notes (not customer slides)
 
 - Discovery: monthly inquiries, after-hours share, first-response median, unresponded chats, follow-up backlog, contribution margin, payroll and actual software invoices.
-- Demo: use authorized sanitized FAQs/catalog, no real customer identifiers or patient data. Run `bun run cli doctor` in isolated configured environment; then `bun run cli simulate "مساء الخير، المنتج متاح وبكام؟"`. Repeat for unauthorized discount and missing price. Show actual results, never fabricate. CLI does not establish live delivery, voice quality or Sheets integration.
+- Demo: use authorized sanitized FAQs/catalog, no real customer identifiers or patient data. Run `bun run cli doctor` in isolated configured environment, start the local server (`bun run start`) with approved Brand Brain sources loaded, and run dry-run simulation via `POST /api/simulate` (e.g. `{"chatId":"demo","text":"مساء الخير، المنتج متاح وبكام؟"}`) so `ModeratorAgent` queries the configured `knowledgeStore`. Repeat for unauthorized discount and missing price. Note: `bun run cli simulate` runs without Brand Brain `knowledgeStore` wired. Show actual results, never fabricate. Dry-run does not establish live delivery, voice quality or Sheets integration.
 - Pilot: agreed response-time and factual accuracy targets, zero unauthorized sends in test cases, human handoff, opt-out, access and backup checks. Proactive follow-up is partial: verify transport, eligibility provider, consent and approved templates before promising delivery.
 - Clinics: administrative inquiries only; no medical advice or sensitive data without privacy assessment.
 - 96 MiB is an idle unpaired no-traffic measurement, not production sizing. Benchmark actual workload.
@@ -297,4 +297,4 @@ Fable مش مجرد حساب AI بنوصله بواتساب. بنجهزه بمع
 - [Onboarding](../ONBOARDING.md)
 - Owner brief, 2026-12-18
 
-- Launch Bonus: $300 Google Cloud trial credit, up to 90 days, eligible new billing accounts only. Approximate anchors EGP 15,000 at 50 EGP/USD and SAR 1,125 at 3.75 SAR/USD; not cash or guaranteed savings. Verify eligibility, eligible model/SKU, remaining credit, billing alerts and expiry during onboarding. Do not subtract unused credit from TCO. See https://cloud.google.com/free/docs/free-cloud-features.
+- Launch Bonus: $300 Google Cloud trial credit, up to 90 days, eligible new billing accounts only. Approximate anchors EGP 15,000 at 50 EGP/USD and SAR 1,125 at 3.75 SAR/USD; not cash or guaranteed savings. Verify eligibility, eligible model/SKU, remaining credit, billing alerts and expiry during onboarding. Do not subtract unused credit from TCO. See <https://cloud.google.com/free/docs/free-cloud-features>.
