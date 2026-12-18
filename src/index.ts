@@ -18,6 +18,9 @@ import { ConflictMediator } from './agent/team-coordinator/executive/conflict-me
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
+import { ProactiveIntelligenceStore } from './agent/proactive-intelligence-store';
+import { createDefaultProactiveEligibility } from './agent/proactive-detectors';
+import { ProactiveCoordinator } from './agent/proactive-coordinator';
 import { BroadcastComposer } from './agent/broadcast-composer';
 import { BroadcastOrchestrator } from './agent/broadcast-orchestrator';
 import { registerBroadcastTools } from './agent/broadcast-tools';
@@ -277,6 +280,9 @@ export async function createFableWhatsAppAgent(options: {
   const rsiLedger = new RsiLedger({
     dbPath: dataFilePath('rsiLedger', dataDir)
   });
+  const proactiveIntelligenceStore = new ProactiveIntelligenceStore({
+    dbPath: dataFilePath('proactiveIntelligence', dataDir)
+  });
   const jepaWorldModel = new JepaWorldModel({
     initialWeights: rsiLedger.loadWorldWeights(learningBrandId)
   });
@@ -316,6 +322,7 @@ export async function createFableWhatsAppAgent(options: {
     mcpClientManager,
     toolRegistry: capabilities.registry,
     knowledge: capabilities.knowledge,
+    intelligenceStore: proactiveIntelligenceStore,
     brandId: learningBrandId
   });
 
@@ -1502,12 +1509,30 @@ export async function createFableWhatsAppAgent(options: {
     });
   }
 
+  const resolvedProactiveEligibility = options.proactiveEligibility ?? (
+    process.env.AGENT_PROACTIVE_AUTOPILOT_ENABLED === '1'
+      ? createDefaultProactiveEligibility({
+          brandId: learningBrandId,
+          intelligenceStore: proactiveIntelligenceStore,
+          getContactMeta: (contactId) => {
+            const chat = memoryStore.getChat(contactId);
+            if (!chat) return null;
+            return {
+              contactJid: chat.id,
+              optedInAtMs: chat.lastTimestamp ?? undefined,
+              templateApproved: false,
+            };
+          },
+        })
+      : undefined
+  );
+
   // Proactive delivery is opt-in at runtime: a trusted source must provide live
   // consent, template approval and workflow relevance for every actual send.
-  if (runtimeProfile.proactiveEnabled && metaClient && recipientDirectory && brandId && options.proactiveEligibility) {
+  if (runtimeProfile.proactiveEnabled && metaClient && recipientDirectory && brandId && resolvedProactiveEligibility) {
     proactiveScheduler = new ProactiveEngagementScheduler({
       store: capabilities.followups,
-      eligibility: options.proactiveEligibility,
+      eligibility: resolvedProactiveEligibility,
       sender: {
         submit: async (command: ProactiveTemplateIntentCommand) => {
           const trigger = capabilities.followups.get(command.triggerId);
@@ -1650,8 +1675,25 @@ export async function createFableWhatsAppAgent(options: {
     })
     : undefined;
 
+  const proactiveCoordinator = new ProactiveCoordinator({
+    brandId: learningBrandId,
+    store: proactiveIntelligenceStore,
+    memoryStore,
+    proposals: capabilities.proposals,
+    salesPipeline: capabilities.salesPipeline,
+    ordersStore: capabilities.salesOrders,
+    followups: capabilities.followups,
+    worldModel: jepaWorldModel,
+    publishSse: (event, data) => sse.broadcast(event, data),
+  });
+  if (options.autoConnect) {
+    proactiveCoordinator.startPeriodicSweep(5 * 60_000);
+  }
+
   // Create API App
   const app = createApiServer({
+    proactiveCoordinator,
+    proactiveIntelligenceStore,
     ownerAgenda,
     ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
@@ -1795,6 +1837,7 @@ export async function createFableWhatsAppAgent(options: {
     clearInterval(broadcastFollowUpTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
+    proactiveCoordinator.stop();
     proactiveAbort?.abort();
     // WA-008: drain and retry outstanding learning-state writes before closing stores.
     await dualMemoryManager.flushPendingWrites();
@@ -1814,6 +1857,7 @@ export async function createFableWhatsAppAgent(options: {
     if (conversionSyncTimer) clearInterval(conversionSyncTimer);
     attributionStore?.close();
     memoryStore.close();
+    proactiveIntelligenceStore.close();
     rsiLedger.close();
     shadowIngress?.close();
     participantAuthorization?.close();
@@ -1834,6 +1878,7 @@ export async function createFableWhatsAppAgent(options: {
     clearInterval(broadcastFollowUpTimer);
     retentionScheduler.stop();
     await reflectionWorker?.stopPeriodicSweep();
+    proactiveCoordinator.stop();
     proactiveAbort?.abort();
   });
   const unregBurst = defaultLifecycle.register('burst_queue', 'drain_queues', async () => {
@@ -1856,6 +1901,7 @@ export async function createFableWhatsAppAgent(options: {
     clearInterval(attributionTimer);
     attributionStore?.close();
     memoryStore.close();
+    proactiveIntelligenceStore.close();
     rsiLedger.close();
     shadowIngress?.close();
     participantAuthorization?.close();
