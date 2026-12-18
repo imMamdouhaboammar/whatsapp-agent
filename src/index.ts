@@ -75,6 +75,7 @@ import { isAbsolute, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { GroupChimeInGate, effectiveGroupPolicy } from './agent/group-chime-in-gate';
 import { describeBurst, describeError, describeErrorDetail, hashChatId, logEvent } from './observability/safe-log';
+import { toNativeChoiceReceipt } from './domain/interactive-message';
 import { AttributionStore, campaignRevenue, captureMetaReferral, captureOrganic } from './attribution';
 import type { CtwaAttribution } from './crm/compliance-guard';
 import { defaultLifecycle } from './server/lifecycle';
@@ -973,9 +974,11 @@ export async function createFableWhatsAppAgent(options: {
         recipient, transportAccountId: metaConfig.phoneNumberId, nativePromptId: event.quotedMessageId,
         providerTimestamp: event.timestampMs, receivedAt: Date.now(), tap: event.tap
       }, (selection) => {
+        const nativeChoice = toNativeChoiceReceipt(selection);
+        if (!nativeChoice) throw new Error('Invalid native choice receipt');
         const persisted = memoryStore.saveInboundMessageWithJob({
           id: event.nativeMessageId, chatId: event.chatId, sender: event.chatId, text: selection.selectedTitle,
-          timestamp: event.timestampMs, isFromMe: false, type: 'text', replyToId: event.quotedMessageId
+          timestamp: event.timestampMs, isFromMe: false, type: 'text', replyToId: event.quotedMessageId, nativeChoice
         }, { createJob: false });
         if (!persisted.isNew || !persisted.message) throw new Error('Interactive selection could not be persisted');
         message = persisted.message;
@@ -1469,8 +1472,10 @@ export async function createFableWhatsAppAgent(options: {
   // Create API App
   const app = createApiServer({
     ownerAgenda,
+    ownerIdentityReview: brandId && recipientDirectory ? { brandId, directory: recipientDirectory } : undefined,
     ownerAttributionReport: captureAttribution && brandId && attributionStore ? {
       brandId,
+      readPaymentPreview: () => capabilities.salesOrders.paymentEvidencePreview(brandId),
       read: () => {
         const cutoff = Date.now() - 30 * 86_400_000;
         return campaignRevenue(capabilities.salesPipeline.listPipeline(brandId, 500), (chatId) => {
@@ -1527,7 +1532,7 @@ export async function createFableWhatsAppAgent(options: {
     ...options.teamCoordinatorHost
   });
 
-  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '');
+  registerCapabilityRoutes(app, capabilities, options.capabilityToken ?? process.env.AGENT_CAPABILITIES_OWNER_TOKEN ?? '', brandId);
   if (metaClient) registerMetaCloudWebhookRoutes(app, metaClient);
 
   // Enable HTTP response compression (gzip/deflate)
