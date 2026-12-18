@@ -16,6 +16,7 @@ import { CeoExecutiveSettingsStore } from './agent/team-coordinator/executive/ce
 import { CeoCommandHandler, retireDelegatedLeadDossiers } from './agent/team-coordinator/executive/ceo-command-handler';
 import { ConflictMediator } from './agent/team-coordinator/executive/conflict-mediator';
 import { FollowUpAutopilot } from './agent/team-coordinator/executive/followup-autopilot';
+import { RadarAlertEngine } from './sales/radar-alerts';
 import { createExecutiveSenders } from './agent/team-coordinator/executive/executive-sender';
 import { ProactiveEngagementScheduler, type ProactiveEligibility, type ProactiveTemplateIntentCommand } from './agent/proactive-scheduler';
 import { BroadcastComposer } from './agent/broadcast-composer';
@@ -58,6 +59,7 @@ import { CALL_FALLBACK_DEFAULT_COOLDOWN_MINUTES, CALL_FALLBACK_DEFAULT_TEXT } fr
 import { assertSafeDashboardBind } from './server/dashboard-auth';
 import { assertTrustedProxyRequiresToken } from './server/host-pinning';
 import { WhatsAppSocketClient, type WhatsAppSocketOptions } from './transport/whatsapp-socket';
+import { describeEgressProxy, resolveEgressProxyConfig } from './transport/egress-proxy';
 import { MuteWatchdog } from './transport/mute-watchdog';
 import { isWhatsAppServiceChat } from './transport/service-chats';
 import { MetaCloudApi, type MetaCloudApiConfig, type MetaCloudWebhookEvent, type MetaCloudDeliverySource } from './transport/meta-cloud-api';
@@ -145,6 +147,13 @@ export async function createFableWhatsAppAgent(options: {
       !metaConfig.graphVersion || !metaConfig.phoneNumberId || !metaConfig.businessAccountId ||
       !metaConfig.accessToken || !metaConfig.appSecret || !metaConfig.webhookVerifyToken)) {
     throw new Error('Meta Cloud transport requires a configured brand and complete account credentials');
+  }
+  // #494: the egress proxy scopes Baileys socket egress only. Meta Cloud
+  // is server-to-server HTTPS to graph.facebook.com with its own
+  // credential handling; a proxy set in meta-cloud mode is unused, and
+  // saying so beats silently ignoring an operator's egress expectation.
+  if (transportMode === 'meta-cloud' && process.env.WA_EGRESS_PROXY_URL?.trim()) {
+    logEvent('warn', 'whatsapp_egress_proxy_unused_meta_cloud');
   }
 
   if (options.teamCoordinatorShadow) validateShadowMetaSetup(options.teamCoordinatorShadow, {
@@ -356,12 +365,31 @@ export async function createFableWhatsAppAgent(options: {
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
   });
+  // #465 remainder: radar hits route to the CEO through the autopilot tick.
+  // Activity reads timestamps only; delivery rides the executive sender's
+  // logical-id ledger; catalog emission fans out to webhooks and SSE.
+  const radarAlerts = new RadarAlertEngine({
+    pipeline: capabilities.salesPipeline,
+    recentChatActivity: (chatId) => {
+      const messages = memoryStore.getMessages(chatId, 20);
+      return {
+        customerAt: messages.filter((m) => !m.isFromMe).map((m) => m.timestamp),
+        ownerAt: messages.filter((m) => m.isFromMe).map((m) => m.timestamp)
+      };
+    },
+    deliverCeoAlert: sendExecutiveText,
+    emitCatalog: (emission) => emitCatalog(emission, 'crm')
+  });
   const followUpAutopilot = new FollowUpAutopilot({
     store: ceoSettings,
     memoryStore,
     sendDirectMessage: sendExecutiveText,
     publishSse: (event, data) => sse.broadcast(event, data),
     resumeMediations: () => conflictMediator.resumeDueWaits(),
+    radarAlerts: {
+      evaluate: (nowMs, ctx) => radarAlerts.evaluate(nowMs, ctx),
+      digestData: (windowStart, nowMs) => radarAlerts.digestData(windowStart, nowMs)
+    },
   });
   if (options.autoConnect !== false) {
     followUpAutopilot.start();
@@ -967,19 +995,29 @@ export async function createFableWhatsAppAgent(options: {
   // WA-023: the Baileys wrapper exists only for the Baileys transport. Meta mode never
   // constructs it, in any profile.
   if (runtimeProfile.baileysWrapperEnabled(transportMode)) {
+    // #494: resolve the egress proxy once at composition. An invalid
+    // config reaches the client, which refuses to connect (fail-closed)
+    // while the dashboard stays up so the owner can see and fix it.
+    const egressProxy = resolveEgressProxyConfig(process.env);
+    if (egressProxy.kind === 'configured') {
+      logEvent('info', 'whatsapp_egress_proxy_configured', { endpoint: describeEgressProxy(egressProxy.config) });
+    } else if (egressProxy.kind === 'invalid') {
+      logEvent('error', 'whatsapp_egress_proxy_invalid', { error: egressProxy.error });
+    }
     let lastCatalogConnectionKey = '';
     let lastCatalogPairingCredential = '';
     const socketOptions: Omit<WhatsAppSocketOptions,'socketFactory'|'authStateFactory'> = {
     sessionDir: join(dataDir, DATA_DIRECTORIES.session.dir),
     audioTranscriber,
+    egressProxy,
     onStateChange: (state) => {
-      logEvent('info', 'whatsapp_state_changed', { state: state.state });
+      logEvent('info', 'whatsapp_state_changed', { state: state.state, egress: egressProxy.kind === 'configured' ? 'proxy' : 'direct' });
       transportHealth.recordState(state.state, Date.now());
       sse.broadcast('state_change', state);
       // #492: connection lifecycle to catalog subscribers. State changes
       // dedupe on the mapped state; QR rotations dedupe on the credential
       // value locally (the credential itself never leaves the process).
-      for (const emission of mapBaileysPairingState(state)) {
+      for (const emission of mapBaileysPairingState(state, egressProxy.kind === 'configured' ? 'proxy' : 'direct')) {
         if (emission.event === 'connection.state_changed') {
           const key = `${String(emission.data.state)}:${String(emission.data.rawState)}`;
           if (key === lastCatalogConnectionKey) continue;
