@@ -118,10 +118,16 @@ script = '''<script>
   document.querySelectorAll('[data-switch]').forEach(b => b.addEventListener('click', () => {
     const n = b.dataset.switch;
     set(n);
+    const f = document.querySelector('main[data-l="' + n + '"] [data-switch="' + n + '"]');
+    if (f) f.focus({ preventScroll: true });
     const m = location.hash.match(/^#(eg|sa|en)(-.*)?$/);
     if (m) { try { history.replaceState(null, '', '#' + n + (m[2] || '')); } catch (e) { location.hash = n; } }
     window.scrollTo(0, 0);
   }));
+  window.addEventListener('hashchange', () => {
+    const k = location.hash.slice(1, 3);
+    if (keys.includes(k) && k !== root.dataset.lang) set(k);
+  });
 }
 </script>
 </body>
