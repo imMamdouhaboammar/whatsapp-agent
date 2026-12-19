@@ -15,7 +15,7 @@ For an evidence-based breakdown of what is implemented, partial, and planned, se
   - *Autopilot*: Automatic responses with simulated typing delay and owner-controlled AI disclosure policy (guaranteed `never-claim-human` invariant and dialect presets: Egyptian, Gulf, Levantine, MSA).
   - *Copilot*: Draft preparation with confidence scores and reasoning traces for one-click human approval.
   - *Human*: Silent observation with manual operator control.
-- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 141 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
+- **Model Context Protocol (MCP) & Runtime Attach**: Native stdio MCP server exposing 143 tools alongside an authorized runtime attach gateway (`/api/attach/*`) with scoped read/write tokens for Claude Desktop, Gemini CLI, Cursor, and external agent integrations. Features proactive conversation initiation (`whatsapp_chat_initiate`) routed through the send ledger with anti-spam cooldown, rate limits, and audit tracking.
 
 - **Fable Patch management**: Dynamic capability configuration and rule hot-patching with visual preview, atomic activation, and one-click rollback (`/settings/patches` and `/api/fable-patch/*`).
 - **CRM & Executive Autopilot**: Built-in CRM store (pipeline stages, tags, quick replies, automations, webhooks, scrypt-hashed scoped API keys) alongside time-zone aware executive follow-up autopilot, staff-chat pipeline isolation (keeping internal colleague communication strictly decoupled from customer sales/support funnels), team-coordinator consent controls, and ConflictMediator with owner draft oversight and teammate privacy protection.
@@ -137,7 +137,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 143 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -146,6 +146,8 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_list_calls` | `chatId?: string`, `status?: string`, `limit?: number`, `offset?: number` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. |
 | `whatsapp_get_messages` | `chatId: string`, `limit?: number` | Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions. |
 | `whatsapp_search_chat_memory` | `chatId: string`, `query: string`, `limit?: number` | Search a single WhatsApp chat in raw messages and summarized historical folds. |
+| `whatsapp_search_messages` | `query?: string`, `matchMode?: string`, `chatId?: string`, `senderJid?: string`, `senderPhone?: string`, `after?: number`, `before?: number`, `direction?: string`, `isFromMe?: boolean`, `type?: string`, `hasMedia?: boolean`, `limit?: number`, `cursor?: string`, `includeContext?: boolean`, `contextBefore?: number`, `contextAfter?: number` | Search stored messages across all chats with filters, stable cursor pagination, and optional per-hit context. Read-only; never marks chats read. |
+| `whatsapp_get_message_context` | `messageId: string`, `chatId?: string`, `before?: number`, `after?: number` | Return the messages surrounding one stored message, by message id alone, with the anchor marked. |
 | `whatsapp_search_enterprise_memory` | `scopeId: string`, `query: string`, `scope?: string`, `limit?: number` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. |
 | `whatsapp_consolidate_memory` | `scopeId: string`, `text: string`, `scope?: string`, `category?: string` | Consolidate a fact into enterprise memory via AUDN cycle (Add/Update/Delete/Noop) with credential screening. |
 | `whatsapp_get_memory_graph` | `scopeId: string`, `query: string`, `depth?: number`, `asOf?: number`, `knownAt?: number` | Traverse the temporal entity-relationship graph. Both cutoffs are Unix milliseconds: `asOf` selects effective time, `knownAt` selects knowledge recorded by that time (omitted: current knowledge). |
