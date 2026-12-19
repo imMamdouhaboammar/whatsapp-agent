@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 138 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 143 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -13,7 +13,7 @@ This document specifies the technical architecture and the complete inventory of
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (31 tools)
+### Core Messaging, Connection & System (33 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -48,6 +48,8 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_manage_memory` | Manage explicit contact facts, preferences, and long-term memory (save, list, delete by index, or clear). Intercepts and rejects credentials. | **chatId***, **action***, content, index | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_query_sql_readonly` | Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. | **sql***, maxRows | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_search_chat_memory` | Search a single WhatsApp chat in raw messages and summarized historical folds. | **chatId***, **query***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_search_messages` | Search stored messages across all chats (Arabic-normalized full text over text and voice transcriptions) with chat, sender, date, direction, type and media filters, stable cursor pagination, and optional per-hit context. Customer text is framed as untrusted data with provenance. Read-only; never marks chats read. | query, matchMode, chatId, senderJid, senderPhone, after, before, direction, isFromMe, type, hasMedia, limit, cursor, includeContext, contextBefore, contextAfter | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_get_message_context` | Return the messages surrounding one stored message, resolved by message id alone (optional chatId hint), in chronological order with the anchor marked. Customer text is framed as untrusted data. Read-only; never marks chats read. | **messageId***, chatId, before, after | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_search_enterprise_memory` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. | **scopeId***, **query***, scope, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_message` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. | **chatId***, **text***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_reaction` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). | **chatId***, **messageId***, **emoji***, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
