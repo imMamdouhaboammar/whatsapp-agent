@@ -8,7 +8,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63170,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -161,7 +161,7 @@
       "authorization": "read-filter",
       "configuredOptionalServices": [],
       "count": 70,
-      "toolListJsonBytes": 25920,
+      "toolListJsonBytes": 26012,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -259,7 +259,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 63654,
+      "toolListJsonBytes": 63803,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -415,7 +415,7 @@
         "funnelEngine"
       ],
       "count": 143,
-      "toolListJsonBytes": 63654,
+      "toolListJsonBytes": 63803,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -569,7 +569,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63170,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -722,7 +722,7 @@
       "authorization": "full-list",
       "configuredOptionalServices": [],
       "count": 142,
-      "toolListJsonBytes": 63021,
+      "toolListJsonBytes": 63170,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -1330,7 +1330,7 @@
       },
       "schema": {
         "name": "whatsapp_chatwoot_status",
-        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), pause reason, and last sync. Secrets are env-only and never returned.",
+        "description": "Read the Chatwoot bridge status (#504): enabled/configured state, mirror health (pending/failed/dead counts), sync counters (labels, assignments, statuses, media mirrored/failed, unmapped assignments), pause reason, and last sync. Secrets are env-only and never returned.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -2221,6 +2221,7 @@
                   "contact.created",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",
@@ -6493,6 +6494,7 @@
                 "contact.created",
                 "contact.stage_changed",
                 "contact.tagged",
+                "contact.untagged",
                 "automation.triggered",
                 "conversation.status_changed",
                 "conversation.assigned",
@@ -7101,6 +7103,7 @@
                   "contact.created",
                   "contact.stage_changed",
                   "contact.tagged",
+                  "contact.untagged",
                   "automation.triggered",
                   "conversation.status_changed",
                   "conversation.assigned",

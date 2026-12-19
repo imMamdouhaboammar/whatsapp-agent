@@ -106,7 +106,7 @@ export interface ConversationLifecycleEvent {
   fromStatus?: ConversationStatus;
   toStatus?: ConversationStatus;
   assignee?: string;
-  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  actor: 'owner' | 'system' | 'inbound' | 'agent' | 'helpdesk';
   createdAt: number;
 }
 
