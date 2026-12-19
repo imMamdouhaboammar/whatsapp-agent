@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 144,
+      "toolListJsonBytes": 65006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -78,6 +78,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_metadata",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -158,8 +162,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 69,
-      "toolListJsonBytes": 25604,
+      "count": 71,
+      "toolListJsonBytes": 26756,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -198,6 +202,8 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_metadata",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
         "whatsapp_list_automations",
@@ -255,8 +261,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 145,
+      "toolListJsonBytes": 65639,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -327,6 +333,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_metadata",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -409,8 +419,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 145,
+      "toolListJsonBytes": 65639,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -481,6 +491,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_metadata",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -561,8 +575,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 144,
+      "toolListJsonBytes": 65006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -632,6 +646,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_metadata",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -712,8 +730,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 144,
+      "toolListJsonBytes": 65006,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -783,6 +801,10 @@
         "whatsapp_get_usage_summary",
         "whatsapp_get_webhook_deliveries",
         "whatsapp_get_workspace_stats",
+        "whatsapp_group_invite_get",
+        "whatsapp_group_invite_revoke",
+        "whatsapp_group_invite_send",
+        "whatsapp_group_metadata",
         "whatsapp_inbound_archive_requeue",
         "whatsapp_inbound_archive_status",
         "whatsapp_inbound_job_requeue",
@@ -2163,6 +2185,8 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "group.metadata_changed",
+                  "group.invite_revoked",
                   "deal.at_risk",
                   "deal.risk_resolved"
                 ]
@@ -3751,6 +3775,175 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_get",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_get",
+        "description": "Get the current invite link for a WhatsApp group this number participates in. Returns the invite code, the https://chat.whatsapp.com link, and the invite generation. Treat the link as a credential: anyone holding it can ask to join.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_revoke",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_revoke",
+        "description": "Revoke a WhatsApp group's invite link and rotate its code; the previous link stops admitting anyone immediately. Requires this number to be a group admin. Returns the new code, link, and generation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "declared-destructive",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_invite_send",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_invite_send",
+        "description": "Send a WhatsApp group's invite link to one direct chat through the send ledger (pacing and dedupe apply; resending the same generation to the same chat is a no-op). Requires this number to be a group admin and refuses opted-out recipients. Optionally prepend a custom message (max 1000 characters) and pick the default copy locale.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Direct chat id to receive the invite link"
+            },
+            "message": {
+              "type": "string",
+              "description": "Optional custom text placed before the link"
+            },
+            "locale": {
+              "type": "string",
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "description": "Locale for the default invite text"
+            }
+          },
+          "required": [
+            "groupId",
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_group_metadata",
+      "source": {
+        "path": "src/mcp/tools/groups.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_group_metadata",
+        "description": "Read a WhatsApp group's metadata: subject, description, settings (announce/restrict/member-add/join-approval), ephemeral duration, participant count and roster with roles, and this number's own role. Serves the stored snapshot and refreshes it when stale; pass refresh=true to force a live fetch. Drift against the stored snapshot is reported as changedFields.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "groupId": {
+              "type": "string",
+              "description": "Group id ending in @g.us"
+            },
+            "refresh": {
+              "type": "boolean",
+              "description": "Force a live metadata fetch instead of the stored snapshot"
+            }
+          },
+          "required": [
+            "groupId"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -6435,6 +6628,8 @@
                 "interactive.selection_rejected",
                 "presence.updated",
                 "call.received",
+                "group.metadata_changed",
+                "group.invite_revoked",
                 "deal.at_risk",
                 "deal.risk_resolved"
               ],
@@ -7043,6 +7238,8 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "group.metadata_changed",
+                  "group.invite_revoked",
                   "deal.at_risk",
                   "deal.risk_resolved"
                 ]
@@ -7228,6 +7425,10 @@
       "whatsapp_get_usage_summary",
       "whatsapp_get_webhook_deliveries",
       "whatsapp_get_workspace_stats",
+      "whatsapp_group_invite_get",
+      "whatsapp_group_invite_revoke",
+      "whatsapp_group_invite_send",
+      "whatsapp_group_metadata",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
@@ -7323,6 +7524,7 @@
       "whatsapp_create_tag",
       "whatsapp_create_webhook",
       "whatsapp_funnel_scatter_gather",
+      "whatsapp_group_invite_send",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
       "whatsapp_inbound_job_requeue",
