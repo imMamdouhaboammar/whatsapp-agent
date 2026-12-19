@@ -90,7 +90,21 @@ export interface FaqItem {
   keyPoint: LocalizedText;
 }
 
-export const WHATSAPP_CONTACT_NUMBER = "201000000000";
+const DEFAULT_SALES_WHATSAPP_NUMBER = "201000000000";
+
+export function resolveWhatsAppContactNumber(
+  rawOverride?: string,
+): string {
+  const raw =
+    rawOverride ??
+    (typeof import.meta !== "undefined" && import.meta.env?.VITE_SALES_WHATSAPP_NUMBER
+      ? String(import.meta.env.VITE_SALES_WHATSAPP_NUMBER)
+      : "");
+  const digits = raw.replace(/\D/g, "");
+  return /^\d{8,15}$/.test(digits) ? digits : DEFAULT_SALES_WHATSAPP_NUMBER;
+}
+
+export const WHATSAPP_CONTACT_NUMBER = resolveWhatsAppContactNumber();
 
 export const DEFAULT_CALCULATOR_INPUTS: CalculatorInputs = {
   teamSize: 5,
@@ -146,20 +160,20 @@ export const MARKETS: Record<MarketId, MarketConfig> = {
         en: "~15,000 EGP",
       },
       pillHeadline: {
-        ar: "بونص الإطلاق: تفعيل رصيد مجاني بقيمة $300 (~15,000 ج.م) لتشغيل الـ AI API لمدة 3 شهور مجاناً",
-        en: "Launch Bonus: Guided activation of $300 (~15,000 EGP) Free Google Vertex AI Credits ($0 AI API cost for your first 90 days)",
+        ar: "بونص الإطلاق: تفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح",
+        en: "Launch Bonus: Guided activation of $300 (~15,000 EGP) Google Vertex AI credit (eligible usage, while credit remains valid, up to 90 days)",
       },
       marketingAnchor: {
-        ar: "رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 15,000 ج.م) لمدة 3 شهور — كأنك استرديت أكتر من شهرين من اشتراكك!",
-        en: "$300 (~15,000 EGP) in free AI operating credits for 90 days — equivalent to recovering over 2 months of your retainer.",
+        ar: "رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح — منفصل عن رسوم الاشتراك وليس استرداداً لها.",
+        en: "Up to $300 (~15,000 EGP) in Google Vertex AI credits for eligible usage for up to 90 days while credit remains valid — separate from subscription fees.",
       },
       roiBadge: {
-        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI المجاني بقيمة $300 (~15,000 ج.م) — أول 3 شهور AI API = $0.",
-        en: "Includes guided setup for $300 (~15,000 EGP) free Vertex AI credits (first 3 months AI API = $0).",
+        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح.",
+        en: "Includes guided setup for $300 (~15,000 EGP) Vertex AI credits (eligible usage, while credit remains valid, up to 90 days).",
       },
       legalFootnote: {
-        ar: "خاضع لشروط Google Cloud للحسابات الجديدة.",
-        en: "Subject to Google Cloud eligibility terms for new billing accounts.",
+        ar: "خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً.",
+        en: "Subject to Google Cloud eligibility terms for new billing accounts; unused credit does not produce savings.",
       },
     },
   },
@@ -207,20 +221,20 @@ export const MARKETS: Record<MarketId, MarketConfig> = {
         en: "~1,125 SAR",
       },
       pillHeadline: {
-        ar: "بونص الإطلاق: تفعيل رصيد مجاني بقيمة $300 (~1,125 ر.س) لتشغيل الـ AI API لمدة 3 شهور مجاناً",
-        en: "Launch Bonus: Guided activation of $300 (~1,125 SAR) Free Google Vertex AI Credits ($0 AI API cost for your first 90 days)",
+        ar: "بونص الإطلاق: تفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~1,125 ر.س) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح",
+        en: "Launch Bonus: Guided activation of $300 (~1,125 SAR) Google Vertex AI credit (eligible usage, while credit remains valid, up to 90 days)",
       },
       marketingAnchor: {
-        ar: "رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 1,125 ريال) لمدة 3 شهور — يغطي تكلفة الذكاء الاصطناعي بالكامل في فترة الإطلاق.",
-        en: "$300 (~1,125 SAR) in free AI operating credits for 90 days — fully covers your AI API bill during launch.",
+        ar: "رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~1,125 ر.س) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح — منفصل عن رسوم الاشتراك.",
+        en: "Up to $300 (~1,125 SAR) in Google Vertex AI credits for eligible usage for up to 90 days while credit remains valid — separate from subscription fees.",
       },
       roiBadge: {
-        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI المجاني بقيمة $300 (~1,125 ر.س) — أول 3 شهور AI API = $0.",
-        en: "Includes guided setup for $300 (~1,125 SAR) free Vertex AI credits (first 3 months AI API = $0).",
+        ar: "يشمل إعداد وتفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 (~1,125 ر.س) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح.",
+        en: "Includes guided setup for $300 (~1,125 SAR) Vertex AI credits (eligible usage, while credit remains valid, up to 90 days).",
       },
       legalFootnote: {
-        ar: "خاضع لشروط Google Cloud للحسابات الجديدة.",
-        en: "Subject to Google Cloud eligibility terms for new billing accounts.",
+        ar: "خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً.",
+        en: "Subject to Google Cloud eligibility terms for new billing accounts; unused credit does not produce savings.",
       },
     },
   },
@@ -418,8 +432,8 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       en: "Data & Privacy",
     },
     fable: {
-      ar: "استضافة ذاتية 100% (SQLite WAL / PostgreSQL)",
-      en: "100% Self-Hosted (SQLite WAL / PostgreSQL)",
+      ar: "التطبيق وقاعدة البيانات مستضافين عندك (SQLite WAL / PostgreSQL)؛ معالجة الـ AI وتفريغ الصوت تتم عبر Google Gemini API",
+      en: "Customer-hosted app & DB (SQLite WAL / PostgreSQL); AI turns & voice transcription processed externally via Google Gemini API",
     },
     fableHighlight: {
       ar: "ملكية كاملة على خادمك",
@@ -699,12 +713,12 @@ export const COMMERCIAL_FAQ: FaqItem[] = [
       en: "Who pays for the server and the AI API?",
     },
     keyPoint: {
-      ar: "أول 90 يوم تكلفة الـ AI API صفر برصيد Google Vertex AI (300 دولار)، وبعدها بتدفع لجوجل مباشرة من غير هامش.",
-      en: "First 90 days: $0 AI API cost with the $300 Vertex AI credit, then you pay Google directly with no markup.",
+      ar: "رصيد Google Vertex AI بقيمة اسمية تصل إلى $300 للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح (منفصل عن رسوم الاشتراك)، وبعدها بتدفع لجوجل مباشرة من غير هامش.",
+      en: "Up to $300 Google Vertex AI credit for eligible usage for up to 90 days while credit remains valid (separate from subscription fees), then you pay Google directly with no markup.",
     },
     answer: {
-      ar: "السيرفر بتدفعه إنت مباشرة لمزوّد الاستضافة، وبيبقى حوالي 5 لـ 10 دولار في الشهر، لأن السيستم خفيف (حوالي 96 MiB رام وهو فاضي). والـ AI بتدفعه لجوجل مباشرة على حسب الاستخدام، من غير ولا هامش مننا. وعشان متشيلش هم الفاتورة في الأول، إحنا بنظبط معاك Google Cloud وVertex AI وقت التركيب ونفعّل رصيد 300 دولار مجاني (حوالي 15,000 ج.م أو 1,125 ريال) لمدة 90 يوم. يعني أول 3 شهور تكلفة الـ AI API صفر، تجرب وتبيع وتشوف العائد قبل ما تدفع لجوجل دولار واحد. (خاضع لشروط Google Cloud للحسابات الجديدة.)",
-      en: "You pay the server straight to your hosting provider, around $5 to $10 a month, because the system is light (about 96 MiB of RAM at idle). You pay the AI straight to Google on usage, with zero markup from us. And so you don't worry about the bill early on, we set up Google Cloud and Vertex AI with you during install and activate the free $300 credit (about 15,000 EGP or 1,125 SAR) for 90 days. That means your AI API cost is $0 for the first 3 months: test, sell, and see the return before you pay Google a single dollar. (Subject to Google Cloud eligibility terms for new billing accounts.)",
+      ar: "السيرفر بتدفعه إنت مباشرة لمزوّد الاستضافة، وبيبقى حوالي 5 لـ 10 دولار في الشهر، لأن السيستم خفيف (حوالي 96 MiB رام وهو فاضي). والـ AI بتدفعه لجوجل مباشرة على حسب الاستخدام، من غير ولا هامش مننا. وعشان نخفف تكلفة البداية، بنظبط معاك Google Cloud وVertex AI وقت التركيب ونفعّل رصيد بقيمة اسمية تصل إلى 300 دولار (حوالي 15,000 ج.م أو 1,125 ريال) للاستخدام المؤهل لمدة تصل إلى 90 يوم طالما الرصيد متاح — ده منفصل عن رسوم الاشتراك وليس استرداداً لها. (خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً.)",
+      en: "You pay the server straight to your hosting provider, around $5 to $10 a month, because the system is light (about 96 MiB of RAM at idle). You pay the AI straight to Google on usage, with zero markup from us. To ease early usage costs, we set up Google Cloud and Vertex AI with you during install and activate up to $300 in credit (about 15,000 EGP or 1,125 SAR) for eligible usage for up to 90 days while the credit remains valid — separate from subscription fees. (Subject to Google Cloud eligibility terms for new billing accounts; unused credit does not produce savings.)",
     },
   },
   {

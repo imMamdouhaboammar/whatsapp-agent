@@ -367,7 +367,13 @@ export function RoiCalculator({
                       </span>
                       {item.isFable ? (
                         <span className="rounded-md bg-[#047857] px-2 py-0.5 text-[11px] font-bold text-white">
-                          {isAr ? "الأقل تكلفة + تملك" : "Lowest TCO + Own"}
+                          {item.annualLocal <= result.cheapestSaas.annualLocal
+                            ? isAr
+                              ? "الأقل تكلفة + تملك"
+                              : "Lowest TCO + Own"
+                            : isAr
+                              ? "ملكية كاملة"
+                              : "Own Your Stack"}
                         </span>
                       ) : null}
                     </div>

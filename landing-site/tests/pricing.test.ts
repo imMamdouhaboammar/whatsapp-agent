@@ -7,6 +7,7 @@ import {
   buildWhatsAppHref,
   calculateRoi,
   formatCurrency,
+  resolveWhatsAppContactNumber,
 } from "../src/data/pricing";
 
 describe("B2B pricing configuration", () => {
@@ -80,5 +81,7 @@ describe("B2B pricing configuration", () => {
     expect(decoded).toContain("8,000");
     expect(decoded).toContain("25,000");
     expect(formatCurrency(15000, MARKETS.GCC, "en")).toBe("15,000 SAR");
+    expect(resolveWhatsAppContactNumber("+966 55 123 4567")).toBe("966551234567");
+    expect(resolveWhatsAppContactNumber("invalid")).toBe("201000000000");
   });
 });

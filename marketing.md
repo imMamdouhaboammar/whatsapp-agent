@@ -612,8 +612,8 @@ Plugin launch day purchase
 
 | # | Hypothesis | How to Test | Status |
 |---|---|---|---|
-| H1 🔴 | Egypt business owners will pay 300–600 EGP/month for a managed retainer | Offer to first 20 qualified leads, track close rate | ☐ Untested |
-| H2 🔴 | GCC operators will pay 99–199 SAR/month for a standard retainer | Same approach via LinkedIn/demo flow | ☐ Untested |
+| H1 🔴 | Egypt business owners will pay 5,000 EGP/month (Flexible + setup) or 6,500 EGP/month (Partnership, 0 setup, Rent-to-Own) | Pitch both tiers to first 20 qualified leads; track tier split, close rate, and objection rate | ☐ Untested |
+| H2 🔴 | GCC operators will pay 1,000 SAR/month (Flexible + setup) or 1,250 SAR/month (Partnership, 0 setup, Rent-to-Own) | Same approach via LinkedIn/demo flow; compare conversion vs SaaS TCO anchor | ☐ Untested |
 | H3 🟡 | The $300 Vertex AI credit is a meaningful acquisition hook | A/B test landing page with and without this feature highlighted | ☐ Untested |
 | H4 🟡 | Persona EG-3 (technical freelancer) is a viable channel-builder/reseller | Manual 1:1 conversations with 10 technical operators | ☐ Untested |
 | H5 🟡 | Facebook Groups are a cost-effective Egypt lead source | Run 5 posts in relevant groups, track form submissions | ☐ Untested |
