@@ -273,6 +273,13 @@ function decodeMessage(value: unknown): ChatMessage {
     quotedMessage: isQuotedMessage(quote) ? quote : undefined,
     reactions: stringArray(parseJson(optionalText(row, 'reactions_json'))),
     transcription: optionalText(row, 'transcription'),
+    mediaKind: row.media_kind === 'voice' || row.media_kind === 'audio' || row.media_kind === 'image' || row.media_kind === 'document'
+      ? row.media_kind : undefined,
+    mediaMimetype: optionalText(row, 'media_mimetype'),
+    mediaFileName: optionalText(row, 'media_file_name'),
+    mediaSizeBytes: typeof row.media_size_bytes === 'number' ? row.media_size_bytes : undefined,
+    durationSeconds: typeof row.duration_seconds === 'number' ? row.duration_seconds : undefined,
+    waveformPresent: typeof row.waveform_present === 'number' ? row.waveform_present === 1 : undefined,
     status: row.status === null ? undefined : enumColumn(row, 'status', 'pending', 'sent', 'delivered', 'read')
   };
   if (isNativeChoiceReceipt(choice) && supportsNativeChoice(message)) message.nativeChoice = choice;
@@ -553,6 +560,15 @@ export class SqliteStore {
           );
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
+      } },
+      // #584: voice/file media metadata on message records (bytes stay out).
+      { version: 8, name: 'message_media_metadata', up: (db) => {
+        addColumnIfMissing(db, 'messages', 'media_kind', 'media_kind TEXT');
+        addColumnIfMissing(db, 'messages', 'media_mimetype', 'media_mimetype TEXT');
+        addColumnIfMissing(db, 'messages', 'media_file_name', 'media_file_name TEXT');
+        addColumnIfMissing(db, 'messages', 'media_size_bytes', 'media_size_bytes INTEGER');
+        addColumnIfMissing(db, 'messages', 'duration_seconds', 'duration_seconds REAL');
+        addColumnIfMissing(db, 'messages', 'waveform_present', 'waveform_present INTEGER');
       } },
     ]);
   }
@@ -1066,15 +1082,23 @@ export class SqliteStore {
     const stmt = this.db.prepare(`
       INSERT INTO messages (
         id, chat_id, sender, sender_name, text, timestamp, is_from_me,
-        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json
+        type, reply_to_id, quoted_json, reactions_json, transcription, status, native_choice_json,
+        media_kind, media_mimetype, media_file_name, media_size_bytes, duration_seconds, waveform_present
       ) VALUES (
         $id, $chat_id, $sender, $sender_name, $text, $timestamp, $is_from_me,
-        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json
+        $type, $reply_to_id, $quoted_json, $reactions_json, $transcription, $status, $native_choice_json,
+        $media_kind, $media_mimetype, $media_file_name, $media_size_bytes, $duration_seconds, $waveform_present
       )
       ON CONFLICT(id) DO UPDATE SET
         reactions_json = excluded.reactions_json,
         status = excluded.status,
-        transcription = COALESCE(excluded.transcription, messages.transcription);
+        transcription = COALESCE(excluded.transcription, messages.transcription),
+        media_kind = COALESCE(excluded.media_kind, messages.media_kind),
+        media_mimetype = COALESCE(excluded.media_mimetype, messages.media_mimetype),
+        media_file_name = COALESCE(excluded.media_file_name, messages.media_file_name),
+        media_size_bytes = COALESCE(excluded.media_size_bytes, messages.media_size_bytes),
+        duration_seconds = COALESCE(excluded.duration_seconds, messages.duration_seconds),
+        waveform_present = COALESCE(excluded.waveform_present, messages.waveform_present);
     `);
 
     stmt.run({
@@ -1092,6 +1116,12 @@ export class SqliteStore {
       $transcription: msg.transcription ?? null,
       $status: messageStatus ?? null,
       $native_choice_json: msg.nativeChoice ? JSON.stringify(msg.nativeChoice) : null,
+      $media_kind: msg.mediaKind ?? null,
+      $media_mimetype: msg.mediaMimetype ?? null,
+      $media_file_name: msg.mediaFileName ?? null,
+      $media_size_bytes: msg.mediaSizeBytes ?? null,
+      $duration_seconds: msg.durationSeconds ?? null,
+      $waveform_present: msg.waveformPresent === undefined ? null : msg.waveformPresent ? 1 : 0,
     });
 
     // Automatically update or create chat summary
