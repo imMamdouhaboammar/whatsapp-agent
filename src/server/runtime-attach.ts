@@ -24,7 +24,7 @@ export interface RuntimeAttachConfig {
 
 /** The tools an attach credential may call: reads only, unless the owner opted into writes. */
 export function runtimeAttachAllowedTools(write: boolean): ReadonlySet<string> {
-  const readOnly = ['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory'];
+  const readOnly = ['whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory', 'whatsapp_download_media'];
   return new Set(write ? [...readOnly, 'whatsapp_send_message', 'whatsapp_approve_draft'] : readOnly);
 }
 

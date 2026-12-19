@@ -93,6 +93,7 @@
 | FL-087 | [Unredacted Customer Text and Identifiers in Runtime Logs](087-unredacted-pii-in-runtime-logs.md) | AppSec / Privacy & Log Hygiene | Confirmed root cause | Check | `src/observability/safe-log.ts` |
 | FL-088 | [Consent Accepted as an Assertion Instead of Verified Evidence](088-asserted-consent-without-verified-evidence.md) | Authorization / Consent Evidence & Identity Binding | Confirmed root cause | Check | `src/agent/team-coordinator/executive/enrollment.ts` |
 | FL-089 | [Customer-Facing Copy Hardcoded to One Locale](089-customer-copy-hardcoded-to-one-locale.md) | Product / Localisation & Fallback Copy | Confirmed root cause | Check | `src/agent/autonomous-operator.ts` |
+| FL-090 | [Media Bytes Without a Descriptor Lifecycle](090-media-bytes-without-descriptor-lifecycle.md) | Media / Lazy Retrieval & Descriptor Lifecycle | Confirmed root cause | Check | `src/agent/media-retrieval.ts` |
 
 ---
 
@@ -192,3 +193,4 @@
 85. **Log Hygiene Invariant (FL-087)**: A logger never receives a raw identifier or raw customer text; identifiers are salted digests (unpredictable random secret salt of at least 16 characters) and callers using `logEvent` must omit arbitrary customer text and provider prose rather than relying on regex redaction.
 86. **Consent Evidence Invariant (FL-088)**: Consent is a record resolved by a trusted adapter and bound to a specific contact and identity version; a caller-supplied assertion is never sufficient and a grant whose identity moved is invalid.
 87. **Localised Fallback Invariant (FL-089)**: No customer-facing string may be a literal in control flow; executive replies resolve through a declared workspace locale, while deterministic operator fallbacks route through `say(arabic, english)` script-based selection.
+88. **Media Descriptor Invariant (FL-090)**: Media bytes are fetched lazily through durable descriptors and one bounded, integrity-checked service; surfaces receive scoped expiring references, never paths, and retrieval material never reaches logs, exports or agent results.

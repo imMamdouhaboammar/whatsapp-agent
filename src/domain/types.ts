@@ -1,5 +1,6 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
 import type { CustomerTurnState } from './customer-state';
+import type { MediaAffordance, MediaDescriptorInput } from './media-descriptor';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
@@ -60,6 +61,13 @@ export interface ChatMessage {
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
+  /**
+   * #579: durable media descriptor captured at ingest (transport → store).
+   * Persisted beside the message; bytes are fetched lazily by reference.
+   */
+  media?: MediaDescriptorInput;
+  /** #579: descriptor metadata attached on reads; never carries retrieval material. */
+  mediaAffordance?: MediaAffordance;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
