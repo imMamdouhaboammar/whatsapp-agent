@@ -60,6 +60,9 @@ export interface ChatMessage {
   type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
+  /** #504: inbound media descriptor captured with the bytes (bridge staging). */
+  mediaMimeType?: string;
+  mediaFileName?: string;
   transcription?: string;
   replyToId?: string;
   quotedMessage?: QuotedMessageInfo;
@@ -168,8 +171,8 @@ export interface ConversationLifecycleEvent {
   fromStatus?: ConversationStatus;
   toStatus?: ConversationStatus;
   assignee?: string;
-  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends. */
-  actor: 'owner' | 'system' | 'inbound' | 'agent';
+  /** 'owner' for cockpit/API/MCP actions, 'inbound' for customer-driven changes, 'agent' for sends, 'helpdesk' for #504 Chatwoot-driven sync. */
+  actor: 'owner' | 'system' | 'inbound' | 'agent' | 'helpdesk';
   createdAt: number;
 }
 
