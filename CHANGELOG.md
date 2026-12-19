@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.13.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.12.0...v1.13.0) (2026-12-19)
+
+
+### Features
+
+* **agent:** add proactive intelligence engine, commitment tracker, and owner brief ([#594](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/594)) ([3386237](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/3386237275a95483717db3d6af70609dc7b2b282))
+* **agent:** add run brake, budget policies, decision queues, and coordination ([#600](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/600)) ([4449f80](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/4449f804d09ab742a2405f80d340a9f61f7ec93f))
+* **rules:** intent firing, approved values, and rendered rule traces ([#321](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/321)) ([#597](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/597)) ([ee79d4e](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/ee79d4eeff57c28d6ca6adb60f58c46dacd87e09))
+* **sales:** route radar hits to the executive path ([#465](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/465)) ([#595](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/595)) ([aa322cf](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/aa322cf030ecbb996f615d81725b39a08ecdf905))
+* **transport:** fail-closed egress proxy for the Baileys socket ([#494](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/494)) ([#590](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/590)) ([f3a3629](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/f3a36297e02a6d0050bf9385c936fcecb35ae200))
+* **ui:** rebuild sales landing site with Vite/React and sync marketing copy ([#599](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/599)) ([08d154c](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/08d154c4f8226fd292ea07cb0b70e37a4f02e196))
+
+
+### Bug Fixes
+
+* **domain:** a [@lid](https://github.com/lid) or group chat no longer gets its internal number saved as a phone ([#593](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/593)) ([d8e43b2](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/d8e43b2febd3cdf27b213e2554f596f1e9eeaedf))
+* **ui:** a sent reply is no longer reported as failed when the thread refresh fails ([#591](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/591)) ([f12d65a](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/f12d65a834d48f2ea182503b76894e62274a4078))
+* **ui:** approval queue shows who is waiting and for how long, oldest first ([#587](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/587)) ([0267f6b](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/0267f6bfc1cd022508b950276afa89950eb28d25))
+* **ui:** browser tab title shows how many replies wait for approval ([#588](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/588)) ([a095a64](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a095a641b21c4edf3bec0d4e5fca48332de28963))
+* **ui:** pairing by phone code accepts 00/+ numbers and explains a local number ([#589](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/589)) ([6bbddac](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/6bbddacbbf81745f7efbc3165afd8fba884798b9))
+
+
+### Documentation
+
+* **failure-lessons:** mine all 376 closed PRs into 15 new root-cause lessons ([#586](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/586)) ([55fb9b2](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/55fb9b260513effd083b230a6bd8b3ad16c46042))
+* **failure-lessons:** rebuild the closed-PR lessons on real diffs, review threads and CI runs ([#596](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/596)) ([798e1c4](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/798e1c4a8492ed4bbc55dd0ab69422ab92e21460))
+* **sales:** Egyptian B2B pitch deck for Fable ([#598](https://github.com/imMamdouhaboammar/whatsapp-agent/issues/598)) ([9f7cc73](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/9f7cc73861c1d03598840fb86135bc83fe54906d))
+
 ## [1.12.0](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.11.0...v1.12.0) (2026-12-18)
 
 
