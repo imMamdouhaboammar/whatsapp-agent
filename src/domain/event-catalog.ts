@@ -240,6 +240,65 @@ export const EVENT_CATALOG = [
     ],
     sample: { chatId: '201001234567@s.whatsapp.net', stage: 'closing', severityScore: 1.1, reason: 'risk_cleared' },
   },
+  {
+    name: 'flywheel.verdict_recorded', version: 1, sources: ['crm'],
+    description: 'The live flywheel judge recorded a verdict on a completed turn (#458). Metadata only: dimension and verdict, never customer text.',
+    fields: [
+      { name: 'verdictId', type: 'string', required: true },
+      { name: 'dimension', type: 'string', required: true, values: ['memory_hygiene', 'grounding', 'tone', 'claim_safety'] },
+      { name: 'verdict', type: 'string', required: true, values: ['yes', 'no', 'unknown'] },
+    ],
+    sample: { verdictId: 'verdict-sample', dimension: 'grounding', verdict: 'no' },
+  },
+  {
+    name: 'flywheel.proposal_created', version: 1, sources: ['crm'],
+    description: 'The flywheel distiller created a scoped improvement proposal from judged failures (#458). Proposals never apply themselves; slice 2 is human-gated.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.proposal_reviewed', version: 1, sources: ['crm'],
+    description: 'The owner reviewed a flywheel proposal in the Evolution panel (#458): marked reviewed or rejected.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'state', type: 'string', required: true, values: ['reviewed', 'rejected'] },
+    ],
+    sample: { proposalId: 'proposal-sample', state: 'reviewed' },
+  },
+  {
+    name: 'flywheel.proposal_applied', version: 1, sources: ['crm'],
+    description: 'The owner approved a flywheel proposal into a live surface (#458 slice 2): a new prompt version, a workbook rule, or a brand-knowledge entry. Metadata only, never customer text.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry'] },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'prompt_version', failureClass: 'grounding.ungrounded_assertion' },
+  },
+  {
+    name: 'flywheel.lesson_reverted', version: 1, sources: ['crm'],
+    description: 'The owner reverted an applied flywheel lesson (#458 slice 2): prompt pointer moved back, workbook rule removed, or knowledge source retired.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'mechanism', type: 'string', required: true, values: ['prompt_version', 'workbook_rule', 'knowledge_entry'] },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', mechanism: 'workbook_rule' },
+  },
+  {
+    name: 'flywheel.lesson_regression_flagged', version: 1, sources: ['crm'],
+    description: 'The flywheel judge flagged an applied lesson whose failure-class rate worsened after apply (#458 slice 2). Flag only: rollback stays the owner decision.',
+    fields: [
+      { name: 'proposalId', type: 'string', required: true },
+      { name: 'lessonId', type: 'string', required: true },
+      { name: 'failureClass', type: 'string', required: true },
+    ],
+    sample: { proposalId: 'proposal-sample', lessonId: 'lesson-sample', failureClass: 'grounding.ungrounded_assertion' },
+  },
 ] as const satisfies readonly CatalogEntry[];
 
 export type CatalogEventName = (typeof EVENT_CATALOG)[number]['name'];

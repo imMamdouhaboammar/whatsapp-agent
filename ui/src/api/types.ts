@@ -456,6 +456,100 @@ export interface CompactionProposal {
 export type CompactionDecision = 'approve' | 'reject';
 export type CompactionOutcome = 'applied' | 'rejected' | 'stale' | 'blocked' | 'not_found';
 
+/** #458: live flywheel judge — Evolution gaps + proposal review queue (slice 1, read-only). */
+export interface FlywheelSettingsView {
+  enabled: boolean;
+  samplingRate: number;
+  maxJudgeCallsPerRun: number;
+  maxJudgeCallsPerDay: number;
+  dimensions: string[];
+}
+
+export interface FlywheelGap {
+  kind: string;
+  count: number;
+  rate?: number;
+  detail: string;
+  suggestedAction: string;
+  sourceComplete: boolean;
+}
+
+export interface FlywheelProposalView {
+  id: string;
+  failureClass: string;
+  scope: 'brand' | 'agent';
+  targetSurface: string;
+  targetRef?: string;
+  bullet: string;
+  expectedEffect: string;
+  risk: string;
+  evidenceTurnIds: string[];
+  state: 'proposed' | 'reviewed' | 'rejected' | 'applied';
+  createdAt: number;
+}
+
+/** #458 slice 2: an owner-approved lesson on a live surface. */
+export interface FlywheelLessonView {
+  id: string;
+  proposalId: string;
+  failureClass: string;
+  scope: 'brand' | 'agent';
+  targetSurface: string;
+  mechanism: 'prompt_version' | 'workbook_rule' | 'knowledge_entry';
+  bullet: string;
+  state: 'active' | 'reverted' | 'superseded';
+  appliedBy: string;
+  appliedAt: number;
+  reviewBy: number;
+  promptVersionId?: string;
+  baseline: { judged: number; failures: number };
+  gate: { outcome: 'pass' | 'regression' | 'inconclusive'; failingCaseIds: string[]; detail: string; overridden: boolean };
+  regressionSuspectedAt?: number;
+  reviewDueAt?: number;
+}
+
+export interface FlywheelAuditView {
+  id: string;
+  proposalId: string;
+  lessonId?: string;
+  action: string;
+  actor: string;
+  detail: string;
+  at: number;
+}
+
+export interface FlywheelGateView {
+  outcome: 'pass' | 'regression' | 'inconclusive';
+  failingCaseIds: string[];
+  detail: string;
+}
+
+export interface FlywheelConflictView {
+  lessonId?: string;
+  source: string;
+  text: string;
+  kind: string;
+}
+
+export type FlywheelApplyResult =
+  | { outcome: 'applied' | 'manual'; lesson?: FlywheelLessonView; proposal: FlywheelProposalView; detail?: string }
+  | { outcome: 'gate_blocked'; gate: FlywheelGateView; proposal: FlywheelProposalView }
+  | { outcome: 'conflict_unacknowledged'; detail: string; conflicts: FlywheelConflictView[] };
+
+export interface FlywheelOverview {
+  settings: FlywheelSettingsView;
+  verdictCounts: {
+    total: number;
+    byDimension: Array<{ dimension: string; yes: number; no: number; unknown: number }>;
+  };
+  gaps: FlywheelGap[];
+  proposals: FlywheelProposalView[];
+  lessons: FlywheelLessonView[];
+  audit: FlywheelAuditView[];
+  applyEnabled: boolean;
+  applyDisabledReason: string;
+}
+
 export interface WorkspaceStats {
   chatsCount: number;
   messagesCount: number;

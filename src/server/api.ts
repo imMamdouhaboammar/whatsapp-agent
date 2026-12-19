@@ -105,6 +105,7 @@ import type { SalesPipelineStore } from '../sales/pipeline-store';
 import { RetentionScheduler, type RetentionSweepReport } from '../persistence/retention-sweep';
 import type { ResolvedRetentionPolicy } from '../persistence/retention-policy';
 import { registerFablePatchRoutes } from './fable-patch-routes';
+import { registerFlywheelRoutes, type FlywheelRouteDeps } from './flywheel-routes';
 import type { FablePatchConfig, FablePatchDocument } from '../domain/fable-patch';
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -246,6 +247,8 @@ export interface ApiDependencies {
   dualMemoryManager?: DualMemoryManager;
   reflectionWorker?: ReflectionWorker;
   reflectionEngine?: ReflectionEngine;
+  /** #458: live flywheel judge surface (Evolution gaps + proposal review queue). */
+  flywheel?: FlywheelRouteDeps;
   rsiLedger?: RsiLedger;
   rsiOrchestrator?: RsiCycleOrchestrator;
   jepaWorldModel?: JepaWorldModel;
@@ -2871,6 +2874,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
   registerFounderRoutes(app);
+  if (deps.flywheel) registerFlywheelRoutes(app, deps.flywheel);
   registerFablePatchRoutes(app, {
     moderatorAgent: deps.moderatorAgent,
     dualMemoryManager: deps.dualMemoryManager,
@@ -2894,6 +2898,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     dualMemoryManager: deps.dualMemoryManager,
     reflectionWorker: deps.reflectionWorker,
     reflectionEngine: deps.reflectionEngine,
+    flywheelStore: deps.flywheel?.store,
+    flywheelBrandId: deps.flywheel?.brandId,
+    flywheelApply: deps.flywheel?.apply,
     rsiLedger: deps.rsiLedger,
     rsiOrchestrator: deps.rsiOrchestrator,
     jepaWorldModel: deps.jepaWorldModel,

@@ -10,6 +10,7 @@ import { ConfirmAction } from './ToolDialog';
 import { VoiceNotesSettings } from './VoiceNotesSettings';
 import { FablePatchPanel } from './FablePatchPanel';
 import { LearningCompactionPanel } from './LearningCompactionPanel';
+import { EvolutionPanel } from './EvolutionPanel';
 import { FastDecisionPanel } from './FastDecisionPanel';
 
 type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
@@ -563,6 +564,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     </div>
                   </section>
                   <LearningCompactionPanel />
+                  <EvolutionPanel />
                 </>
               ) : active === 'models' ? (
                 <>
