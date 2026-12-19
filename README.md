@@ -198,7 +198,7 @@ The MCP server exposes 138 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_delete_chat` | `chatId: string` | Delete a chat and its stored records. |
 | `whatsapp_clear_chat_messages` | `chatId: string` | Clear all messages inside a specific WhatsApp chat. |
 | `whatsapp_get_contact_dossier` | `chatId: string` | Retrieve the structured contact dossier (name, stage, facts, commitments). |
-| `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). |
+| `whatsapp_update_contact_dossier` | `chatId: string`, `name?: string`, `stage?: string`, `addFact?: string`, `addCommitment?: string`, `reextract?: boolean` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). Dossier responses include factRecords/commitmentRecords with per-fact provenance and stale/retracted state (#625); pass reextract=true to re-run extraction over current stored truth and resolve stale records. |
 | `whatsapp_get_predictive_scores` | `limit?: number` | List predictive lead-buy and churn-risk scores across contacts. |
 | `whatsapp_recompute_predictive_scores` | `queueDrafts?: boolean` | Recompute predictive lead and churn scores for all contacts and optionally queue drafts. |
 | `whatsapp_get_learning_state` | *(none)* | Get continuous learning workbook rules, notebook, compaction status, and recent reflection runs. |

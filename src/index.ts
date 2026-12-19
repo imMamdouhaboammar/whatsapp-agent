@@ -32,6 +32,7 @@ import { AudioTranscriber } from './ai/audio-transcriber';
 import type { GeminiClient } from './ai/gemini-client';
 import { createGeminiClient, resolveGeminiProviderConfig } from './ai/provider-config';
 import { ModeratorAgent } from './ai/moderator-agent';
+import { DossierReextractionService } from './domain/dossier-reextract';
 import { VoiceSynthesizer, selectVoiceProfile } from './ai/voice-synthesizer';
 import { BurstAccumulator, type FusedBurst } from './domain/burst-accumulator';
 import { InboundJobLedger, type MetaInboundProvenance, type MetaReplyContext } from './domain/inbound-job-ledger';
@@ -336,6 +337,16 @@ export async function createFableWhatsAppAgent(options: {
   });
 
   capabilities.salesAgent?.setGroundingSettingsProvider(() => moderatorAgent.getPersona());
+
+  // #625: dossier facts re-extract after a source message is edited/deleted
+  // (#495). The service stales/retracts synchronously and re-runs extraction
+  // over corrected text through the moderator's extraction machinery.
+  const dossierReextraction = new DossierReextractionService({
+    memoryStore,
+    extract: (input) => moderatorAgent.extractDossierFacts(input),
+    emitCatalog: (emission) => emitCatalog(emission, 'crm'),
+    broadcast: (event, data) => sse.broadcast(event, data),
+  });
 
   // One unified model: whatever the owner picks in Settings answers customers, the team and the CEO.
   geminiClient.setUnifiedModel(() => moderatorAgent.getPersona().model);
@@ -1051,6 +1062,21 @@ export async function createFableWhatsAppAgent(options: {
       const kind = receipt ?? (status === 'delivered' || status === 'read' ? status : status === 'sent' ? 'sent' : undefined);
       if (kind) emitCatalog(mapBaileysReceipt({ chatId, messageId, receipt: kind }), 'baileys');
     },
+    // #495/#625: sender corrections feed dossier re-extraction. Stored-history
+    // correction, replan and dispatch fencing are #627's surfaces; merge
+    // order is #627 first, then this call moves into its correctionSideEffects.
+    onMessageEdit: (event, metadata) => {
+      dossierReextraction.handleCorrection({
+        chatId: event.chatId, messageId: event.messageId, kind: 'edit',
+        correctedText: event.text, historical: metadata?.historical === true, at: event.editedAt,
+      });
+    },
+    onMessageDelete: (event, metadata) => {
+      dossierReextraction.handleCorrection({
+        chatId: event.chatId, messageId: event.messageId, kind: 'delete',
+        historical: metadata?.historical === true, at: event.deletedAt,
+      });
+    },
     onReaction: ({ chatId, messageId, emoji }) => {
       memoryStore.addReaction(chatId, messageId, emoji);
       sse.broadcast('message_reaction', { chatId, messageId, emoji });
@@ -1750,6 +1776,7 @@ export async function createFableWhatsAppAgent(options: {
     memoryStore,
     whatsappClient,
     moderatorAgent,
+    dossierReextraction,
     sendIntents,
     diagnostics,
     retention: retentionScheduler,
