@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { CampaignRevenueReport } from './rollup';
+import type { PendingClickCounts } from './types';
 import type { PaymentEvidencePreview } from '../sales/payment-evidence';
 
 export interface OwnerAttributionReport {
@@ -10,6 +11,12 @@ export interface OwnerAttributionReport {
    * runtime without the conversion outbox answers exactly as it did before.
    */
   ledger?: () => { idempotencyKey: string; eventName: string; state: string; attempts: number }[];
+  /**
+   * #463 slice b: funnel capture health — clicks waiting for their first inbound,
+   * clicks bound to a conversation, and clicks that expired unbound. Aggregates
+   * only; the report never carries a click id or ref token.
+   */
+  captureCounts?: () => PendingClickCounts;
   readPaymentPreview?: () => PaymentEvidencePreview;
 }
 
@@ -25,6 +32,7 @@ export function registerOwnerAttributionReport(
         ...report.read(),
         valueBasis: 'reported_deal_value_not_payments',
         ...(report.ledger ? { conversions: report.ledger() } : {}),
+        ...(report.captureCounts ? { capture: report.captureCounts() } : {}),
       });
     } catch {
       return context.json({ error: 'Attribution report unavailable' }, 503);
