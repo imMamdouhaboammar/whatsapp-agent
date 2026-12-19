@@ -1,6 +1,6 @@
 # Model Context Protocol (MCP) System Architecture
 
-This document specifies the technical architecture and the complete inventory of the 138 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
+This document specifies the technical architecture and the complete inventory of the 145 Model Context Protocol (MCP) tools implemented in `whatsapp-agent`.
 
 ## Architectural Principles
 
@@ -13,7 +13,7 @@ This document specifies the technical architecture and the complete inventory of
 
 ## Tool Catalog by Functional Domain
 
-### Core Messaging, Connection & System (31 tools)
+### Core Messaging, Connection & System (44 tools)
 
 Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and key transparency.
 
@@ -41,6 +41,10 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_get_usage_summary` | Inspect AI token usage and micro-USD cost ledger summary. | accountId | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_automations` | List deterministic keyword/event CRM automation rules and their run counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_calls` | List inbound WhatsApp calls from the call log (newest first) with lifecycle status, video/group flags, auto-reject outcome, and fallback-text outcome. | chatId, status, limit, offset | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_metadata` | Read a WhatsApp group's metadata: subject, description, settings (announce/restrict/member-add/join-approval), ephemeral duration, participant count and roster with roles, and this number's own role. Serves the stored snapshot and refreshes it when stale; pass refresh=true to force a live fetch. Drift against the stored snapshot is reported as changedFields. | **groupId***, refresh | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_invite_get` | Get the current invite link for a WhatsApp group this number participates in. Returns the invite code, the https://chat.whatsapp.com link, and the invite generation. Treat the link as a credential: anyone holding it can ask to join. | **groupId*** | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_invite_revoke` | Revoke a WhatsApp group's invite link and rotate its code; the previous link stops admitting anyone immediately. Requires this number to be a group admin. Returns the new code, link, and generation. | **groupId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_group_invite_send` | Send a WhatsApp group's invite link to one direct chat through the send ledger (pacing and dedupe apply; resending the same generation to the same chat is a no-op). Requires this number to be a group admin and refuses opted-out recipients. Optionally prepend a custom message (max 1000 characters) and pick the default copy locale. | **groupId***, **chatId***, message, locale | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_chats` | List recent WhatsApp chats, contacts, unread message counts, and current agent modes. | limit, unreadOnly | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_quick_replies` | List saved quick-reply snippets with shortcuts and usage counts. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_list_tags` | List all CRM contact tags. | *(none)* | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -50,6 +54,7 @@ Core WhatsApp transports, socket lifecycle, direct messaging, draft review, and 
 | `whatsapp_search_chat_memory` | Search a single WhatsApp chat in raw messages and summarized historical folds. | **chatId***, **query***, limit | `standalone-managed, standalone-none, g04-scoped-reader, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_search_enterprise_memory` | Zero-LLM hybrid search (Arabic-normalized BM25+ + Graph RRF) over consolidated enterprise memories. | **scopeId***, **query***, scope, limit | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_message` | Send a WhatsApp message or reply to a contact as a human moderator with realistic typing delay. | **chatId***, **text***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_send_interactive` | Offer tappable reply buttons or a list (Meta Cloud native choices; Baileys sends numbered text the customer can answer by number, title, or id). Taps return as deterministic interactive_selection intents. | **chatId***, **interactive***, replyToMessageId, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_send_reaction` | React to a WhatsApp message with an emoji (e.g. 👍, ❤️, 🙏, 😂). | **chatId***, **messageId***, **emoji***, mutationId | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_chat_mode` | Set the agent operation mode for a specific chat: autopilot (AI replies automatically), copilot (AI prepares drafts for human approval), or human (AI disabled). | **chatId***, **mode*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_set_conversation_status` | Set a conversation lifecycle status: open (needs handling), pending (parked, still handled), or resolved (done; a new customer message reopens it). Status is independent of agent mode. | **chatId***, **status*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
@@ -75,7 +80,7 @@ Chat history queries, message search, media sending, sticker creation, and messa
 | `whatsapp_retry_send_intent` | Retry a failed or uncertain outbound WhatsApp send intent. | **intentId*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_dossier` | Update a contact dossier (name, stage, addFact, addCommitment, or replace facts/commitments). | **chatId***, name, stage, addFact, addCommitment | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### Sales, Offers & Deal Pipeline (7 tools)
+### Sales, Offers & Deal Pipeline (16 tools)
 
 Lead qualification, offer calculation, discount validation, and deal stage transitions.
 
@@ -98,7 +103,7 @@ Lead qualification, offer calculation, discount validation, and deal stage trans
 | `whatsapp_update_sales_config` | Update Sales Agent playbook configuration for a brand. | brandId, enabled, personaStyle, dialect, maxDiscountPct, requireApprovalAboveCents, autoFollowUpHours, followUpTemplate, valueProposition, guaranteeStatement | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_upsert_sales_product` | Create or update a product in the brand sales catalog. | brandId, **sku***, **name***, category, **priceCents***, currency, **stockCount***, description, externalId, imageUrls, presentationText | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
-### CRM Contacts, Tags, Notes & Webhooks (16 tools)
+### CRM Contacts, Tags, Notes & Webhooks (20 tools)
 
 Contact management, custom fields, interaction notes, CRM tags, API keys, and outbound webhooks.
 
@@ -122,6 +127,8 @@ Contact management, custom fields, interaction notes, CRM tags, API keys, and ou
 | `whatsapp_render_quick_reply` | Render a CRM quick-reply template with contact/custom variables without sending it. | **id***, chatId, variables | `standalone-managed, standalone-none, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_contact_stage` | Update a CRM contact pipeline stage (lead, qualified, proposal, negotiation, won, lost, customer, vip, archived). | **chatId***, **stage*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 | `whatsapp_update_quick_reply` | Update an existing CRM quick-reply template. | **id***, shortcut, title, body, category | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_test_webhook` | Send a test delivery to a CRM webhook endpoint: a catalog sample in the real versioned envelope when `event` is given, otherwise the legacy webhook.test probe. | **id***, event | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
+| `whatsapp_update_webhook_events` | Replace the catalog event subscriptions of a CRM outbound webhook endpoint. | **id***, **events*** | `standalone-managed, full-baileys, full-meta-cloud, core-minimal-baileys, core-minimal-meta-cloud` |
 
 ### Broadcast Campaigns & Schedules (8 tools)
 

@@ -79,7 +79,15 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #501 slice 1: group snapshots and the invite audit migrate with the main
+  // store so the invite generation fence survives the cutover.
+  table('main', 'group_metadata',
+    ['group_id','subject','description','owner_jid','announce','restrict','member_add_mode',
+      'join_approval_mode','ephemeral_duration','participant_count','participants_json','self_role',
+      'invite_code','invite_generation','invite_updated_at','fetched_at','updated_at'], ['group_id'], true),
+  table('main', 'group_invite_audit',
+    ['id','group_id','action','outcome','target_chat_id','intent_id','created_at'], ['id'], true)
 ];
 
 export interface ImportManifest {
@@ -148,7 +156,9 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   idempotency_receipts: ['status_code','reserved_at','created_at','expires_at'],
   transport_health: ['id','state_changed_at','last_inbound_at','last_receipt_at','alert_active_since','alert_episode_started_at'],
   transport_recycle_attempts: ['attempted_at'],
-  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at']
+  call_log: ['is_video','is_group','offered_at','updated_at','accepted_at','ended_at','fallback_at'],
+  group_metadata: ['announce','restrict','member_add_mode','join_approval_mode','ephemeral_duration','participant_count','invite_generation','invite_updated_at','fetched_at','updated_at'],
+  group_invite_audit: ['id','created_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -186,6 +196,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
+  if ((spec.table === 'group_metadata' || spec.table === 'group_invite_audit') && existing.size === 0 && isPreGroupAdminSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -236,6 +247,15 @@ function isPreRuleTraceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 7;
 }
+function isPreGroupAdminSource(db: Database): boolean {
+  // A source the #501 app never opened has neither the tables nor their
+  // schema version record; a recorded groups.admin version without the
+  // tables is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT COUNT(*) AS c FROM schema_migrations WHERE store = 'groups.admin'").get();
+  return isSqlRow(row) && Number(Object.values(row)[0]) === 0;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -256,6 +276,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
+    if ((expected === 'group_metadata' || expected === 'group_invite_audit') && !found.has(expected) && isPreGroupAdminSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
@@ -338,7 +359,7 @@ async function targetDigest(tx: PgTransaction, spec: TableSpec): Promise<{count:
   const keys = [...(spec.addLegacyBrand ? ['brand_id'] : []), ...spec.primaryKey];
   // SQLite default BINARY comparison follows UTF-8 byte order; PostgreSQL's
   // "C" collation keeps the same ordering for deterministic fingerprints.
-  const order = keys.map(key => key === 'id' && (spec.table === 'knowledge_chunks' || spec.table === 'transport_health')
+  const order = keys.map(key => key === 'id' && (spec.table === 'knowledge_chunks' || spec.table === 'transport_health' || spec.table === 'group_invite_audit')
     ? quoted(key) : `${quoted(key)} COLLATE "C"`).join(', ');
   const hash = createHash('sha256');
   let count = 0;
