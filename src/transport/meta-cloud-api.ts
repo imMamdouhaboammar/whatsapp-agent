@@ -2,6 +2,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { classifyFailure } from '../domain/failure-classification';
 import type { WebhookArchiveStore } from '../domain/webhook-archive';
 import { buildMetaInteractiveMessage, parseMetaInteractiveTap, validateInteractivePayload, type InteractiveTap } from '../domain/interactive-message';
+import {
+  buildMetaContactsMessage, buildMetaLocationMessage, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
+import { parseMetaShareable } from '../domain/shareable-sources';
 import { isMetaTemplateName } from '../domain/meta-template-name';
 import { canonicalizePhoneDigits } from '../crm/phone';
 import { checkOutboundUrl } from '../security/ssrf-guard';
@@ -101,6 +106,11 @@ export type MetaCloudWebhookEvent =
     attribution?: CtwaAttribution }
   | { kind: 'interactive_reply'; chatId: string; nativeMessageId: string; timestampMs: number;
     quotedMessageId: string; tap: InteractiveTap }
+  // #622: inbound location pins and contact cards, typed by the shared
+  // validators; an invalid payload stays a shareable event without one.
+  | { kind: 'inbound_shareable'; chatId: string; nativeMessageId: string; timestampMs: number;
+    location?: LocationPayload; contacts?: ContactCardPayload[];
+    replyContext?: 'quoted' | 'unknown'; quotedMessageId?: string; attribution?: CtwaAttribution }
   // WA-024: structurally valid content the transport does not support is surfaced
   // explicitly instead of being silently dropped.
   | { kind: 'unsupported_content'; chatId: string; nativeMessageId: string; messageType: string }
@@ -391,8 +401,17 @@ function parseMessage(rawMessage: unknown, events: MetaCloudWebhookEvent[], drop
   const attribution = ctwa ? { attribution: ctwa } : {};
   const tap = messageType === 'interactive' && quoted.quotedMessageId
     ? parseMetaInteractiveTap(message) : null;
+  const shareable = parseMetaShareable(messageType, message);
   const messageChatId = `${canonicalizePhoneDigits(messageFrom) ?? messageFrom}@s.whatsapp.net`;
-  if (tap && quoted.quotedMessageId) {
+  if (shareable) {
+    events.push({
+      kind: 'inbound_shareable', chatId: messageChatId,
+      nativeMessageId: messageId, timestampMs,
+      ...(shareable.kind === 'location' && shareable.location ? { location: shareable.location } : {}),
+      ...(shareable.kind === 'contact' ? { contacts: shareable.contacts } : {}),
+      ...(replyContext ? { replyContext } : {}), ...quoted, ...attribution
+    });
+  } else if (tap && quoted.quotedMessageId) {
     events.push({
       kind: 'interactive_reply', chatId: messageChatId,
       nativeMessageId: messageId, timestampMs, quotedMessageId: quoted.quotedMessageId, tap
@@ -673,6 +692,26 @@ export class MetaCloudApi {
     const result = validateInteractivePayload(request.payload);
     if (!result.ok) throw new MetaCloudNotSentError('Invalid interactive prompt');
     return this.send(buildMetaInteractiveMessage(recipientNumber(request.to), result.value));
+  }
+
+  /** #498: native location message; every pre-send failure is provably not sent. */
+  async sendLocation(request: { to: string; payload: LocationPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'location messages');
+    const result = validateLocationPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid location payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaLocationMessage(recipientNumber(request.to), result.value, replyTo));
+  }
+
+  /** #498: native contacts message with only the owner-selected card fields. */
+  async sendContacts(request: { to: string; payload: ContactCardPayload; lastInboundAtMs: number; replyToMessageId?: string }): Promise<MetaCloudSendAccepted> {
+    this.assertServiceWindow(request.lastInboundAtMs, 'contact cards');
+    const result = validateContactCardPayload(request.payload);
+    if (!result.ok) throw new MetaCloudNotSentError('Invalid contact card payload');
+    const replyTo = typeof request.replyToMessageId === 'string' && META_MESSAGE_ID.test(request.replyToMessageId)
+      ? request.replyToMessageId : undefined;
+    return this.send(buildMetaContactsMessage(recipientNumber(request.to), result.value, replyTo));
   }
 
   async sendRichMedia(request: MetaCloudRichMediaRequest): Promise<MetaCloudSendAccepted> {

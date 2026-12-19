@@ -1,5 +1,10 @@
 import { interactiveChoices, renderInteractiveFallbackText, renderInteractiveSummary, validateInteractivePayload, type InteractivePayload } from './interactive-message';
-import { mapInteractivePromptSent } from './event-catalog';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+  type ContactCardPayload, type LocationPayload,
+} from './location-contact-message';
+import { mapContactSent, mapInteractivePromptSent, mapLocationSent, mapShareSent } from './event-catalog';
+import type { ShareSelection } from './shareable-sources';
 import { decodeStickerBase64 } from '../agent/media-bounds';
 import { randomUUID } from 'node:crypto';
 import type { TeamDeliveryVerifier } from '../agent/team-coordinator/delivery';
@@ -41,6 +46,18 @@ type SendText = (
 ) => Promise<{ messageId: string }>;
 
 type SendReaction = (chatId: string, targetMessageId: string, emoji: string) => Promise<{ messageId: string }>;
+
+type SendLocation = (
+  chatId: string,
+  payload: LocationPayload,
+  options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
+
+type SendContact = (
+  chatId: string,
+  payload: ContactCardPayload,
+  options?: { replyToMessageId?: string }
+) => Promise<{ messageId: string }>;
 
 type SendVoice = (
   chatId: string,
@@ -105,7 +122,10 @@ export function outboundLimitsFromEnv(env: Record<string, string | undefined> = 
 }
 
 function normalizedOutboundText(intent: SendIntent): string | undefined {
-  if (intent.actionKind !== 'text' && intent.actionKind !== 'voice') return undefined;
+  // Location/contact intents carry a deterministic summary as text, so the
+  // same duplicate window that guards repeated text guards repeated cards.
+  if (intent.actionKind !== 'text' && intent.actionKind !== 'voice' &&
+      intent.actionKind !== 'location' && intent.actionKind !== 'contact') return undefined;
   const text = intent.text.trim().toLowerCase();
   return text || undefined;
 }
@@ -130,6 +150,10 @@ export class SendIntentService {
     sendImage?: SendImage;
     sendSticker?: SendVoice;
     sendReaction?: SendReaction;
+    sendLocation?: SendLocation;
+    sendContact?: SendContact;
+    /** Transport family for catalog emissions; location/contact ride both. */
+    locationContactSource?: 'baileys' | 'meta-cloud';
     interactiveTransport?: {
       accountId: string;
       send: (to: string, payload: InteractivePayload) => Promise<{ messageId: string }>;
@@ -138,6 +162,8 @@ export class SendIntentService {
     verifyTemplateEligibility?: (intent: SendIntent, now: number) => Promise<VerifiedTemplateAuthorization>;
     verifyTeamDelivery?: TeamDeliveryVerifier;
     recipientDirectory?: Pick<ContactIdentityDirectory, 'bindRecipient' | 'revalidateRecipient'>;
+    /** #622: reads a configured share payload from settings by selection id. */
+    resolveSharePayload?: (selection: ShareSelection) => { location: LocationPayload } | { contact: ContactCardPayload } | undefined;
     brandId?: string;
     maxAttempts?: number;
     retryBaseMs?: number;
@@ -199,6 +225,38 @@ export class SendIntentService {
     }
     this.requireAutopilotMode(input);
     const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient(input));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  get locationContactAvailable(): boolean {
+    return Boolean(this.options.sendLocation && this.options.sendContact);
+  }
+
+  async sendLocation(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'location' || input.sourceKind === 'team' || !this.options.sendLocation) {
+      throw new Error('Location delivery requires a location intent and a transport that sends locations');
+    }
+    const validated = validateLocationPayload(input.location);
+    if (!validated.ok) throw new Error('Invalid location payload');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, location: validated.value, text: renderLocationSummary(validated.value),
+    }));
+    if (created) this.observeCreated(intent);
+    return this.dispatch(intent.id);
+  }
+
+  async sendContact(input: SendIntentInput): Promise<SendResult> {
+    if (input.actionKind !== 'contact' || input.sourceKind === 'team' || !this.options.sendContact) {
+      throw new Error('Contact delivery requires a contact intent and a transport that sends contact cards');
+    }
+    const validated = validateContactCardPayload(input.contact);
+    if (!validated.ok) throw new Error('Invalid contact card payload');
+    this.requireAutopilotMode(input);
+    const { intent, created } = this.options.memoryStore.getSendLedger().createIntentWithStatus(this.captureRecipient({
+      ...input, contact: validated.value, text: renderContactSummary(validated.value),
+    }));
     if (created) this.observeCreated(intent);
     return this.dispatch(intent.id);
   }
@@ -290,6 +348,46 @@ export class SendIntentService {
       this.options.memoryStore.getCrmStore().enqueueWebhookEvent(emission.event, emission.data, { source });
     } catch (err) {
       logEvent('warn', 'catalog_event_emit_failed', { event: 'interactive.prompt_sent', error: describeError(err) });
+    }
+  }
+
+  private emitLocationContactSent(accepted: SendIntent): void {
+    try {
+      const emission = accepted.actionKind === 'location' && accepted.location
+        ? mapLocationSent({
+          chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+          hasName: Boolean(accepted.location.name), hasAddress: Boolean(accepted.location.address),
+          state: accepted.state,
+        })
+        : mapContactSent({
+          chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+          phoneCount: accepted.contact?.phones.length ?? 0,
+          emailCount: accepted.contact?.emails?.length ?? 0,
+          hasOrganization: Boolean(accepted.contact?.organization),
+          state: accepted.state,
+        });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.locationContactSource ?? 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: accepted.actionKind, error: describeError(err) });
+    }
+  }
+
+  private emitShareSent(accepted: SendIntent): void {
+    try {
+      const marker = accepted.sourceId.indexOf(':share:');
+      const sourceId = accepted.sourceId.slice(marker + ':share:'.length).split(':')[0] ?? '';
+      const emission = mapShareSent({
+        chatId: accepted.chatId, intentId: accepted.id, messageId: accepted.nativeMessageId,
+        kind: accepted.actionKind === 'contact' ? 'contact' : 'location',
+        sourceId, state: accepted.state,
+      });
+      this.options.memoryStore.getCrmStore().enqueueWebhookEvent(
+        emission.event, emission.data, { source: this.options.locationContactSource ?? 'baileys' },
+      );
+    } catch (err) {
+      logEvent('warn', 'catalog_event_emit_failed', { event: 'share.sent', error: describeError(err) });
     }
   }
 
@@ -549,6 +647,20 @@ export class SendIntentService {
         this.observeStage(intent, 'sending', 'ok');
         whatsappCallMayHaveStarted = true;
         sent = await this.options.sendReaction(destination, intent.replyToMessageId, intent.text);
+      } else if (intent.actionKind === 'location') {
+        if (!this.options.sendLocation || !intent.location) throw new Error('Location adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendLocation(destination, intent.location, { replyToMessageId: intent.replyToMessageId });
+      } else if (intent.actionKind === 'contact') {
+        if (!this.options.sendContact || !intent.contact) throw new Error('Contact adapter or payload unavailable');
+        const destination = this.destinationFor(intent);
+        if (!this.fenceNetworkStart(intent.id, attempt.id)) return this.result(this.requireIntent(intent.id));
+        this.observeStage(intent, 'sending', 'ok');
+        whatsappCallMayHaveStarted = true;
+        sent = await this.options.sendContact(destination, intent.contact, { replyToMessageId: intent.replyToMessageId });
       } else if (intent.actionKind === 'interactive') {
         const transport = this.options.interactiveTransport;
         if (!this.interactiveAvailable || !transport || !intent.interactive || transport.accountId !== intent.transportAccountId) {
@@ -606,6 +718,18 @@ export class SendIntentService {
         this.emitPromptSent(accepted, 'native', accepted.interactive.kind, interactiveChoices(accepted.interactive).length, 'meta-cloud');
       } else if (accepted.interactiveFallback) {
         this.emitPromptSent(accepted, 'numbered', accepted.interactiveFallback.kind, accepted.interactiveFallback.choiceCount, 'baileys');
+      }
+      // #498: accepted location/contact sends are catalog lifecycle events,
+      // emitted once at acceptance with metadata only (no coordinates, no
+      // phone numbers) — see the catalog descriptions.
+      if (accepted.actionKind === 'location' && accepted.location) {
+        this.emitLocationContactSent(accepted);
+      } else if (accepted.actionKind === 'contact' && accepted.contact) {
+        this.emitLocationContactSent(accepted);
+      }
+      // #622: a share send also names the configured source it came from.
+      if ((accepted.actionKind === 'location' || accepted.actionKind === 'contact') && accepted.sourceId.includes(':share:')) {
+        this.emitShareSent(accepted);
       }
       if (accepted.sourceKind === 'draft') this.options.memoryStore.updateDraftStatus(draftIdOf(accepted.sourceId), 'sent');
       if (accepted.actionKind === 'reaction' && accepted.replyToMessageId) {
@@ -737,6 +861,12 @@ export class SendIntentService {
     }
     if (draft.status !== 'pending') {
       // Historical approvals are read-only acknowledgements, even if aliases changed.
+      if (draft.shareSelection) {
+        const existing = this.options.memoryStore.getSendLedger().getBySource({
+          sourceKind: 'draft', sourceId: draftId, sourceRevision: 1, actionKind: draft.shareSelection.kind,
+        });
+        return { created: false, result: existing ? this.result(existing) : undefined };
+      }
       const existing = this.options.memoryStore.getSendLedger().approveDraft(
         draftId, text?.trim() || draft.proposedReply, policyRevision, Date.now(),
         asVoice ? 'voice' : 'text'
@@ -752,6 +882,41 @@ export class SendIntentService {
       brandId: this.options.brandId ?? '',
       jid: draft.chatId
     });
+    // #622: a share draft sends its configured source by id; the payload is
+    // re-read from settings now, so a removed/disabled source refuses the
+    // approval and the draft stays pending for the owner to reject or fix.
+    if (draft.shareSelection) {
+      const payload = this.options.resolveSharePayload?.(draft.shareSelection);
+      if (!payload) throw new Error(`Configured share source ${draft.shareSelection.sourceId} is unavailable`);
+      if (draft.shareSelection.kind === 'location' && !this.options.sendLocation) {
+        throw new Error('Location delivery requires a transport that sends locations');
+      }
+      if (draft.shareSelection.kind === 'contact' && !this.options.sendContact) {
+        throw new Error('Contact delivery requires a transport that sends contact cards');
+      }
+      const summaryText = 'location' in payload ? renderLocationSummary(payload.location) : renderContactSummary(payload.contact);
+      const accompanying = (text?.trim() || draft.proposedReply).trim();
+      const claim = this.options.memoryStore.getSendLedger().approveShareDraft(draftId, {
+        actionKind: draft.shareSelection.kind,
+        ...payload,
+        summaryText,
+        accompanyingText: accompanying && accompanying !== summaryText ? accompanying : undefined,
+      }, policyRevision, Date.now(), recipientBinding);
+      if (!claim.intent) return { created: false };
+      if (!claim.created) return { created: false, result: this.result(claim.intent) };
+      const intents = claim.intents ?? [claim.intent];
+      for (const intent of intents) this.observeCreated(intent);
+      let shareResult: SendResult | undefined;
+      for (const intent of intents) {
+        shareResult = await this.dispatch(intent.id);
+        if (!SENT_RESULT_STATES.has(shareResult.intent.state)) break;
+      }
+      if (!shareResult) return { created: false };
+      if (SENT_RESULT_STATES.has(shareResult.intent.state)) {
+        this.options.memoryStore.updateDraftStatus(draftId, 'sent');
+      }
+      return { created: true, result: shareResult };
+    }
     const replyText = text?.trim() || draft.proposedReply;
     const requiredBriefing = draft.executive?.requiredBriefing;
     if (requiredBriefing !== undefined &&
@@ -800,6 +965,8 @@ export class SendIntentService {
       text: original.text,
       stickerBase64: original.stickerBase64,
       mediaUrl: original.mediaUrl,
+      location: original.location,
+      contact: original.contact,
       replyToMessageId: original.replyToMessageId,
       policyRevision: original.policyRevision,
       recipientBinding: original.recipientBinding
@@ -846,10 +1013,17 @@ export class SendIntentService {
         mediaUrl: intent.actionKind === 'image' ? intent.mediaUrl : undefined,
         timestamp: intent.updatedAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : intent.actionKind === 'image' ? 'image' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio'
+          : intent.actionKind === 'image' ? 'image'
+            : intent.actionKind === 'location' ? 'location'
+              : intent.actionKind === 'contact' ? 'contact' : 'text',
         replyToId: intent.replyToMessageId,
         status: intent.state === 'read' ? 'read' : intent.state === 'delivered' ? 'delivered' : 'sent'
       });
+      // #498: the structured payload rides the live response/SSE copy; the
+      // persisted row keeps the type + summary (same contract as interactive).
+      if (intent.actionKind === 'location' && intent.location) message.location = intent.location;
+      if (intent.actionKind === 'contact' && intent.contact) message.contact = intent.contact;
       this.options.publish?.('new_message', message);
     }
     const caughtUp = message.status === 'delivered' || message.status === 'read'

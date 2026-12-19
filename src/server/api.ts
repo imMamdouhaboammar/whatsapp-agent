@@ -4,6 +4,10 @@ import { registerOwnerAgendaRoutes, type OwnerAgenda } from '../agenda/owner-age
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash } from 'node:crypto';
 import { decodeAssistantSettings, isVoiceProfile } from '../domain/assistant-settings';
+import {
+  materializeShareableCard, parseShareSelection, resolveSharePayload, shareSourceMetadata,
+  SHAREABLE_CARD_FIELDS, type ShareableCardField,
+} from '../domain/shareable-sources';
 import { CALL_STATUSES } from '../domain/call-log-store';
 import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +26,9 @@ import { ConversationWorkPendingError } from '../domain/db';
 import { resolveDataDir } from '../domain/data-dir';
 import { isValidReaction } from '../domain/send-ledger';
 import { renderInteractiveSummary, validateInteractivePayload } from '../domain/interactive-message';
+import {
+  renderContactSummary, renderLocationSummary, validateContactCardPayload, validateLocationPayload,
+} from '../domain/location-contact-message';
 import { SendIntentService } from '../domain/send-intent-service';
 import { isRecord } from '../domain/sqlite-values';
 import type { ChatListFilter, ChatMessage } from '../domain/types';
@@ -975,12 +982,15 @@ export function createApiServer(deps: ApiDependencies): Hono {
   app.get('/api/runtime/capabilities', (c) => {
     const capability = 'owner:interactive-send';
     const enabled = isVerifiedDashboardOwner(c) && interactiveDelivery() !== undefined;
+    const locationContactCapability = 'owner:location-contact-send';
+    const locationContactEnabled = isVerifiedDashboardOwner(c) && delivery?.locationContactAvailable === true;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability),
-        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' }
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== locationContactCapability),
+        { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
+        { capability: locationContactCapability, enabled: locationContactEnabled, reason: locationContactEnabled ? 'configured owner delivery' : 'requires verified owner and a configured location/contact transport' }
       ]
     });
   });
@@ -1372,7 +1382,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
           : intent.text,
         timestamp: intent.createdAt,
         isFromMe: true,
-        type: intent.actionKind === 'voice' ? 'audio' : 'text',
+        type: intent.actionKind === 'voice' ? 'audio'
+          : intent.actionKind === 'location' ? 'location'
+            : intent.actionKind === 'contact' ? 'contact' : 'text',
         replyToId: intent.replyToMessageId,
         status: 'pending',
         deliveryState: intent.state === 'queued' || intent.state === 'attempting' || intent.state === 'uncertain' || intent.state === 'failed' ? intent.state : undefined,
@@ -1380,6 +1392,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
         nativeMessageId: intent.nativeMessageId
       };
       if (intent.actionKind === 'interactive' && intent.interactive) message.interactive = intent.interactive;
+      if (intent.actionKind === 'location' && intent.location) message.location = intent.location;
+      if (intent.actionKind === 'contact' && intent.contact) message.contact = intent.contact;
       return message;
     });
     messages.push(...outstanding);
@@ -1493,6 +1507,102 @@ export function createApiServer(deps: ApiDependencies): Hono {
     return respondIdempotent(c, outcome, 'dashboard');
   });
 
+  // #498: owner-sent location pin through the send ledger. Both transports
+  // send natively; Meta's 24-hour window is enforced inside its transport.
+  app.post('/api/chats/:chatId/location', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!delivery?.locationContactAvailable) return c.json({ error: 'Location delivery unavailable' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'location' && key !== 'replyToMessageId')) {
+      return c.json({ error: 'Only a location payload is accepted' }, 400);
+    }
+    const validated = validateLocationPayload(body.location);
+    if (!validated.ok) return c.json({ error: 'Invalid location payload', fields: validated.errors }, 400);
+    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/location`;
+    const sourceId = 'location:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, location: validated.value, replyToMessageId },
+      chatId, route: 'POST /api/chats/:chatId/location'
+    }, async () => {
+      try {
+        const result = await getDelivery().sendLocation({
+          sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'location',
+          chatId, text: renderLocationSummary(validated.value), location: validated.value,
+          replyToMessageId, policyRevision: 1,
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
+        return {
+          status: success ? 200 : result.intent.state === 'failed' ? 409 : 202,
+          body: { success, state: result.intent.state, intentId: result.intent.id, message: result.message,
+            needsReconciliation: result.intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'RecipientBindingChangedError') {
+          return { status: 409, body: { error: 'Current recipient identity is unavailable' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send location' } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #498: owner-sent contact card. Only the fields in the payload reach the
+  // card; phones normalize through the canonical phone machinery (#414).
+  app.post('/api/chats/:chatId/contact', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!delivery?.locationContactAvailable) return c.json({ error: 'Contact card delivery unavailable' }, 503);
+    let chatId = c.req.param('chatId');
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== 'contact' && key !== 'replyToMessageId')) {
+      return c.json({ error: 'Only a contact card payload is accepted' }, 400);
+    }
+    const validated = validateContactCardPayload(body.contact);
+    if (!validated.ok) return c.json({ error: 'Invalid contact card payload', fields: validated.errors }, 400);
+    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/chats/:chatId/contact`;
+    const sourceId = 'contact:' + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid, identity: { chatId, contact: validated.value, replyToMessageId },
+      chatId, route: 'POST /api/chats/:chatId/contact'
+    }, async () => {
+      try {
+        const result = await getDelivery().sendContact({
+          sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'contact',
+          chatId, text: renderContactSummary(validated.value), contact: validated.value,
+          replyToMessageId, policyRevision: 1,
+        });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
+        return {
+          status: success ? 200 : result.intent.state === 'failed' ? 409 : 202,
+          body: { success, state: result.intent.state, intentId: result.intent.id, message: result.message,
+            needsReconciliation: result.intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'RecipientBindingChangedError') {
+          return { status: 409, body: { error: 'Current recipient identity is unavailable' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send contact card' } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
   // Owner-sent voice note in the assistant's configured voice, through the same send ledger,
   // rate limits and audit trail as the agent's own voice replies.
   app.post('/api/chats/:chatId/voice', async (c) => {
@@ -1540,6 +1650,113 @@ export function createApiServer(deps: ApiDependencies): Hono {
           return { status: 409, body: { error: msg, code: 'idempotency_conflict' }, store: false };
         }
         return { status: 500, body: { error: msg } };
+      }
+    });
+    return respondIdempotent(c, outcome, 'dashboard');
+  });
+
+  // #622: owner-configured shareable sources. Settings (PUT /api/persona)
+  // own the CRUD; these routes read them, materialize cards from CRM
+  // contacts, send by id, and expose the send audit.
+  app.get('/api/shareable-sources', (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const persona = deps.moderatorAgent.getPersona();
+    return c.json({
+      businessLocations: persona.businessLocations ?? [],
+      shareableContactCards: persona.shareableContactCards ?? [],
+      sources: shareSourceMetadata(persona),
+    });
+  });
+
+  app.get('/api/shareable-sources/audit', (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    return c.json({ sends: deps.memoryStore.getSendLedger().listShareSends(50) });
+  });
+
+  app.post('/api/shareable-sources/cards/from-contact', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => !['contactId', 'fields', 'extras'].includes(key))) {
+      return c.json({ error: 'Only contactId, fields and extras are accepted' }, 400);
+    }
+    if (typeof body.contactId !== 'string' || !body.contactId.trim()) {
+      return c.json({ error: 'contactId is required' }, 400);
+    }
+    let contactId = body.contactId;
+    if (deps.whatsappClient?.canonicalizeJid) contactId = await deps.whatsappClient.canonicalizeJid(contactId);
+    const fields = Array.isArray(body.fields)
+      ? body.fields.filter((field): field is ShareableCardField => SHAREABLE_CARD_FIELDS.some((known) => known === field))
+      : [];
+    if (fields.length === 0) return c.json({ error: 'Select at least one shareable field' }, 400);
+    const chat = deps.memoryStore.getChat(contactId);
+    if (!chat) return c.json({ error: 'Contact not found' }, 404);
+    const extras = isRecord(body.extras) ? body.extras : {};
+    const materialized = materializeShareableCard(
+      { name: chat.name, phoneNumber: chat.phoneNumber },
+      fields,
+      {
+        organization: typeof extras.organization === 'string' ? extras.organization : undefined,
+        title: typeof extras.title === 'string' ? extras.title : undefined,
+        email: typeof extras.email === 'string' ? extras.email : undefined,
+        url: typeof extras.url === 'string' ? extras.url : undefined,
+      },
+    );
+    if (!materialized.ok) return c.json({ error: 'Contact cannot become a shareable card', fields: materialized.errors }, 400);
+    return c.json({ card: materialized.value, sourceContactId: contactId, sharedFields: fields });
+  });
+
+  app.post('/api/shareable-sources/send', async (c) => {
+    if (!isVerifiedDashboardOwner(c)) return c.json({ error: 'Owner authentication required' }, 403);
+    if (!delivery?.locationContactAvailable) return c.json({ error: 'Location/contact delivery unavailable' }, 503);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!isRecord(body) || Object.keys(body).some((key) => !['chatId', 'kind', 'sourceId', 'replyToMessageId'].includes(key))) {
+      return c.json({ error: 'Only chatId, kind, sourceId and replyToMessageId are accepted' }, 400);
+    }
+    const selection = parseShareSelection({ kind: body.kind, sourceId: body.sourceId });
+    if (!selection || typeof body.chatId !== 'string' || !body.chatId.trim()) {
+      return c.json({ error: 'A configured source id and chatId are required' }, 400);
+    }
+    const payload = resolveSharePayload(deps.moderatorAgent.getPersona(), selection);
+    if (!payload) return c.json({ error: 'Share source not configured', code: 'share_source_not_configured' }, 404);
+    let chatId = body.chatId;
+    if (deps.whatsappClient?.canonicalizeJid) chatId = await deps.whatsappClient.canonicalizeJid(chatId);
+    const replyToMessageId = typeof body.replyToMessageId === 'string' ? body.replyToMessageId : undefined;
+    const keyInfo = normalizeIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (!keyInfo.key || keyInfo.invalid) return c.json({ error: 'A valid Idempotency-Key is required' }, 400);
+    const scope = `dashboard:${ownerScope(c)}:POST /api/shareable-sources/send`;
+    const sourceId = `${chatId}:ui:share:${selection.sourceId}:` + createHash('sha256').update(JSON.stringify([scope, keyInfo.key])).digest('hex');
+    const outcome = await runIdempotent(idempotency, {
+      scope, key: keyInfo.key, invalidKey: keyInfo.invalid,
+      identity: { chatId, selection, replyToMessageId },
+      chatId, route: 'POST /api/shareable-sources/send'
+    }, async () => {
+      try {
+        const result = 'location' in payload
+          ? await getDelivery().sendLocation({
+            sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'location',
+            chatId, text: renderLocationSummary(payload.location), location: payload.location,
+            replyToMessageId, policyRevision: 1,
+          })
+          : await getDelivery().sendContact({
+            sourceKind: 'ui', sourceId, sourceRevision: 1, actionKind: 'contact',
+            chatId, text: renderContactSummary(payload.contact), contact: payload.contact,
+            replyToMessageId, policyRevision: 1,
+          });
+        const success = ['accepted', 'delivered', 'read'].includes(result.intent.state);
+        supersedeHeldDraftsAfterHumanSend(chatId, result.intent.state, result.intent.createdAt);
+        return {
+          status: success ? 200 : result.intent.state === 'failed' ? 409 : 202,
+          body: { success, state: result.intent.state, intentId: result.intent.id, message: result.message,
+            sourceId: selection.sourceId, needsReconciliation: result.intent.state === 'uncertain' }
+        };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SendIntentConflictError') {
+          return { status: 409, body: { error: 'Idempotency conflict', code: 'idempotency_conflict' }, store: false };
+        }
+        if (error instanceof Error && error.name === 'RecipientBindingChangedError') {
+          return { status: 409, body: { error: 'Current recipient identity is unavailable' }, store: false };
+        }
+        return { status: 500, body: { error: 'Unable to send shareable source' } };
       }
     });
     return respondIdempotent(c, outcome, 'dashboard');
@@ -2181,6 +2398,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
     if (!updates) return c.json({error:'Invalid assistant settings'},400);
     if (updates.persona?.claimGate !== undefined && !isVerifiedDashboardOwner(c)) {
       return c.json({ error: 'Verified dashboard owner session required to modify claim gate settings' }, 401);
+    }
+    if ((updates.persona?.businessLocations !== undefined || updates.persona?.shareableContactCards !== undefined) && !isVerifiedDashboardOwner(c)) {
+      return c.json({ error: 'Verified dashboard owner session required to change shareable sources' }, 401);
     }
     if ((updates.persona?.consultBeforeReply !== undefined || updates.persona?.knowledgeMode !== undefined ||
          updates.persona?.customerKnowledgeSources !== undefined) && !isVerifiedDashboardOwner(c)) {

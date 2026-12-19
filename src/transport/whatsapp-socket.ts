@@ -22,6 +22,12 @@ import { isRecord } from '../domain/sqlite-values';
 import { isPairedCreds } from './paired-creds';
 import type { AudioTranscriber } from '../ai/audio-transcriber';
 import type { ChatMessage, PairingState } from '../domain/types';
+import {
+  buildBaileysContactsContent, buildBaileysLocationContent,
+  renderContactSummary, renderLocationSummary,
+  type ContactCardPayload, type LocationPayload,
+} from '../domain/location-contact-message';
+import { parseBaileysShareable } from '../domain/shareable-sources';
 import { resolveDataPath } from '../domain/data-dir';
 import { describeErrorDetail, hashChatId, logEvent } from '../observability/safe-log';
 import { DATA_DIRECTORIES } from '../persistence/sqlite/data-files';
@@ -1213,6 +1219,8 @@ export class WhatsAppSocketClient {
     let text = '';
     let transcription: string | undefined = undefined;
     let audioBuffer: Buffer | undefined = undefined;
+    let inboundLocation: LocationPayload | undefined = undefined;
+    let inboundContacts: ContactCardPayload[] | undefined = undefined;
 
     if (message.conversation) {
       text = message.conversation;
@@ -1263,6 +1271,19 @@ export class WhatsAppSocketClient {
       text = message.documentMessage.caption
         ? `📄 ${message.documentMessage.caption}`
         : `📄 [ملف: ${message.documentMessage.fileName || 'مستند'}]`;
+    } else if (message.locationMessage || message.contactMessage || message.contactsArrayMessage) {
+      // #622: pins and cards parse into typed payloads with the outbound
+      // summary text; an invalid payload keeps a generic marker, never a drop.
+      const shareable = parseBaileysShareable(message);
+      if (shareable?.kind === 'location') {
+        type = 'location';
+        inboundLocation = shareable.location;
+        text = shareable.location ? renderLocationSummary(shareable.location) : '📍 [موقع]';
+      } else if (shareable?.kind === 'contact') {
+        type = 'contact';
+        inboundContacts = shareable.contacts;
+        text = shareable.contacts[0] ? renderContactSummary(shareable.contacts[0]) : '👤 [بطاقة تواصل]';
+      }
     }
 
     // Do NOT generate phantom bubbles for empty / unsupported messages
@@ -1275,7 +1296,10 @@ export class WhatsAppSocketClient {
       message.imageMessage?.contextInfo ||
       message.videoMessage?.contextInfo ||
       message.audioMessage?.contextInfo ||
-      message.documentMessage?.contextInfo;
+      message.documentMessage?.contextInfo ||
+      message.locationMessage?.contextInfo ||
+      message.contactMessage?.contextInfo ||
+      message.contactsArrayMessage?.contextInfo;
 
     const replyToId = contextInfo?.stanzaId || undefined;
     let quotedMessage: ChatMessage['quotedMessage'] = undefined;
@@ -1314,6 +1338,15 @@ export class WhatsAppSocketClient {
         } else if (qMsg.documentMessage) {
           quotedText = `📄 ${qMsg.documentMessage.fileName || 'مستند'}`;
           quotedType = 'document';
+        } else if (qMsg.locationMessage || qMsg.contactMessage || qMsg.contactsArrayMessage) {
+          const quotedShareable = parseBaileysShareable(qMsg);
+          if (quotedShareable?.kind === 'location') {
+            quotedText = quotedShareable.location ? renderLocationSummary(quotedShareable.location) : '📍 موقع';
+            quotedType = 'location';
+          } else if (quotedShareable?.kind === 'contact') {
+            quotedText = quotedShareable.contacts[0] ? renderContactSummary(quotedShareable.contacts[0]) : '👤 بطاقة تواصل';
+            quotedType = 'contact';
+          }
         }
       }
 
@@ -1341,6 +1374,9 @@ export class WhatsAppSocketClient {
       quotedMessage,
       ...(mentionsMe ? { mentionsMe } : {}),
       ...(quotesMe ? { quotesMe } : {}),
+      ...(inboundLocation ? { location: inboundLocation } : {}),
+      ...(inboundContacts?.[0] ? { contact: inboundContacts[0] } : {}),
+      ...(inboundContacts && inboundContacts.length > 1 ? { sharedContacts: inboundContacts } : {}),
       status: isFromMe ? (mapWhatsAppMessageStatus(raw.status) ?? 'sent') : 'delivered'
     };
     if (chatId.endsWith('@lid')) {
@@ -1563,6 +1599,67 @@ export class WhatsAppSocketClient {
       quoted ? { quoted } : undefined
     );
 
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp location message (static pin, not live).
+   */
+  async sendLocation(
+    chatId: string,
+    payload: LocationPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysLocationContent(payload),
+      quoted ? { quoted } : undefined
+    );
+    const messageId = sent?.key?.id;
+    if (!messageId) {
+      throw missingMessageIdError();
+    }
+    if (sent.message) this.boundedCacheSet(this.rawMessages, this.quoteKey(targetJid, messageId), sent, WhatsAppSocketClient.MAX_RAW_MESSAGES);
+    return { messageId };
+  }
+
+  /**
+   * #498: sends a native WhatsApp contact card (vCard built from the
+   * validated, owner-selected fields only).
+   */
+  async sendContact(
+    chatId: string,
+    payload: ContactCardPayload,
+    options: { replyToMessageId?: string } = {}
+  ): Promise<{ messageId: string }> {
+    const socket = this.assertCurrentSocket(this.sock, this.socketGeneration);
+    const targetJid = this.transportJids.get(chatId) || chatId;
+    let quoted: WAMessage | undefined = undefined;
+    if (options.replyToMessageId) {
+      const cached = this.rawMessages.get(this.quoteKey(targetJid, options.replyToMessageId));
+      if (cached && cached.message) {
+        quoted = cached;
+      }
+    }
+    const sent = await socket.sendMessage(
+      targetJid,
+      buildBaileysContactsContent(payload),
+      quoted ? { quoted } : undefined
+    );
     const messageId = sent?.key?.id;
     if (!messageId) {
       throw missingMessageIdError();

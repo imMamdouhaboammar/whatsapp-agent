@@ -1,4 +1,6 @@
 import type { InteractivePayload, InteractiveSelection, NativeChoiceReceipt } from './interactive-message';
+import type { ContactCardPayload, LocationPayload } from './location-contact-message';
+import type { BusinessLocationSource, ShareSelection, ShareableContactCardSource } from './shareable-sources';
 import type { CustomerTurnState } from './customer-state';
 export type AutonomyAction = 'reply' | 'draft' | 'ignore' | 'human' | 'act';
 export type PolicyEffect = 'allow' | 'require_approval' | 'deny';
@@ -57,7 +59,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'location' | 'contact';
   mediaUrl?: string;
   mediaBuffer?: Buffer | Uint8Array;
   transcription?: string;
@@ -75,6 +77,12 @@ export interface ChatMessage {
   nativeMessageId?: string;
   /** #418: outbound interactive prompt this message carried, when it offered choices. */
   interactive?: InteractivePayload;
+  /** #498: outbound location this message carried. */
+  location?: LocationPayload;
+  /** #498: outbound contact card this message carried. */
+  contact?: ContactCardPayload;
+  /** #622: every card an inbound contacts-array carried; `contact` is the first. */
+  sharedContacts?: ContactCardPayload[];
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
   ruleTrace?: DecisionRuleTrace;
   /** #418: inbound tap resolution, when the customer answered a prompt by tapping. */
@@ -275,6 +283,8 @@ export interface AgentDecision {
   interactive?: InteractivePayload;
   /** #418: the matched tap this turn answers, when the customer tapped a choice. */
   interactiveSelection?: InteractiveSelection;
+  /** #622: owner-configured location/card this turn sends, selected by id only. */
+  shareSelection?: ShareSelection;
   /** #415: set when a deterministic automation already replied this turn and the moderator stood down. */
   automationStandDown?: AutomationStandDownTrace;
   /** #320: the commercial claims a reply states and which of them nothing in the turn backs up. */
@@ -532,6 +542,10 @@ export interface ModeratorPersona {
   callFallbackText?: string;
   /** #500: minimum minutes between fallback texts to the same contact; 0 disables the cooldown. */
   callFallbackCooldownMinutes?: number;
+  /** #622: owner-configured business locations the moderator may send, by id only. */
+  businessLocations?: BusinessLocationSource[];
+  /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
+  shareableContactCards?: ShareableContactCardSource[];
 }
 
 export type RegisterCheckMode = 'off' | 'report' | 'fix';
@@ -593,6 +607,8 @@ export interface AgentDraft {
   sendAsVoiceNote?: boolean;
   /** #418: interactive prompt held with the draft; approval sends it as choices, not plain text. */
   interactive?: InteractivePayload;
+  /** #622: configured location/card held with the draft; approval sends it by id. */
+  shareSelection?: ShareSelection;
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';

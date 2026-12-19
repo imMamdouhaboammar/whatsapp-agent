@@ -1,4 +1,5 @@
 import type { NativeChoiceReceipt } from '../../../src/domain/interactive-message';
+import type { ContactCardPayload, LocationPayload } from '../../../src/domain/location-contact-message';
 
 export type AgentMode = 'autopilot' | 'copilot' | 'human';
 /** #292: when the assistant may speak in a group; absent on groups stored before the rule existed. */
@@ -38,7 +39,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isFromMe: boolean;
-  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call';
+  type: 'text' | 'audio' | 'image' | 'video' | 'document' | 'other' | 'call' | 'location' | 'contact';
   mediaUrl?: string;
   transcription?: string;
   replyToId?: string;
@@ -50,6 +51,12 @@ export interface ChatMessage {
   lastAttemptAt?: number;
   nativeMessageId?: string;
   interactive?: InteractivePayload;
+  /** #498: outbound location this message carried. */
+  location?: LocationPayload;
+  /** #498: outbound contact card this message carried. */
+  contact?: ContactCardPayload;
+  /** #622: every card an inbound contacts-array carried; `contact` is the first. */
+  sharedContacts?: ContactCardPayload[];
   interactiveSelection?: InteractiveSelection;
   nativeChoice?: NativeChoiceReceipt;
   /** #321: on an outbound reply, the rule trace of the turn that produced it. */
@@ -184,6 +191,8 @@ export interface AgentDraft {
   proposedReply: string;
   sendAsVoiceNote?: boolean;
   interactive?: InteractivePayload;
+  /** #622: configured location/card this draft sends on approval, by id. */
+  shareSelection?: { kind: 'location' | 'contact'; sourceId: string };
   reasoning: string;
   confidence: number;
   status: 'pending' | 'approved' | 'rejected' | 'sent' | 'expired';
@@ -424,6 +433,40 @@ export interface ModeratorPersona {
   callAutoReject?: boolean;
   callFallbackText?: string;
   callFallbackCooldownMinutes?: number;
+  /** #622: owner-configured business locations the moderator may send, by id only. */
+  businessLocations?: BusinessLocationSource[];
+  /** #622: owner-configured shareable contact cards the moderator may send, by id only. */
+  shareableContactCards?: ShareableContactCardSource[];
+}
+
+/** #622: one owner-configured business location. */
+export interface BusinessLocationSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  location: LocationPayload;
+}
+
+export type ShareableCardField = 'name' | 'phone' | 'organization' | 'title' | 'email' | 'url' | 'address';
+
+/** #622: one owner-configured shareable contact card. */
+export interface ShareableContactCardSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  card: ContactCardPayload;
+  sourceContactId?: string;
+  sharedFields?: ShareableCardField[];
+}
+
+/** #622: one row of the share send audit. */
+export interface ShareAuditEntry {
+  intentId: string;
+  kind: 'location' | 'contact';
+  sourceId: string;
+  chatId: string;
+  state: string;
+  createdAt: number;
 }
 
 export interface DisclosurePolicy {
