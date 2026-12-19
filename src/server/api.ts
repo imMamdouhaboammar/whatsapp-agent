@@ -76,6 +76,7 @@ import { handleGitHubWebhook } from './github-webhook';
 import { cleanWorkspaceData } from './workspace-cleaner';
 import { registerBroadcastRoutes } from './broadcast-routes';
 import { registerOwnerIdentityReview, type OwnerIdentityReview } from './owner-identity-review';
+import type { ContactIdentityDirectory } from '../identity/contact-directory';
 import { registerCrmRoutes } from '../crm/crm-routes';
 import { IDEMPOTENCY_RESERVATION_MS, IDEMPOTENCY_TTL_MS, normalizeIdempotencyKey } from '../domain/idempotency-receipts';
 import { respondIdempotent, runIdempotent } from './idempotency';
@@ -216,6 +217,9 @@ export interface ApiDependencies {
   /** #459: the composed prompt a scope resolves to right now; read-only. */
   ownerPromptReport?: OwnerPromptReport;
   ownerIdentityReview?: OwnerIdentityReview;
+  /** #582: verified identity components for contact retrieval; meta-cloud runtimes only. */
+  contactDirectory?: Pick<ContactIdentityDirectory, 'componentAliases' | 'resolve'>;
+  brandId?: string;
   /** #442 host pinning overrides; default to AGENT_ALLOWED_HOSTS / AGENT_TRUSTED_PROXY / HOST env. */
   allowedHosts?: string[];
   trustedProxy?: boolean;
@@ -2840,6 +2844,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+      contactDirectory: deps.contactDirectory,
+      brandId: deps.brandId,
+      canonicalizeJid: deps.whatsappClient?.canonicalizeJid
+        ? (jid) => deps.whatsappClient?.canonicalizeJid(jid) ?? jid
+        : undefined,
     });
   }
 
@@ -2903,6 +2912,8 @@ export function createApiServer(deps: ApiDependencies): Hono {
     diagnostics: deps.diagnostics,
     sse: deps.sse,
     transportMode: deps.transportMode,
+    contactDirectory: deps.contactDirectory,
+    brandId: deps.brandId,
     runtimeProfile: deps.runtimeProfile,
     capabilityMatrix: deps.capabilityMatrix,
     dataDir: getWorkspaceDataDir(),

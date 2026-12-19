@@ -38,7 +38,9 @@ import type {
   ConversationLifecycleEventKind,
   ConversationMetrics,
   ConversationStatus,
-  GroupPolicy
+  GroupPolicy,
+  SenderChatActivity,
+  SenderNameEvidence
 , DecisionRuleTrace } from './types';
 import { GROUP_POLICIES } from './types';
 import {
@@ -554,6 +556,11 @@ export class SqliteStore {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_rule_traces_chat ON rule_traces(chat_id, created_at DESC);`);
       } },
+      // #582: contact-centric retrieval reads messages by sender (group
+      // participation, last interaction); the chat-time index cannot serve it.
+      { version: 8, name: 'sender_index', up: (db) => {
+        db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
+      } },
     ]);
   }
 
@@ -595,6 +602,7 @@ export class SqliteStore {
       );
     `);
     this.db.run(`CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_id, timestamp);`);
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender, timestamp DESC, id DESC);`);
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS contact_dossiers (
@@ -1156,6 +1164,92 @@ export class SqliteStore {
   getMessage(chatId: string, messageId: string): ChatMessage | undefined {
     const row = this.db.query('SELECT * FROM messages WHERE chat_id = ? AND id = ?;').get(chatId, messageId);
     return row === null ? undefined : decodeMessage(row);
+  }
+
+  // --- Sender-indexed retrieval (#582) ---
+
+  /** Bounded placeholder list; values are always bound, never interpolated. */
+  private senderPlaceholders(values: readonly string[]): string {
+    return values.slice(0, 64).map(() => '?').join(',');
+  }
+
+  /**
+   * Inbound activity per chat for a contact's sender JIDs (direct + groups
+   * they actually sent in). Silent group membership leaves no stored sender
+   * evidence and is deliberately absent.
+   */
+  listSenderChatActivity(senders: readonly string[]): SenderChatActivity[] {
+    const bounded = senders.slice(0, 64);
+    if (bounded.length === 0) return [];
+    const marks = this.senderPlaceholders(bounded);
+    const rows = this.db.query(
+      `SELECT chat_id, COUNT(*) AS c, MAX(timestamp) AS last_at FROM messages
+       WHERE is_from_me = 0 AND sender IN (${marks}) GROUP BY chat_id;`,
+    ).all(...bounded);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      const chatId = textColumn(row, 'chat_id');
+      const last = this.db.query(
+        `SELECT id, text, sender_name FROM messages
+         WHERE chat_id = ? AND is_from_me = 0 AND sender IN (${marks})
+         ORDER BY timestamp DESC, id DESC LIMIT 1;`,
+      ).get(chatId, ...bounded);
+      const lastRow = last === null ? undefined : sqliteRow(last);
+      return {
+        chatId,
+        messageCount: numberColumn(row, 'c'),
+        lastMessageId: lastRow ? textColumn(lastRow, 'id') : '',
+        lastMessageAt: numberColumn(row, 'last_at'),
+        lastText: lastRow ? textColumn(lastRow, 'text') : '',
+        lastSenderName: lastRow ? optionalText(lastRow, 'sender_name') : undefined,
+      };
+    });
+  }
+
+  /**
+   * Most recent interaction with a contact in either direction: their inbound
+   * messages anywhere (sender match) plus any message in their direct chats.
+   * Owner sends in groups are not contact interactions and never qualify.
+   */
+  getLatestMessageForContact(
+    senders: readonly string[],
+    directChatIds: readonly string[],
+  ): ChatMessage | undefined {
+    const boundedSenders = senders.slice(0, 64);
+    const boundedChats = directChatIds.slice(0, 64);
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (boundedSenders.length > 0) {
+      clauses.push(`(is_from_me = 0 AND sender IN (${this.senderPlaceholders(boundedSenders)}))`);
+      params.push(...boundedSenders);
+    }
+    if (boundedChats.length > 0) {
+      clauses.push(`chat_id IN (${this.senderPlaceholders(boundedChats)})`);
+      params.push(...boundedChats);
+    }
+    if (clauses.length === 0) return undefined;
+    const row = this.db.query(
+      `SELECT * FROM messages WHERE ${clauses.join(' OR ')} ORDER BY timestamp DESC, id DESC LIMIT 1;`,
+    ).get(...params);
+    return row === null ? undefined : decodeMessage(row);
+  }
+
+  /** Push-name evidence per sender JID, most recent first, bounded. */
+  listSenderNames(limit = 2000): SenderNameEvidence[] {
+    const safeLimit = Math.min(Math.max(1, Math.trunc(limit) || 2000), 5000);
+    const rows = this.db.query(
+      `SELECT sender, sender_name, MAX(timestamp) AS last_at FROM messages
+       WHERE is_from_me = 0 AND sender_name IS NOT NULL AND sender_name != ''
+       GROUP BY sender, sender_name ORDER BY last_at DESC LIMIT ?;`,
+    ).all(safeLimit);
+    return rows.map((value) => {
+      const row = sqliteRow(value);
+      return {
+        sender: textColumn(row, 'sender'),
+        senderName: textColumn(row, 'sender_name'),
+        lastMessageAt: numberColumn(row, 'last_at'),
+      };
+    });
   }
 
   addReaction(chatId: string, messageId: string, emoji: string) {
