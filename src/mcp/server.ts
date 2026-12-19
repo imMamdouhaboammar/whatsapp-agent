@@ -126,7 +126,7 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
         },
         {
           name: 'whatsapp_get_messages',
-          description: 'Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, and voice note transcriptions.',
+          description: 'Retrieve conversation history for a specific WhatsApp chat, including message text, timestamps, voice note transcriptions, and a media affordance (kind, mimetype, size, state) on media messages for whatsapp_download_media.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -755,14 +755,19 @@ export function createWhatsAppMcpServer(deps: WhatsAppMcpServerDeps): Server {
             {
               type: 'text',
               text: JSON.stringify(
-                messages.map((m) => ({
-                  id: m.id,
-                  from: m.isFromMe ? 'me' : m.senderName || m.sender,
-                  text: m.text,
-                  transcription: m.transcription,
-                  type: m.type,
-                  timestamp: new Date(m.timestamp).toISOString()
-                })),
+                messages.map((m) => {
+                  const rendered: Record<string, unknown> = {
+                    id: m.id,
+                    from: m.isFromMe ? 'me' : m.senderName || m.sender,
+                    text: m.text,
+                    transcription: m.transcription,
+                    type: m.type,
+                    timestamp: new Date(m.timestamp).toISOString(),
+                  };
+                  // #579: media affordance — everything whatsapp_download_media needs.
+                  if (m.mediaAffordance) rendered.media = m.mediaAffordance;
+                  return rendered;
+                }),
                 null,
                 2
               )
