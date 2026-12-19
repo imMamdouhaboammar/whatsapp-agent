@@ -52,10 +52,10 @@ describe('private runtime attach', () => {
     }
 
     expect([...runtimeAttachAllowedTools(false)]).toEqual([
-      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory'
+      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory', 'whatsapp_get_chat_history_coverage'
     ]);
     expect([...runtimeAttachAllowedTools(true)]).toEqual([
-      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory',
+      'whatsapp_get_status', 'whatsapp_list_chats', 'whatsapp_get_messages', 'whatsapp_search_chat_memory', 'whatsapp_get_chat_history_coverage',
       'whatsapp_send_message', 'whatsapp_approve_draft'
     ]);
   });

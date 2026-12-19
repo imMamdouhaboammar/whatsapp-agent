@@ -14,6 +14,7 @@ import type { RsiCycleOrchestrator } from '../ai/rsi-loop';
 import type { RsiLedger } from '../domain/rsi-ledger';
 import type { JepaWorldModel } from '../ai/jepa-world-model';
 import type { SendIntentService } from '../domain/send-intent-service';
+import type { HistoryBackfillService } from '../domain/history-backfill';
 import type { FableFunnelEngine } from '../funnel';
 import type { DiagnosticsCore } from '../observability/diagnostics-core';
 import type { AiTrafficRadar } from '../server/ai-traffic-radar';
@@ -52,6 +53,8 @@ export interface McpToolContext {
   capabilities?: CapabilityEngine;
   diagnostics?: DiagnosticsCore;
   sse?: Pick<SSEBroadcaster, 'broadcast'>;
+  /** #580: composed older-history fetch service; absent in read-only runtimes. */
+  historyBackfill?: HistoryBackfillService;
   transportMode?: 'baileys' | 'meta-cloud';
   runtimeProfile?: string;
   capabilityMatrix?: Array<{ capability: string; enabled: boolean; reason: string }>;

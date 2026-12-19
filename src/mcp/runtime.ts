@@ -2,6 +2,7 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import type { ModeratorAgent } from '../ai/moderator-agent';
 import type { MemoryStore } from '../domain/memory-store';
 import type { PairingState } from '../domain/types';
+import { HistoryBackfillService } from '../domain/history-backfill';
 import { createWhatsAppMcpServer } from './server';
 import { startManagedChannel, type ManagedChannel, type ManagedChannelClient } from './managed-channel';
 
@@ -39,6 +40,15 @@ export async function createMcpRuntime<C extends ManagedChannelClient>(deps: Mcp
     memoryStore: deps.memoryStore,
     moderatorAgent: deps.moderatorAgent,
     whatsappClient: client,
+    // #580: the standalone runner owns its socket, so it can fetch older
+    // history too; read-only mode composes no fetcher and refuses honestly.
+    historyBackfill: new HistoryBackfillService({
+      store: deps.memoryStore,
+      transportMode: 'baileys',
+      fetcher: mode === 'managed'
+        ? (chatId, count, anchor) => client.fetchOlderHistory(chatId, count, anchor)
+        : undefined,
+    }),
     readOnly: mode === 'none'
   });
   return { server, channel, shutdown: async () => { await channel?.stop(); } };
