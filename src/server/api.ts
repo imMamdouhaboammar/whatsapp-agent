@@ -2843,6 +2843,12 @@ export function createApiServer(deps: ApiDependencies): Hono {
       getDelivery,
       idempotency,
       ownerScope,
+      // #458 slice 3: owner stage moves feed flywheel stage accounting.
+      onStageTransition: deps.flywheel
+        ? (input) => deps.flywheel?.store.recordTurnEvent({
+          brandId: deps.flywheel?.brandId ?? 'default', kind: 'stage_transition', ...input,
+        })
+        : undefined,
     });
   }
 
@@ -2874,7 +2880,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
     isOwnerSession: (c) => !dashboardToken.trim() || isAppOwnerSession(app, c),
   });
   registerFounderRoutes(app);
-  if (deps.flywheel) registerFlywheelRoutes(app, deps.flywheel);
+  if (deps.flywheel) registerFlywheelRoutes(app, {
+    ...deps.flywheel,
+    // #458 slice 3: route-quality cost joins the usage ledger's per-model totals.
+    costByModel: () => usageLedger.summary().byModel,
+  });
   registerFablePatchRoutes(app, {
     moderatorAgent: deps.moderatorAgent,
     dualMemoryManager: deps.dualMemoryManager,
