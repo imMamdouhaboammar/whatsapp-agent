@@ -50,6 +50,12 @@ export interface EvaluationSnapshot {
   policy: PolicyConfig;
   responses: Record<string, RecordedModelResponse>;
   approval?: { reviewer: string; reviewed_at: string };
+  /**
+   * #458 slice 2: optional persona text for the replayed moderator, so a
+   * candidate prompt/rule change is evaluated under its own wording. Absent
+   * snapshots replay under the default persona, exactly as before.
+   */
+  persona?: { systemPrompt: string; rules: string[] };
 }
 export interface HumanReview {
   candidate_id: string;
@@ -160,7 +166,7 @@ function isPolicyRule(value: unknown): value is PolicyRule {
     (value.minConfidence === undefined || typeof value.minConfidence === 'number');
 }
 
-type ReplaySnapshot = Pick<EvaluationSnapshot, 'snapshot_id' | 'model_id' | 'policy'> & {
+type ReplaySnapshot = Pick<EvaluationSnapshot, 'snapshot_id' | 'model_id' | 'policy' | 'persona'> & {
   responses: Record<string, unknown>;
   approval?: unknown;
 };
@@ -170,7 +176,10 @@ function isReplaySnapshot(value: unknown): value is ReplaySnapshot {
     isRecord(value.responses) && isRecord(value.policy) &&
     typeof value.policy.version === 'number' && isAction(value.policy.defaultAction) &&
     typeof value.policy.minConfidence === 'number' &&
-    Array.isArray(value.policy.rules) && value.policy.rules.every(isPolicyRule);
+    Array.isArray(value.policy.rules) && value.policy.rules.every(isPolicyRule) &&
+    (value.persona === undefined || (isRecord(value.persona) &&
+      typeof value.persona.systemPrompt === 'string' &&
+      Array.isArray(value.persona.rules) && value.persona.rules.every((rule) => typeof rule === 'string')));
 }
 
 function isEvaluationTurn(value: unknown): value is EvaluationTurn {
@@ -348,7 +357,8 @@ async function observe(testCase: EvaluationCase, snapshot: ReplaySnapshot, timeo
       brandId: 'default',
       policy: structuredClone(snapshot.policy),
       persona: { ...DEFAULT_MODERATOR_PERSONA, language: testCase.locale,
-        model: snapshot.model_id, simulateTypingDelay: false }
+        model: snapshot.model_id, simulateTypingDelay: false,
+        ...(snapshot.persona ? { systemPrompt: snapshot.persona.systemPrompt, rules: [...snapshot.persona.rules] } : {}) }
     });
     const inbound = testCase.inbound_turns.at(-1);
     if (!inbound) return { infrastructureError: 'missing_inbound_turn', elapsed_ms: 0 };
