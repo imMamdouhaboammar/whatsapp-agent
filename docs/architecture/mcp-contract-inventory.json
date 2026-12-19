@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63741,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -51,11 +51,13 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_fetch_older_history",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -158,8 +160,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 69,
-      "toolListJsonBytes": 25604,
+      "count": 70,
+      "toolListJsonBytes": 26111,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -176,6 +178,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -238,9 +241,10 @@
       "transport": null,
       "authorization": "owner-allowlist-and-read-filter",
       "configuredOptionalServices": [],
-      "count": 4,
-      "toolListJsonBytes": 1927,
+      "count": 5,
+      "toolListJsonBytes": 2434,
       "names": [
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_messages",
         "whatsapp_get_status",
         "whatsapp_list_chats",
@@ -255,8 +259,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 64374,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -299,12 +303,14 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_fetch_older_history",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -409,8 +415,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 143,
+      "toolListJsonBytes": 64374,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -453,12 +459,14 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_fetch_older_history",
         "whatsapp_funnel_scatter_gather",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -561,8 +569,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63741,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -605,11 +613,13 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_fetch_older_history",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -712,8 +722,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 142,
+      "toolListJsonBytes": 63741,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -756,11 +766,13 @@
         "whatsapp_disconnect_whatsapp",
         "whatsapp_experience_recall",
         "whatsapp_experience_stats",
+        "whatsapp_fetch_older_history",
         "whatsapp_get_ai_traffic",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_chat_history_coverage",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -2163,6 +2175,7 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "history.coverage_updated",
                   "deal.at_risk",
                   "deal.risk_resolved"
                 ]
@@ -2742,6 +2755,50 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_fetch_older_history",
+      "source": {
+        "path": "src/mcp/tools/history.ts",
+        "directContextReferences": [
+          "historyBackfill"
+        ],
+        "explicitlyRequiredServices": [
+          "historyBackfill"
+        ]
+      },
+      "schema": {
+        "name": "whatsapp_fetch_older_history",
+        "description": "Fetch one bounded batch (count ≤ 100, default 100) of older WhatsApp history for a chat, anchored at its oldest stored message. Backfilled messages are stored side-effect-free (no replies, automations, unread changes, or lifecycle transitions). Returns complete when the batch proves the beginning of the chat was reached; interrupted fetches resume from the persisted anchor on the next call. Meta Cloud returns an honest unsupported result.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp chat JID"
+            },
+            "count": {
+              "type": "number",
+              "description": "Messages to request in this batch (1-100, default 100)"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "unclassified",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_funnel_scatter_gather",
       "source": {
         "path": "src/mcp/server.ts",
@@ -2964,6 +3021,47 @@
       "observedModes": [
         "standalone-managed",
         "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_chat_history_coverage",
+      "source": {
+        "path": "src/mcp/tools/history.ts",
+        "directContextReferences": [
+          "historyBackfill",
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_chat_history_coverage",
+        "description": "Read how far back local history reaches for one chat: oldest stored message, message count, coverage state (complete, partial, or unknown), last sync source, and backfill progress. Use it to tell \"never happened\" from \"never synced\" before concluding a search found nothing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "chatId": {
+              "type": "string",
+              "description": "WhatsApp chat JID"
+            }
+          },
+          "required": [
+            "chatId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "g04-scoped-reader",
         "full-baileys",
         "full-meta-cloud",
         "core-minimal-baileys",
@@ -3632,6 +3730,7 @@
       "source": {
         "path": "src/mcp/server.ts",
         "directContextReferences": [
+          "historyBackfill",
           "memoryStore",
           "moderatorAgent",
           "whatsappClient"
@@ -6435,6 +6534,7 @@
                 "interactive.selection_rejected",
                 "presence.updated",
                 "call.received",
+                "history.coverage_updated",
                 "deal.at_risk",
                 "deal.risk_resolved"
               ],
@@ -7043,6 +7143,7 @@
                   "interactive.selection_rejected",
                   "presence.updated",
                   "call.received",
+                  "history.coverage_updated",
                   "deal.at_risk",
                   "deal.risk_resolved"
                 ]
@@ -7200,12 +7301,14 @@
       "whatsapp_disconnect_whatsapp",
       "whatsapp_experience_recall",
       "whatsapp_experience_stats",
+      "whatsapp_fetch_older_history",
       "whatsapp_funnel_scatter_gather",
       "whatsapp_get_ai_traffic",
       "whatsapp_get_brand_quality",
       "whatsapp_get_broadcast",
       "whatsapp_get_ceo_settings",
       "whatsapp_get_chat_folds",
+      "whatsapp_get_chat_history_coverage",
       "whatsapp_get_contact_dossier",
       "whatsapp_get_context_status",
       "whatsapp_get_conversation_lifecycle",
@@ -7322,6 +7425,7 @@
       "whatsapp_create_quick_reply",
       "whatsapp_create_tag",
       "whatsapp_create_webhook",
+      "whatsapp_fetch_older_history",
       "whatsapp_funnel_scatter_gather",
       "whatsapp_inbound_archive_requeue",
       "whatsapp_inbound_archive_status",
@@ -7830,6 +7934,41 @@
         "mode": "core-minimal-meta-cloud",
         "absentServices": [
           "voiceDesignPlanner"
+        ]
+      },
+      {
+        "tool": "whatsapp_fetch_older_history",
+        "mode": "standalone-managed",
+        "absentServices": [
+          "historyBackfill"
+        ]
+      },
+      {
+        "tool": "whatsapp_fetch_older_history",
+        "mode": "full-baileys",
+        "absentServices": [
+          "historyBackfill"
+        ]
+      },
+      {
+        "tool": "whatsapp_fetch_older_history",
+        "mode": "full-meta-cloud",
+        "absentServices": [
+          "historyBackfill"
+        ]
+      },
+      {
+        "tool": "whatsapp_fetch_older_history",
+        "mode": "core-minimal-baileys",
+        "absentServices": [
+          "historyBackfill"
+        ]
+      },
+      {
+        "tool": "whatsapp_fetch_older_history",
+        "mode": "core-minimal-meta-cloud",
+        "absentServices": [
+          "historyBackfill"
         ]
       },
       {

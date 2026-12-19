@@ -26,7 +26,7 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   table('main', 'conversation_lifecycle_events',
     ['id','chat_id','kind','from_status','to_status','assignee','actor','created_at'], ['id'], true),
   table('main', 'messages',
-    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status'], ['id'], true),
+    ['id','chat_id','sender','sender_name','text','timestamp','is_from_me','type','reply_to_id','quoted_json','reactions_json','transcription','status','provenance'], ['id'], true),
   table('main', 'contact_dossiers',
     ['chat_id','name','phone','stage','facts_json','commitments_json','preferred_tone','notes','updated_at'], ['chat_id'], true),
   table('main', 'drafts',
@@ -79,7 +79,13 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
   // #321: per-turn rule traces migrate with the main store so the dashboard
   // keeps showing which rules produced each sent reply after the cutover.
   table('main', 'rule_traces',
-    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true)
+    ['inbound_message_id','chat_id','trace_json','created_at'], ['inbound_message_id'], true),
+  // #580: coverage watermarks and backfill anchors migrate with the main
+  // store so a cutover keeps backfill progress and completeness proof.
+  table('main', 'history_coverage',
+    ['chat_id','oldest_message_id','oldest_message_at','newest_message_at','message_count','state','last_sync_at','last_source',
+      'backfill_status','backfill_anchor_id','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at','backfill_error'],
+    ['chat_id'], true)
 ];
 
 export interface ImportManifest {
@@ -133,6 +139,7 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   contact_dossiers: ['updated_at'],
   drafts: ['confidence','created_at'],
   rule_traces: ['created_at'],
+  history_coverage: ['oldest_message_at','newest_message_at','message_count','last_sync_at','backfill_anchor_at','backfill_batches','backfill_fetched','backfill_updated_at'],
   contact_memories: ['created_at'],
   brand_sources: ['retired'],
   brand_source_versions: ['current','last_checked'],
@@ -186,6 +193,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (spec.table === 'conversation_lifecycle_events' && existing.size === 0 && isPreLifecycleSource(db)) return;
   if (spec.table === 'call_log' && existing.size === 0 && isPreCallLogSource(db)) return;
   if (spec.table === 'rule_traces' && existing.size === 0 && isPreRuleTraceSource(db)) return;
+  if (spec.table === 'history_coverage' && existing.size === 0 && isPreHistoryCoverageSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     const fallback = spec.table === 'chats' ? LEGACY_CHAT_DEFAULTS[col] : undefined;
@@ -236,6 +244,16 @@ function isPreRuleTraceSource(db: Database): boolean {
   const version = Object.values(row)[0];
   return version === null || Number(version) < 7;
 }
+function isPreHistoryCoverageSource(db: Database): boolean {
+  // A source the #580 app never opened records memory.core below version 8
+  // (or has no version record at all); version 8 without the table is damage.
+  const ledger = db.query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!isSqlRow(ledger) || Number(Object.values(ledger)[0]) === 0) return true;
+  const row = db.query("SELECT MAX(version) AS v FROM schema_migrations WHERE store = 'memory.core'").get();
+  if (!isSqlRow(row)) return true;
+  const version = Object.values(row)[0];
+  return version === null || Number(version) < 8;
+}
 function isPreCallLogSource(db: Database): boolean {
   // A source the #500 app never opened has neither the table nor its schema
   // version record; a recorded calls.log version without the table is damage.
@@ -256,6 +274,7 @@ function assertSourceTables(db: Database, filename: string): void {
     if (expected === 'conversation_lifecycle_events' && !found.has(expected) && isPreLifecycleSource(db)) continue;
     if (expected === 'call_log' && !found.has(expected) && isPreCallLogSource(db)) continue;
     if (expected === 'rule_traces' && !found.has(expected) && isPreRuleTraceSource(db)) continue;
+    if (expected === 'history_coverage' && !found.has(expected) && isPreHistoryCoverageSource(db)) continue;
     if (!found.has(expected)) throw new Error(`Missing expected SQLite table ${filename} / ${expected}`);
   }
   // An import receipt must account for every durable source table, even a
