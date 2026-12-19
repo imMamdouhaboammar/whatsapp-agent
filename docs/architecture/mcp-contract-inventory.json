@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 143,
+      "toolListJsonBytes": 64431,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -56,6 +56,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -63,6 +64,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -116,6 +118,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_contact",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -158,8 +161,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 69,
-      "toolListJsonBytes": 25604,
+      "count": 72,
+      "toolListJsonBytes": 27647,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -176,6 +179,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -183,6 +187,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -224,6 +229,7 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_render_quick_reply",
+        "whatsapp_resolve_contact",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_search_chat_memory",
         "whatsapp_search_enterprise_memory",
@@ -255,8 +261,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 144,
+      "toolListJsonBytes": 65064,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -305,6 +311,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -312,6 +319,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -365,6 +373,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_contact",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -409,8 +418,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 141,
-      "toolListJsonBytes": 63021,
+      "count": 144,
+      "toolListJsonBytes": 65064,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -459,6 +468,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -466,6 +476,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -519,6 +530,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_contact",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -561,8 +573,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 143,
+      "toolListJsonBytes": 64431,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -610,6 +622,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -617,6 +630,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -670,6 +684,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_contact",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -712,8 +727,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 140,
-      "toolListJsonBytes": 62388,
+      "count": 143,
+      "toolListJsonBytes": 64431,
       "names": [
         "whatsapp_add_brand_source",
         "whatsapp_add_learning_rule",
@@ -761,6 +776,7 @@
         "whatsapp_get_broadcast",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
+        "whatsapp_get_contact_chats",
         "whatsapp_get_contact_dossier",
         "whatsapp_get_context_status",
         "whatsapp_get_conversation_lifecycle",
@@ -768,6 +784,7 @@
         "whatsapp_get_crm_overview",
         "whatsapp_get_current_time",
         "whatsapp_get_fast_decision_tasks",
+        "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
         "whatsapp_get_messages",
@@ -821,6 +838,7 @@
         "whatsapp_render_quick_reply",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_contact",
         "whatsapp_resume_webhook",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_retry_send_intent",
@@ -2973,6 +2991,51 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_get_contact_chats",
+      "source": {
+        "path": "src/mcp/tools/contact-retrieval.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_contact_chats",
+        "description": "List every chat involving a contact: their direct chat plus group chats where they sent stored messages, each with last-message summary, unread count, and conversation lifecycle state. Stable keyset pagination via cursor. Ambiguous contact references are refused with candidates instead of guessed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "contact": {
+              "type": "string",
+              "description": "Contact chatId/JID, phone, or unambiguous name"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max chats per page (default 20, max 100)"
+            },
+            "cursor": {
+              "type": "string",
+              "description": "nextCursor from the previous page"
+            }
+          },
+          "required": [
+            "contact"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_get_contact_dossier",
       "source": {
         "path": "src/mcp/tools/chats-extended.ts",
@@ -2983,7 +3046,7 @@
       },
       "schema": {
         "name": "whatsapp_get_contact_dossier",
-        "description": "Retrieve the structured contact dossier (name, stage, facts, commitments).",
+        "description": "Retrieve the structured contact dossier (name, stage, facts, commitments) plus #582 contact activity: verified aliases, group chats the contact sent in, and their last interaction across all chats.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3189,6 +3252,43 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
+      "name": "whatsapp_get_last_interaction",
+      "source": {
+        "path": "src/mcp/tools/contact-retrieval.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_last_interaction",
+        "description": "Most recent message involving a contact across all chats, either direction, with chat context, direction, provenance, and a contextRef {chatId, messageId} linkable to the anchored message-context tool. Returns interaction: null with reason no_interaction when the contact has no stored messages.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "contact": {
+              "type": "string",
+              "description": "Contact chatId/JID, phone, or unambiguous name"
+            }
+          },
+          "required": [
+            "contact"
+          ]
         },
         "annotations": {
           "readOnlyHint": true
@@ -5323,6 +5423,47 @@
       "resultContract": "undeclared-tool-specific-output"
     },
     {
+      "name": "whatsapp_resolve_contact",
+      "source": {
+        "path": "src/mcp/tools/contact-retrieval.ts",
+        "directContextReferences": [],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resolve_contact",
+        "description": "Resolve a partial name, phone (any format incl. Arabic-Indic digits), JID, or LID to ranked contact candidates {chatId, name, phone, stage, matchReason, confidence}. Ambiguous matches return every candidate for disambiguation; unknown queries return a typed empty reason. Owner surface only; never exposed in customer turns.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Partial name, phone number, WhatsApp JID, or LID"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max candidates to return (default 10, max 25)"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output"
+    },
+    {
       "name": "whatsapp_resume_webhook",
       "source": {
         "path": "src/mcp/tools/crm-extended.ts",
@@ -7206,6 +7347,7 @@
       "whatsapp_get_broadcast",
       "whatsapp_get_ceo_settings",
       "whatsapp_get_chat_folds",
+      "whatsapp_get_contact_chats",
       "whatsapp_get_contact_dossier",
       "whatsapp_get_context_status",
       "whatsapp_get_conversation_lifecycle",
@@ -7213,6 +7355,7 @@
       "whatsapp_get_crm_overview",
       "whatsapp_get_current_time",
       "whatsapp_get_fast_decision_tasks",
+      "whatsapp_get_last_interaction",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
       "whatsapp_get_messages",
@@ -7266,6 +7409,7 @@
       "whatsapp_render_quick_reply",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
+      "whatsapp_resolve_contact",
       "whatsapp_resume_webhook",
       "whatsapp_retrieve_brand_knowledge",
       "whatsapp_retry_send_intent",
