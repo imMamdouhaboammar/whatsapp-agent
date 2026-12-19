@@ -35,7 +35,7 @@ A self-hosted WhatsApp AI Agent that lets businesses in Egypt and the GCC run a 
 ### Why This Moment
 - WhatsApp remains the dominant sales channel across Egypt and the GCC, used to close deals for e-commerce, clinics, real estate, education, and local services.
 - Meta's Business API fees and third-party chatbot platform pricing ($50–$500+/month) are creating real cost pain as ad budgets get squeezed.
-- Google Cloud's official $300 Vertex AI free trial gives an eligible new user a production-grade AI engine at zero AI cost during the critical first 90 days — this is a concrete, honest acquisition advantage.
+- Google Cloud's official $300 Vertex AI free trial gives an eligible new user a production-grade AI engine covering eligible usage while credit remains valid (up to 90 days) — this is a concrete, honest acquisition advantage.
 - Self-hosting is no longer exotic: a $5–$10/month VPS (DigitalOcean, Hetzner, Contabo) handles this workload, and many Egypt-based business owners already use VPS for other tools.
 
 ### Current Product Stage
@@ -91,6 +91,7 @@ Businesses paying for WhatsApp sales today face two compounding costs:
 `Fable Agentic WhatsApp` (`whatsapp-agent`) is positioned as **Self-Hosted AI Sales & Moderation Infrastructure** that eliminates the hidden recurring taxes of SaaS competitors (per-seat fees, Monthly Active Contact limits, and Meta BSP message markups).
 
 #### Tier 1 — Partnership Plan: "Rent-to-Own" (Flagship / Most Popular)
+
 - **Setup Fee:** `0 EGP` / `0 SAR` *(Crossed-out anchor: ~~25,000 EGP~~ / ~~5,000 SAR~~)*
 - **Monthly Retainer:** `6,500 EGP/month` (Egypt) | `1,250 SAR/month` (GCC, near 1:1 equivalent in AED)
 - **Commitment:** 12-month managed contract
@@ -99,6 +100,7 @@ Businesses paying for WhatsApp sales today face two compounding costs:
 - **Early Termination Protection:** Cancelling before 12 months requires paying either the waived setup fee (`25,000 EGP` / `5,000 SAR`) or `50%` of remaining months — whichever is lower.
 
 #### Tier 2 — Flexible Plan: "Month-to-Month" (Strategic Decoy)
+
 - **Setup Fee:** `25,000 EGP` | `5,000 SAR` (paid upfront)
 - **Monthly Retainer:** `5,000 EGP/month` | `1,000 SAR/month`
 - **Commitment:** Cancel anytime (no annual lock-in)
@@ -106,19 +108,22 @@ Businesses paying for WhatsApp sales today face two compounding costs:
 - **Commercial Anchoring:** Visually demonstrates that Tier 1 saves `7,000 EGP` / `2,000 SAR` over 12 months with zero upfront risk and transfers perpetual ownership at Month 12.
 
 #### Tier 3 — Ownership & Agency Buyout (One-Time Private Commercial License)
+
 - **Single Company License:** `85,000 – 120,000 EGP` | `18,000 – 25,000 SAR` (One-time payment, 2 months support included, optional `15%–20%` annual SLA).
 - **Agency White-Label License:** `200,000+ EGP` | `45,000+ SAR` (Commercial resell rights, custom branding, multi-tenant deployment guide).
 - **Dual Licensing:** Open-source core remains under `MPL-2.0`; commercial buyers acquire a Private Commercial License via Tier 1 completion or Tier 3 buyout.
 
 #### Pass-Through Infrastructure Transparency & $300 Vertex AI Launch Bonus
+
 - Clients pay their infrastructure providers directly with **0% markup**: ~$5–$10/month VPS (enabled by Fable's ~96 MiB idle Docker footprint) + pay-as-you-go Google Gemini / Vertex AI API usage.
-- **Launch Bonus (Never frame as "cashback"):** During onboarding on Tier 1 and Tier 2, our team handles the full Google Cloud / Vertex AI setup and activation of Google's **$300 Free Credits (90 days)** so the client's AI API bill is **$0 for the first 3 months**:
-  - **Egypt Anchor:** *"رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 15,000 ج.م) لمدة 3 شهور — كأنك استرديت أكتر من شهرين من اشتراكك!"*
-  - **GCC Anchor:** *"رصيد تشغيل AI مجاني بقيمة 300 دولار (حوالي 1,125 ريال) لمدة 3 شهور — يغطي تكلفة الذكاء الاصطناعي بالكامل في فترة الإطلاق."*
-  - **Mandatory Legal Footnote:** *"خاضع لشروط Google Cloud للحسابات الجديدة / Subject to Google Cloud eligibility terms for new billing accounts."*
+- **Launch Bonus (Never frame as "cashback"):** During onboarding on Tier 1 and Tier 2, our team handles the full Google Cloud / Vertex AI setup and activation of Google's **$300 Free Credits (eligible usage, while credit remains valid, up to 90 days)**:
+  - **Egypt Anchor:** *"رصيد تشغيل AI مجاني بقيمة اسمية تصل إلى 300 دولار (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح — يُحتسب بشكل منفصل عن رسوم الاشتراك وليس استرداداً لها."*
+  - **GCC Anchor:** *"رصيد تشغيل AI مجاني بقيمة اسمية تصل إلى 300 دولار (~1,125 ريال) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح."*
+  - **Mandatory Legal Footnote:** *"خاضع لشروط Google Cloud للحسابات الجديدة؛ الاستخدام غير المستهلك لا يمثل وفراً نقدياً / Subject to Google Cloud eligibility terms for new billing accounts; applies to eligible usage while credit remains valid (up to 90 days), and unused credit does not produce savings."*
 
 **Positioning Angle — Not "IT Maintenance":**
 Frame the managed retainer around business continuity, revenue protection, and ownership:
+
 - *"Your AI agent runs your WhatsApp sales channel. Instead of renting seats and paying per-contact taxes forever, 12 months of managed care transfers a perpetual license to your company."*
 - *"Updates, monitoring, and onboarding included — so you focus on closing orders, not debugging servers."*
 
@@ -527,23 +532,24 @@ Plugin launch day purchase
 ### Regional Pricing Matrix (Egypt & GCC)
 
 | Tier | Egypt (`EGP`) | GCC (`SAR` ≈ `AED`) | Commitment & Legal Hook |
-|---|---|---|---|
-| **Tier 1: Partnership Plan ("Rent-to-Own")** *(Most Popular)* | Setup: ~~25,000~~ **0 EGP**<br>Monthly: **6,500 EGP/mo**<br>12-Mo Total: **78,000 EGP** | Setup: ~~5,000~~ **0 SAR**<br>Monthly: **1,250 SAR/mo**<br>12-Mo Total: **15,000 SAR** | 12-month managed contract. Perpetual single-company commercial license granted at Month 12 at $0 extra cost. Early cancellation: lower of waived setup fee or 50% of remaining months. |
-| **Tier 2: Flexible Plan ("Month-to-Month")** *(Strategic Decoy)* | Setup: **25,000 EGP** upfront<br>Monthly: **5,000 EGP/mo**<br>12-Mo Total: **85,000 EGP** | Setup: **5,000 SAR** upfront<br>Monthly: **1,000 SAR/mo**<br>12-Mo Total: **17,000 SAR** | Cancel anytime, no lock-in. Tier 1 saves `7,000 EGP` / `2,000 SAR` over 12 months with zero upfront risk. |
+| --- | --- | --- | --- |
+| **Tier 1: Partnership Plan ("Rent-to-Own")** *(Most Popular)* | Setup: ~~25,000~~ **0 EGP**; Monthly: **6,500 EGP/mo**; 12-Mo Total: **78,000 EGP** | Setup: ~~5,000~~ **0 SAR**; Monthly: **1,250 SAR/mo**; 12-Mo Total: **15,000 SAR** | 12-month managed contract. Perpetual single-company commercial license granted at Month 12 at $0 extra cost. Early cancellation: lower of waived setup fee or 50% of remaining months. |
+| **Tier 2: Flexible Plan ("Month-to-Month")** *(Strategic Decoy)* | Setup: **25,000 EGP** upfront; Monthly: **5,000 EGP/mo**; 12-Mo Total: **85,000 EGP** | Setup: **5,000 SAR** upfront; Monthly: **1,000 SAR/mo**; 12-Mo Total: **17,000 SAR** | Cancel anytime, no lock-in. Tier 1 saves `7,000 EGP` / `2,000 SAR` over 12 months with zero upfront risk. |
 | **Tier 3A: Single Company Buyout** | **85,000 – 120,000 EGP** (one-time) | **18,000 – 25,000 SAR** (one-time) | Perpetual single-company private commercial license. 2 months support included; optional 15%–20% annual SLA. |
 | **Tier 3B: Agency White-Label Buyout** | **200,000+ EGP** (one-time) | **45,000+ SAR** (one-time) | Commercial resell rights, custom branding, multi-tenant deployment guide. |
 
 ### Launch Bonus Pill (Tier 1 & Tier 2 — Synced with Landing Site)
-- **AR:** `🎁 بونص الإطلاق: تفعيل رصيد مجاني بقيمة $300 (~15,000 ج.م / ~1,125 ر.س) لتشغيل الـ AI API لمدة 3 شهور مجاناً`
-- **EN:** `🎁 Launch Bonus: Guided activation of $300 Free Google Vertex AI Credits ($0 AI API cost for your first 90 days)`
-- **ROI Calculator Badge:** *"Includes guided setup for $300 free Vertex AI credits (first 3 months AI API = $0)."*
-- **Mandatory Legal Footnote:** *"خاضع لشروط Google Cloud للحسابات الجديدة / Subject to Google Cloud eligibility terms for new billing accounts."*
+
+- **AR:** `🎁 بونص الإطلاق: تفعيل رصيد مجاني بقيمة اسمية تصل إلى $300 (~15,000 ج.م / ~1,125 ر.س) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح`
+- **EN:** `🎁 Launch Bonus: Guided activation of $300 Free Google Vertex AI Credits (eligible usage, while credit remains valid, up to 90 days)`
+- **ROI Calculator Badge:** *"Includes guided setup for $300 free Vertex AI credits (eligible usage, while credit remains valid, up to 90 days)."*
+- **Mandatory Legal Footnote:** *"خاضع لشروط Google Cloud للحسابات الجديدة / Subject to Google Cloud eligibility terms for new billing accounts; unused credit does not produce savings."*
 
 ### Competitor TCO & Capability Benchmarks (Synced with Landing Site)
 
 | Dimension | Fable (`whatsapp-agent`) | Wati / Respond.io / Rasayel | Local Basic Bots |
-|---|---|---|---|
-| **Data & Privacy** | 100% Self-Hosted (SQLite WAL / PostgreSQL) | Vendor Cloud Lock-in | Shared Cloud |
+| --- | --- | --- | --- |
+| **Data & Privacy** | Customer-hosted app & DB (SQLite WAL / PostgreSQL); external Gemini API processes AI turns & voice transcription on Google | Vendor Cloud Lock-in | Shared Cloud |
 | **Per-Seat Fees** | Unlimited ($0/seat) | $30–$89 per extra agent | Limited seats |
 | **Contact Limits (MAC)** | Unlimited | Strict tiers + $12–$15/100 MAC overage | Capped |
 | **Meta API Markup** | 0% (Direct) | Up to 20%–60% markup / platform tiers | Variable |
@@ -562,8 +568,8 @@ Plugin launch day purchase
 |---|---|
 | "هيتبن رقمي؟" | الوكيل شغّال على اتصال غير رسمي بالواتساب — زي ما بيستخدم المبرمجين. الخطر موجود لو استخدمته في رسائل سبام أو إرسال جماعي مش مطلوب. للردود على الزبائن اللي كتبوا أولاً، خطر البان منخفض جداً. لو محتاج ضمان كامل، في مستقبلاً خيار الربط بـ Meta Cloud API الرسمي. |
 | "أنا مش تقني" | الباكيج المدفوع بيشمل الإعداد الكامل من أولو لآخره — VPS، الوكيل، والـ Vertex AI. مش محتاج تعرف حاجة. |
-| "الكريدت بـ 300 دولار — ده لازم كارت دولار؟" | أيوه، Google بتطلب كارت بنكي للتحقق من الحساب الجديد، لكننا بنتولى إعداد Google Cloud / Vertex AI وتفعيل الرصيد معاك بالكامل أثناء التأسيس (بقيمة ~15,000 ج.م لمدة 90 يوم) عشان فاتورة الـ AI API تكون صفر في أول 3 شهور وتجرب وتتحقق من العائد قبل ما تدفع دولار واحد لجوجل. *(خاضع لشروط Google Cloud للحسابات الجديدة).* |
-| "الاشتراك الشهري أو فاتورة الـ AI المتغيرة مقلقاني" | عشان متشيلش هم فاتورة الـ AI في البداية، بونص الإطلاق بيشمل إعداد وتفعيل 300 دولار رصيد مجاني من Google Vertex AI (~15,000 ج.م) لأول 3 شهور — يعني أول 90 يوم بتجرب وتبيع وتقيس العائد وتكلفة الـ AI API عليك صفر، كأنك استرديت أكتر من شهرين من اشتراكك. *(خاضع لشروط Google Cloud للحسابات الجديدة).* |
+| "الكريدت بـ 300 دولار — ده لازم كارت دولار؟" | أيوه، Google بتطلب كارت بنكي للتحقق من الحساب الجديد، لكننا بنتولى إعداد Google Cloud / Vertex AI وتفعيل الرصيد معاك بالكامل أثناء التأسيس (بقيمة اسمية تصل إلى 300 دولار / ~15,000 ج.م للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح). *(خاضع لشروط Google Cloud للحسابات الجديدة؛ الاستخدام غير المستهلك لا يمثل وفراً نقدياً).* |
+| "الاشتراك الشهري أو فاتورة الـ AI المتغيرة مقلقاني" | عشان تخفف تكلفة الـ AI في البداية، بونص الإطلاق بيشمل إعداد وتفعيل رصيد Google Vertex AI بقيمة اسمية تصل إلى 300 دولار (~15,000 ج.م) للاستخدام المؤهل خلال 90 يوم طالما الرصيد متاح — يُحسب بشكل منفصل عن رسوم الاشتراك وليس استرداداً لها. *(خاضع لشروط Google Cloud للحسابات الجديدة؛ الرصيد غير المستهلك لا يمثل وفراً نقدياً).* |
 | "ممكن يغلط ويبعت معلومات غلط؟" | الوكيل بيشتغل على المعلومات اللي انت حطّها. اللي ما حطّتوش، الوكيل ما برد عليه أو بيوضح إنه مش متأكد. الـ hallucination محدودة لأن المعلومات من قاعدتك أنت. |
 
 ### GCC Objections

@@ -277,27 +277,29 @@ export function RoiCalculator({
           <div className="rounded-2xl bg-[#0B3B2E] p-5 text-[#EAF5EF] sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#A7F3D0]">
-                  <TrendingDown className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {isAr ? "التوفير السنوي المقدر" : "Estimated Annual Savings"}
-                  </span>
-                </div>
-                <div className="mt-2 flex flex-wrap items-baseline gap-3">
-                  <span
-                    dir="ltr"
-                    className="tabular-nums text-3xl font-extrabold tracking-tight text-white sm:text-4xl"
-                  >
-                    {formatCurrency(result.estimatedAnnualSavings, result.market, locale)}
-                  </span>
-                  {result.savingsPercentVsAvg > 0 ? (
+                <div role="status" aria-live="polite" aria-atomic="true">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#A7F3D0]">
+                    <TrendingDown className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {isAr ? "التوفير السنوي المقدر" : "Estimated Annual Savings"}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-baseline gap-3">
                     <span
                       dir="ltr"
-                      className="tabular-nums rounded-full bg-[#047857] px-2.5 py-1 text-xs font-bold text-white"
+                      className="tabular-nums text-3xl font-extrabold tracking-tight text-white sm:text-4xl"
                     >
-                      -{result.savingsPercentVsAvg}%
+                      {formatCurrency(result.estimatedAnnualSavings, result.market, locale)}
                     </span>
-                  ) : null}
+                    {result.savingsPercentVsAvg > 0 ? (
+                      <span
+                        dir="ltr"
+                        className="tabular-nums rounded-full bg-[#047857] px-2.5 py-1 text-xs font-bold text-white"
+                      >
+                        -{result.savingsPercentVsAvg}%
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-[#CBE4D8]">
                   {isAr ? (
