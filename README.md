@@ -1,8 +1,8 @@
+<h1 align="center">Fable Agentic WhatsApp</h1>
+
 <div align="center">
 
 <img src="docs/assets/fable-readme-hero.png" width="100%" alt="Fable: AI for WhatsApp. Hosted by you. Original brand illustration.">
-
-# Fable Agentic WhatsApp
 
 **An open-source AI agent for WhatsApp customer conversations, sales, support, and team follow-up.**
 
@@ -117,7 +117,7 @@ The [MPL-2.0 core](LICENSE) is free to run and modify. No Fable subscription is 
 
 **Arabic and English from the start.** The cockpit supports RTL/LTR, Egyptian, Gulf, Levantine and MSA persona styles, as well as configurable voice-note workflows.
 
-## One assistant. Three ways to work.
+## One assistant, three ways to work
 
 <table>
 <tr>
@@ -752,8 +752,8 @@ Each delivery body is `{ event, timestamp, version: 1, occurredAt, source, data 
 | `interactive.prompt_sent`        | Meta Cloud, Baileys      | `chatId`, `promptIntentId`, `promptMessageId?`, `deliveryMode` (`native`/`numbered`), `promptKind`, `choiceCount?`, `state?`                                 |
 | `interactive.selection_matched`  | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `selectedTitle?`, `tapKind?`, `promptMessageId?`, `promptIntentId?`                                                    |
 | `interactive.selection_rejected` | Meta Cloud               | `chatId`, `messageId?`, `selectedId`, `status` (`unknown_selection`/`stale_prompt`/`expired_prompt`/`no_prompt`), `promptMessageId?`, `promptIntentId?`      |
-| `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (see sources for current emitter coverage)                                                                                           |
-| `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (see sources for current emitter coverage)                                                                                          |
+| `presence.updated`               | Baileys                  | `chatId`, `presence`, `lastSeenAt?` (see sources for current emitter coverage)                                                                               |
+| `call.received`                  | Baileys                  | `chatId`, `callId`, `isVideo?`, `status?` (see sources for current emitter coverage)                                                                         |
 | `contact.verification_updated`   | Baileys, CRM             | `chatId`, `status` (`on_whatsapp`/`not_on_whatsapp`), `previousStatus?`, `source`, `lidJid?`, `checkedAt?`, `expiresAt?`                                     |
 
 Manage endpoints in the CRM hub (Integrations tab), via `POST/PATCH /api/crm/webhooks`, or with the `whatsapp_*_webhook*` MCP tools. `POST /api/crm/webhooks/:id/test` with `{ "event": "<catalog name>" }` sends a catalog sample in the real envelope shape; with no body it keeps the legacy `webhook.test` probe. Customer edits and deletes emit `message.edited` / `message.deleted` (#495). When the corrected message already has a delivered agent reply, `reply.correction_flagged` fires with ids only, and if a dossier commitment rested on that message the owner gets a correction draft that quotes the delivered reply; nothing is sent automatically (#624); Kafka/RabbitMQ/SQS/NATS/Pusher sinks are deliberately out of scope: webhook + SSE covers the integrator need without the ops burden.
