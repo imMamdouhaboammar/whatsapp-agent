@@ -1,5 +1,7 @@
 import { decodeAssistantSettings, replyDelayRangeError } from '../../domain/assistant-settings';
+import { releasePairingLease, takePairingLease } from '../../accounts/pairing-gate';
 import { BAILEYS_ACCOUNT_KEY, OutboundGate, outboundPolicyFromPersona } from '../../domain/outbound-budget';
+import { campaignReplyRatesFor } from '../../domain/broadcast-store';
 import { CLONE_CONSENT_MAX_BYTES, CLONE_SOURCE_MAX_BYTES, isDesignedVoiceId } from '../../domain/designed-voices';
 import {
   cloneVoiceLifecycle,
@@ -27,6 +29,7 @@ const outboundGateFor = (ctx: Parameters<McpToolDefinition['handler']>[1]): Outb
     store: ctx.memoryStore.getOutboundBudgetStore(),
     policy: () => outboundPolicyFromPersona(ctx.moderatorAgent.getPersona()),
     hasPriorInbound: (chatId) => ctx.memoryStore.getMessages(chatId, 100).some((message) => !message.isFromMe),
+    campaignReplyRates: campaignReplyRatesFor(ctx.memoryStore.getBroadcastStore()),
   });
 
 /** #258 slice 13: strict base64 decode for cloning samples, bounded before WAV validation. */
@@ -43,11 +46,14 @@ function decodeCloneSample(value: unknown, label: string, maxBytes: number): Buf
 export const settingsTools: McpToolDefinition[] = [
   {
     name: 'whatsapp_get_outbound_health',
-    description: 'Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.',
+    description: 'Get the number-health read model: on Baileys, outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. On Meta Cloud the number is governed by Meta messaging tiers, so the view adds metaTier: the tier Meta reports, distinct chats started in 24 hours, and what remains.',
     readOnly: true,
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
-    handler: async (_args, ctx) => ({ outbound: outboundGateFor(ctx).health(BAILEYS_ACCOUNT_KEY) }),
+    handler: async (_args, ctx) => {
+      const account = ctx.outboundAccount?.() ?? { accountKey: BAILEYS_ACCOUNT_KEY };
+      return { outbound: outboundGateFor(ctx).health(account.accountKey, undefined, account.metaTier) };
+    },
   },
   {
     name: 'whatsapp_pause_outbound',
@@ -395,7 +401,19 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const phone = optionalString(args.pairingPhoneNumber, 'pairingPhoneNumber')?.trim();
       const refresh = optionalBoolean(args.refresh, 'refresh') ?? false;
-      void ctx.whatsappClient.start(phone, { refresh });
+      // #218: a registered account pairs under its own lease; a second pair for it is refused.
+      const lease = takePairingLease(ctx.accountRegistry, ctx.accountId);
+      if (!lease.ok) throw new Error(lease.error);
+      // start() records a setup failure as state 'failed' and resolves; free the lease then.
+      const start = ctx.whatsappClient.start.bind(ctx.whatsappClient);
+      void (async () => {
+        try {
+          await start(phone, { refresh });
+          if (ctx.whatsappClient.getState().state === 'failed') releasePairingLease(ctx.accountRegistry, ctx.accountId);
+        } catch {
+          releasePairingLease(ctx.accountRegistry, ctx.accountId);
+        }
+      })();
       return { status: 'initiated', phone, refresh };
     },
   },
@@ -440,6 +458,7 @@ export const settingsTools: McpToolDefinition[] = [
       }
       const clearSession = optionalBoolean(args.clearSession, 'clearSession') ?? false;
       await ctx.whatsappClient.disconnect(clearSession);
+      releasePairingLease(ctx.accountRegistry, ctx.accountId);
       return { status: 'disconnected', clearSession };
     },
   },

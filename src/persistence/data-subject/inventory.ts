@@ -239,6 +239,9 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   send_intent_events: none('state changes of a send; the text lives on the send intent'),
   send_receipt_buffer: { kind: 'contact', columns: cols('chat_id') },
   decision_envelopes: { kind: 'contact', columns: cols('chat_id') },
+  ai_usage_records: none('model usage and cost per workspace (#215); no chat id, message text or contact'),
+  budget_policies: none('owner budget limits per workspace (#215); no contact data'),
+  budget_incidents: none('budget threshold incidents per workspace (#215); no contact data'),
   // fable_whatsapp.db: memory
   enterprise_memories: { kind: 'contact', columns: cols('scope_id') },
   enterprise_memory_events: {
@@ -360,6 +363,20 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   },
   sales_proposal_counters: none('per-brand proposal numbering, with no contact fields'),
   // prompt-versions.sqlite
+  // fable_whatsapp.db, #221 slice 2
+  integration_manifest_drafts: none('imported integration manifests and their risk reviews, with no contact fields'),
+  integration_draft_verifications: none('sandbox verification runs of integration drafts, with no contact fields'),
+  integration_revisions: none('approval and activation state of integration revisions, with no contact fields'),
+  integration_published_tools: none('tools of active integration revisions, with no contact fields'),
+  integration_audit: none('append-only audit of integration approvals and revocations, with no contact fields'),
+  // #217: the account registry file sits outside every data directory and names business accounts only.
+  account_instances: none('registered WhatsApp account instances: label, transport, the business number served and its directories; no contact fields'),
+  account_audit: none('append-only audit of account lifecycle changes, with no contact fields'),
+  account_alias_history: none('retired account aliases, so an old alias never resolves to another account; no contact fields'),
+  account_registry_settings: none('registry settings such as the default account id; no contact fields'),
+  account_pairing_leases: none('per-account pairing leases with a process holder and expiry; no contact fields'),
+  account_pairing_grants: none('owner approvals for one live pairing per account, with expiry; no contact fields'),
+  account_audit_v2: none('transient copy of account_audit while schema v2 rebuilds it; renamed back in the same migration'),
   prompt_versions: none('immutable prompt layer versions, with no contact fields'),
   prompt_pointers: none('the version each scope currently resolves to, with no contact fields'),
   // attribution.sqlite

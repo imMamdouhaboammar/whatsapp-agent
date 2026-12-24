@@ -1,5 +1,7 @@
 import type { Context, Hono } from 'hono';
 import type { AutonomousRunBrake } from '../agent/run-brake';
+import { BUDGET_AGENT_IDS, budgetStateFromLedger, isBudgetAgentId } from '../ai/budget-policy-store';
+import type { AiUsageLedger } from '../ai/usage-ledger';
 import type {
   BudgetPolicyStore,
   BudgetScopeType,
@@ -20,6 +22,10 @@ import type { ToolSafeguardAuditLedger } from '../security/tool-safeguard-audit'
 export interface ControlPlaneRouteDeps {
   runBrake: AutonomousRunBrake;
   budgetPolicies: BudgetPolicyStore;
+  /** #215: the workspace that moderator admission budgets under; budget reads and writes use it too. */
+  budgetWorkspaceId?: string;
+  /** #215: the usage ledger budget state is read from; without it the state list is omitted. */
+  usageLedger?: AiUsageLedger;
   decisionQueues: DecisionQueueStore;
   safeguardAudits: ToolSafeguardAuditLedger;
   secretProposals: SecretProposalStore;
@@ -27,7 +33,7 @@ export interface ControlPlaneRouteDeps {
   isOwnerSession?: (c: Context) => boolean;
 }
 
-const VALID_SCOPE_TYPES = new Set<string>(['workspace', 'account', 'channel']);
+const VALID_SCOPE_TYPES = new Set<string>(['workspace', 'account', 'channel', 'agent']);
 const VALID_WINDOW_KINDS = new Set<string>(['daily', 'monthly']);
 const VALID_UNPRICED_POLICIES = new Set<string>(['warn', 'block']);
 const VALID_QUEUE_KEYS = new Set<string>(['replies', 'spend', 'rules', 'safety', 'tools']);
@@ -98,12 +104,16 @@ export function registerControlPlaneRoutes(app: Hono, deps: ControlPlaneRouteDep
   });
 
   // B-02: Budget policies & incidents
-  app.get('/api/costs/budgets', (c) =>
-    c.json({
-      policies: deps.budgetPolicies.listPolicies(),
-      incidents: deps.budgetPolicies.listIncidents(),
-    }),
-  );
+  app.get('/api/costs/budgets', (c) => {
+    const workspaceId = deps.budgetWorkspaceId ?? 'default';
+    const ledger = deps.usageLedger;
+    return c.json({
+      policies: deps.budgetPolicies.listPolicies(workspaceId),
+      incidents: deps.budgetPolicies.listIncidents(workspaceId),
+      // #215: where each budget stands, from the ledger, including whether it is exhausted.
+      ...(ledger ? { state: budgetStateFromLedger(deps.budgetPolicies, ledger, workspaceId) } : {}),
+    });
+  });
 
   app.put('/api/costs/budgets', async (c) => {
     const denied = requireOwner(c, deps);
@@ -117,7 +127,12 @@ export function registerControlPlaneRoutes(app: Hono, deps: ControlPlaneRouteDep
     if (!scopeId || !Number.isFinite(limitMicroUsd) || limitMicroUsd < 0) {
       return c.json({ error: 'Invalid scopeId or limitMicroUsd' }, 400);
     }
+    // #215: an agent budget only means something for an agent that records its own usage.
+    if (body.scopeType === 'agent' && !isBudgetAgentId(scopeId)) {
+      return c.json({ error: `Unknown agent; one of ${BUDGET_AGENT_IDS.join(', ')}` }, 400);
+    }
     const policy = deps.budgetPolicies.upsertPolicy({
+      workspaceId: deps.budgetWorkspaceId ?? 'default',
       scopeType: body.scopeType,
       scopeId,
       windowKind: body.windowKind,

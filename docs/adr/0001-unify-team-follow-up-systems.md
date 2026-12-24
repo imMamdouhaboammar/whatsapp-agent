@@ -1,6 +1,6 @@
 # ADR-0001: Unify the two team follow-up systems
 
-- Status: Proposed (awaiting maintainer ratification of the target model and slice sequencing)
+- Status: Accepted (Option 1 and the slice order ratified on #260, 2026-12-22)
 - Issue: #260
 - Evidence baseline: `main` `08d154c`; full inventory in
   `docs/architecture/team-follow-up-verifier-wiring-inventory.md`
@@ -128,6 +128,35 @@ project mode) would be a maintainer design decision, not an implementation detai
    before it.
 3. **Slice 3:** project/task structure in the executive model; executive team sends move onto
    the fenced path; store convergence decision executed.
+   First step landed: owner routes for the slice-2 runtime controls and recipient opt-ins
+   (`/api/team-coordinator/v1/projects/:projectId/runtime-controls`), so the fence's facts
+   can be turned on per project without editing the database.
+   Second step: an executive follow-up can be linked to the Team Coordinator task it serves
+   (`PUT /api/team-coordinator/v1/executive/followups/:id/team-task`), checked against the
+   task's assignee enrollment. **Store convergence decision:** the stores stay separate.
+   Executive state stays in `executive-ceo.sqlite`, project state stays in the main
+   database's `tc_*` tables, and the executive follow-up records the project, objective and
+   task ids only. Nothing is copied or migrated, so there is one owner for each fact and no
+   sync to keep correct; slice 4 can revisit this if the UI consolidation needs joins.
+   Third step: `ExecutiveTeamBridge` (`executive/team-bridge.ts`) turns one executive message
+   for a linked follow-up into an exact-text team proposal built from stored state only (task,
+   active enrollment on the follow-up's chat, a live grant covering `ask`, host runtime facts),
+   holds it until the owner approves that exact text, then queues it with `queueTeamText` and
+   dispatches it through the fence. Proposals are keyed by the executive logical message id
+   (`tc_executive_team_proposals`).
+   Fourth step: on a Meta Cloud host the executive sender routes every message for a chat with
+   a linked follow-up through the bridge and never falls back to the old path; a message
+   waiting for approval fails the attempt with `team_approval_pending` and the autopilot's retry
+   reuses the proposal. The production approval route is mounted, `GET
+   /api/team-coordinator/v1/executive/team-proposals` lists what waits, and an approval releases
+   the send. Unlinked follow-ups, and every follow-up on Baileys, keep the existing path.
+   Fifth step: the Meta Cloud host runs the same participant authority as Baileys (account
+   binding, `TC-ID` identity probes, `TC-CONSENT` / `TC-REVOKE` consent messages, enrollment,
+   project policy revision and grants). Consent commands come from the signed webhook and never
+   enter the reply path; the receiving number is read from the phone health lookup. Team
+   bindings use the send service's brand so they revalidate at the fence, and the fence, bridge
+   and approval route take their authority from the participant authority once the number is
+   bound (a restart after the first bind picks it up). Slice 3 is complete; slice 4 remains.
 4. **Slice 4:** UI consolidation to one panel; retire project-mode outbound code and the
    experimental modules the keep/drop review rejects; end-to-end scenario test (CEO command →
    three employees contacted → replies reconciled → conflict surfaced → digest sent).

@@ -106,12 +106,16 @@ export const MODAL_INVENTORY = [
       'components/BrandBrainPage.tsx',
       'components/CrmHubPage.tsx',
       'components/GroupMetadataCard.tsx',
+      'components/IntegrationsPage.tsx',
       'components/team-coordinator/CeoCommandPanel.tsx',
       'components/team-coordinator/CeoRemindersPanel.tsx',
       'components/team-coordinator/DecisionQueue.tsx',
       'components/team-coordinator/EnrollmentRequests.tsx',
+      'components/team-coordinator/FollowUpTaskLink.tsx',
       'components/team-coordinator/ProjectGrantAvailability.tsx',
-      'components/team-coordinator/ProjectLibraries.tsx'
+      'components/team-coordinator/ProjectLibraries.tsx',
+      'components/team-coordinator/TeamRuntimeControlsPanel.tsx',
+      'components/team-coordinator/ceo-roster-editor.ts'
     ],
     notes: 'Renders ConfirmAction one request at a time; the host is client-only (server snapshot is empty), so SSR asserts the source contract and the queue semantics stay with confirm-dialog.test.ts.'
   },
@@ -157,8 +161,8 @@ export const MODAL_INVENTORY = [
   {
     id: 'chat-manage-dialog',
     surface: 'Inbox',
-    component: 'ChatThread',
-    module: 'components/ChatThread.tsx',
+    component: 'ChatManageDialog',
+    module: 'components/ChatManageDialog.tsx',
     kind: 'inline-dialog',
     ssr: 'static-source',
     heading: { en: 'Manage conversation data', ar: 'إدارة بيانات المحادثة' },
@@ -187,6 +191,6 @@ export const MODAL_INVENTORY = [
 // is a modal missing from the inventory above.
 export const DIALOG_ELEMENT_MODULES = [
   'components/ToolDialog.tsx',
-  'components/ChatThread.tsx',
+  'components/ChatManageDialog.tsx',
   'components/PersonaSettingsPage.tsx'
 ];

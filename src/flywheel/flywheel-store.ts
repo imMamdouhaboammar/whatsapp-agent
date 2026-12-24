@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { migrateOwnedDatabase } from '../persistence/sqlite/migrations';
+import { migrateFlywheelSchema } from './flywheel-schema';
 import { openDatabase } from '../persistence/sqlite/datastore';
 import { existingDataFilePath } from '../persistence/sqlite/data-files';
 import {
@@ -11,321 +11,35 @@ import {
   type FlywheelLesson,
   type FlywheelProposal,
   type FlywheelVerdict,
-  type LessonAuditAction,
   type LessonAuditEntry,
   type LessonFailureStats,
-  type LessonMechanism,
   type LessonState,
   type GroundingTrace,
   type HandoffOutcome,
   type HandoffStats,
-  type ProposalScope,
   type ProposalState,
-  type ProposalTargetSurface,
   type RetrievalObservation,
-  type RouteOutcome,
   type RouteQualityStat,
   type RouteRecord,
-  type RouteTier,
-  type RouterPreference,
   type StageStats,
   type TurnEvent,
 } from './types';
-
-interface VerdictRow {
-  id: string; brand_id: string; turn_id: string; inbound_message_id: string | null; chat_id: string; dimension: string;
-  verdict: string; labels_json: string; evidence_excerpt: string; failure_class: string | null;
-  judged_at: number; model_calls: number;
-}
-
-interface ProposalRow {
-  id: string; brand_id: string; failure_class: string; scope: string; target_surface: string;
-  target_ref: string | null; bullet: string; expected_effect: string; risk: string;
-  evidence_turn_ids_json: string; state: string; bullet_hash: string; created_at: number;
-  reviewed_at: number | null; review_note: string | null;
-}
-
-function checkedDimension(value: string): FlywheelDimension {
-  if (value === 'memory_hygiene' || value === 'grounding' || value === 'tone' || value === 'claim_safety' || value === 'handoff_quality') return value;
-  throw new Error('Invalid persisted flywheel dimension');
-}
-
-function checkedVerdict(value: string): FlywheelVerdict['verdict'] {
-  if (value === 'yes' || value === 'no' || value === 'unknown') return value;
-  throw new Error('Invalid persisted flywheel verdict');
-}
-
-function checkedScope(value: string): ProposalScope {
-  if (value === 'brand' || value === 'agent') return value;
-  throw new Error('Invalid persisted proposal scope');
-}
-
-function checkedSurface(value: string): ProposalTargetSurface {
-  if (value === 'brand_memory' || value === 'prompt' || value === 'knowledge' || value === 'router' || value === 'tone') return value;
-  throw new Error('Invalid persisted proposal target surface');
-}
-
-function checkedState(value: string): ProposalState {
-  if (value === 'proposed' || value === 'reviewed' || value === 'rejected' || value === 'applied') return value;
-  throw new Error('Invalid persisted proposal state');
-}
-
-function checkedMechanism(value: string): LessonMechanism {
-  if (value === 'prompt_version' || value === 'workbook_rule' || value === 'knowledge_entry' || value === 'router_preference') return value;
-  throw new Error('Invalid persisted lesson mechanism');
-}
-
-function checkedLessonState(value: string): LessonState {
-  if (value === 'active' || value === 'reverted' || value === 'superseded') return value;
-  throw new Error('Invalid persisted lesson state');
-}
-
-function checkedAuditAction(value: string): LessonAuditAction {
-  if (
-    value === 'applied' || value === 'reverted' || value === 'superseded' || value === 'gate_blocked'
-    || value === 'gate_overridden' || value === 'regression_flagged' || value === 'review_due' || value === 'manual'
-  ) return value;
-  throw new Error('Invalid persisted lesson audit action');
-}
-
-interface LessonRow {
-  id: string; brand_id: string; proposal_id: string; failure_class: string; scope: string;
-  target_surface: string; mechanism: string; bullet: string; state: string; applied_by: string;
-  applied_at: number; review_by: number; prompt_version_id: string | null; previous_version_id: string | null;
-  workbook_rule: string | null; knowledge_source_id: string | null; router_preference_json: string | null; baseline_judged: number;
-  baseline_failures: number; gate_json: string; evidence_turn_ids_json: string;
-  regression_suspected_at: number | null; review_due_at: number | null;
-  reverted_at: number | null; reverted_by: string | null;
-}
-
-interface AuditRow {
-  id: string; brand_id: string; proposal_id: string; lesson_id: string | null;
-  action: string; actor: string; detail: string; at: number;
-}
-
-interface RouteRow {
-  id: string; brand_id: string; inbound_message_id: string; chat_id: string;
-  tier: string; role: string; selected_model: string; source: string;
-  confidence: number; router_latency_ms: number; turn_latency_ms: number;
-  outcome: string; preference_applied: number; decided_at: number;
-}
-
-interface TurnEventRow {
-  id: string; brand_id: string; chat_id: string; kind: string;
-  from_stage: string | null; to_stage: string | null; source: string | null;
-  inbound_message_id: string | null; reason: string | null;
-  outcome: string | null; resolved_at: number | null; at: number;
-}
-
-interface TraceRow {
-  id: string; brand_id: string; chat_id: string; inbound_message_id: string;
-  reply_message_id: string | null; consult_state: string; consult_hits: number;
-  consult_truncated: number; knowledge_source_ids_json: string;
-  fact_refs_json: string; lesson_ids_json: string; prompt_version_id: string | null;
-  reply_hash: string; recorded_at: number;
-}
-
-function checkedTier(value: string): RouteTier {
-  if (value === 'trivial' || value === 'standard' || value === 'complex') return value;
-  throw new Error('Invalid persisted route tier');
-}
-
-function checkedOutcome(value: string): RouteOutcome {
-  if (value === 'matched' || value === 'no_match' || value === 'failed') return value;
-  throw new Error('Invalid persisted route outcome');
-}
-
-function checkedHandoffOutcome(value: string): HandoffOutcome {
-  if (value === 'human_replied' || value === 'agent_resumed' || value === 'abandoned') return value;
-  throw new Error('Invalid persisted handoff outcome');
-}
-
-function parseRouterPreferenceJson(json: string): RouterPreference {
-  const value: unknown = JSON.parse(json);
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const record = Object.fromEntries(Object.entries(value));
-    const tier = record.tier;
-    if ((record.kind === 'tier_floor' || record.kind === 'tier_ceiling')
-      && (tier === 'trivial' || tier === 'standard' || tier === 'complex')) {
-      return { kind: record.kind, tier };
-    }
-  }
-  throw new Error('Invalid persisted router preference');
-}
-
-function routeFromRow(row: RouteRow): RouteRecord {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    inboundMessageId: row.inbound_message_id,
-    chatId: row.chat_id,
-    tier: checkedTier(row.tier),
-    role: row.role,
-    selectedModel: row.selected_model,
-    source: row.source === 'jev_external' ? 'jev_external' : 'orchestrator',
-    confidence: row.confidence,
-    routerLatencyMs: row.router_latency_ms,
-    turnLatencyMs: row.turn_latency_ms,
-    outcome: checkedOutcome(row.outcome),
-    preferenceApplied: row.preference_applied === 1,
-    decidedAt: row.decided_at,
-  };
-}
-
-function turnEventFromRow(row: TurnEventRow): TurnEvent {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    chatId: row.chat_id,
-    kind: row.kind === 'handoff_started' ? 'handoff_started' : 'stage_transition',
-    ...(row.from_stage ? { fromStage: row.from_stage } : {}),
-    ...(row.to_stage ? { toStage: row.to_stage } : {}),
-    ...(row.source ? { source: row.source } : {}),
-    ...(row.inbound_message_id ? { inboundMessageId: row.inbound_message_id } : {}),
-    ...(row.reason ? { reason: row.reason } : {}),
-    ...(row.outcome ? { outcome: checkedHandoffOutcome(row.outcome) } : {}),
-    ...(row.resolved_at !== null ? { resolvedAt: row.resolved_at } : {}),
-    at: row.at,
-  };
-}
-
-function parseFactRefs(json: string): Array<{ key: string; valueHash: string }> {
-  const value: unknown = JSON.parse(json);
-  if (!Array.isArray(value)) return [];
-  const refs: Array<{ key: string; valueHash: string }> = [];
-  for (const entry of value) {
-    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-      const record = Object.fromEntries(Object.entries(entry));
-      if (typeof record.key === 'string' && typeof record.valueHash === 'string') {
-        refs.push({ key: record.key, valueHash: record.valueHash });
-      }
-    }
-  }
-  return refs;
-}
-
-function traceFromRow(row: TraceRow): GroundingTrace {
-  const state = row.consult_state;
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    chatId: row.chat_id,
-    inboundMessageId: row.inbound_message_id,
-    ...(row.reply_message_id ? { replyMessageId: row.reply_message_id } : {}),
-    consultState: state === 'evidence' || state === 'empty' || state === 'unavailable' ? state : 'not_consulted',
-    consultHits: row.consult_hits,
-    consultTruncated: row.consult_truncated === 1,
-    knowledgeSourceIds: parseStringArray(row.knowledge_source_ids_json),
-    factRefs: parseFactRefs(row.fact_refs_json),
-    lessonIds: parseStringArray(row.lesson_ids_json),
-    ...(row.prompt_version_id ? { promptVersionId: row.prompt_version_id } : {}),
-    replyHash: row.reply_hash,
-    recordedAt: row.recorded_at,
-  };
-}
-
-function parseGate(json: string): FlywheelLesson['gate'] {
-  const value: unknown = JSON.parse(json);
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const record = Object.fromEntries(Object.entries(value));
-    const outcome = record.outcome;
-    if (outcome === 'pass' || outcome === 'regression' || outcome === 'inconclusive') {
-      return {
-        outcome,
-        failingCaseIds: Array.isArray(record.failingCaseIds)
-          ? record.failingCaseIds.filter((entry): entry is string => typeof entry === 'string')
-          : [],
-        detail: typeof record.detail === 'string' ? record.detail : '',
-        overridden: record.overridden === true,
-      };
-    }
-  }
-  throw new Error('Invalid persisted lesson gate record');
-}
-
-function lessonFromRow(row: LessonRow): FlywheelLesson {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    proposalId: row.proposal_id,
-    failureClass: row.failure_class,
-    scope: checkedScope(row.scope),
-    targetSurface: checkedSurface(row.target_surface),
-    mechanism: checkedMechanism(row.mechanism),
-    bullet: row.bullet,
-    state: checkedLessonState(row.state),
-    appliedBy: row.applied_by,
-    appliedAt: row.applied_at,
-    reviewBy: row.review_by,
-    ...(row.prompt_version_id ? { promptVersionId: row.prompt_version_id } : {}),
-    ...(row.previous_version_id ? { previousVersionId: row.previous_version_id } : {}),
-    ...(row.workbook_rule ? { workbookRule: row.workbook_rule } : {}),
-    ...(row.knowledge_source_id ? { knowledgeSourceId: row.knowledge_source_id } : {}),
-    ...(row.router_preference_json ? { routerPreference: parseRouterPreferenceJson(row.router_preference_json) } : {}),
-    baseline: { judged: row.baseline_judged, failures: row.baseline_failures },
-    gate: parseGate(row.gate_json),
-    evidenceTurnIds: parseStringArray(row.evidence_turn_ids_json),
-    ...(row.regression_suspected_at !== null ? { regressionSuspectedAt: row.regression_suspected_at } : {}),
-    ...(row.review_due_at !== null ? { reviewDueAt: row.review_due_at } : {}),
-    ...(row.reverted_at !== null ? { revertedAt: row.reverted_at } : {}),
-    ...(row.reverted_by ? { revertedBy: row.reverted_by } : {}),
-  };
-}
-
-function auditFromRow(row: AuditRow): LessonAuditEntry {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    proposalId: row.proposal_id,
-    ...(row.lesson_id ? { lessonId: row.lesson_id } : {}),
-    action: checkedAuditAction(row.action),
-    actor: row.actor,
-    detail: row.detail,
-    at: row.at,
-  };
-}
-
-function parseStringArray(json: string): string[] {
-  const value: unknown = JSON.parse(json);
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
-}
-
-function verdictFromRow(row: VerdictRow): FlywheelVerdict {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    turnId: row.turn_id,
-    ...(row.inbound_message_id ? { inboundMessageId: row.inbound_message_id } : {}),
-    chatId: row.chat_id,
-    dimension: checkedDimension(row.dimension),
-    verdict: checkedVerdict(row.verdict),
-    labels: parseStringArray(row.labels_json),
-    evidenceExcerpt: row.evidence_excerpt,
-    ...(row.failure_class ? { failureClass: row.failure_class } : {}),
-    judgedAt: row.judged_at,
-    modelCalls: row.model_calls,
-  };
-}
-
-function proposalFromRow(row: ProposalRow): FlywheelProposal {
-  return {
-    id: row.id,
-    brandId: row.brand_id,
-    failureClass: row.failure_class,
-    scope: checkedScope(row.scope),
-    targetSurface: checkedSurface(row.target_surface),
-    ...(row.target_ref ? { targetRef: row.target_ref } : {}),
-    bullet: row.bullet,
-    expectedEffect: row.expected_effect,
-    risk: row.risk,
-    evidenceTurnIds: parseStringArray(row.evidence_turn_ids_json),
-    state: checkedState(row.state),
-    bulletHash: row.bullet_hash,
-    createdAt: row.created_at,
-    ...(row.reviewed_at !== null ? { reviewedAt: row.reviewed_at } : {}),
-    ...(row.review_note !== null ? { reviewNote: row.review_note } : {}),
-  };
-}
+import {
+  type AuditRow,
+  type LessonRow,
+  type ProposalRow,
+  type RouteRow,
+  type TraceRow,
+  type TurnEventRow,
+  type VerdictRow,
+  auditFromRow,
+  lessonFromRow,
+  proposalFromRow,
+  routeFromRow,
+  traceFromRow,
+  turnEventFromRow,
+  verdictFromRow,
+} from './flywheel-rows';
 
 export function flywheelBulletHash(failureClass: string, bullet: string): string {
   return createHash('sha256').update(`${failureClass}\n${bullet}`).digest('hex');
@@ -343,127 +57,7 @@ export class FlywheelStore {
   constructor({ dbPath = existingDataFilePath('flywheel') }: { dbPath?: string } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = openDatabase(dbPath);
-    migrateOwnedDatabase(this.db, 'agent.flywheel', [{
-      version: 1,
-      name: 'flywheel-judge-baseline',
-      up: (db) => {
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_verdicts(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, turn_id TEXT NOT NULL, chat_id TEXT NOT NULL,
-          dimension TEXT NOT NULL, verdict TEXT NOT NULL CHECK(verdict IN ('yes','no','unknown')),
-          labels_json TEXT NOT NULL, evidence_excerpt TEXT NOT NULL, failure_class TEXT,
-          judged_at INTEGER NOT NULL, model_calls INTEGER NOT NULL DEFAULT 0,
-          UNIQUE(brand_id, turn_id, dimension))`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_verdicts_brand ON flywheel_verdicts(brand_id, judged_at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_proposals(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, failure_class TEXT NOT NULL,
-          scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
-          target_surface TEXT NOT NULL, target_ref TEXT, bullet TEXT NOT NULL,
-          expected_effect TEXT NOT NULL, risk TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
-          state TEXT NOT NULL CHECK(state IN ('proposed','reviewed','rejected')),
-          bullet_hash TEXT NOT NULL, created_at INTEGER NOT NULL, reviewed_at INTEGER, review_note TEXT,
-          UNIQUE(brand_id, bullet_hash))`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_proposals_brand ON flywheel_proposals(brand_id, state, created_at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_retrieval_observations(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, best_candidate_score REAL NOT NULL,
-          match_threshold REAL NOT NULL, evidence_count INTEGER NOT NULL, observed_at INTEGER NOT NULL)`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_obs_brand ON flywheel_retrieval_observations(brand_id, observed_at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_judge_runs(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, started_at INTEGER NOT NULL,
-          judged INTEGER NOT NULL, model_calls INTEGER NOT NULL, failures INTEGER NOT NULL,
-          proposals_created INTEGER NOT NULL, budget_exhausted INTEGER NOT NULL)`);
-      },
-    }, {
-      version: 2,
-      name: 'flywheel-apply-lessons',
-      up: (db) => {
-        // #458 slice 2: proposals gain the 'applied' state; SQLite cannot
-        // widen a CHECK in place, so rebuild the table preserving every row.
-        db.run(`CREATE TABLE flywheel_proposals_v2(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, failure_class TEXT NOT NULL,
-          scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
-          target_surface TEXT NOT NULL, target_ref TEXT, bullet TEXT NOT NULL,
-          expected_effect TEXT NOT NULL, risk TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
-          state TEXT NOT NULL CHECK(state IN ('proposed','reviewed','rejected','applied')),
-          bullet_hash TEXT NOT NULL, created_at INTEGER NOT NULL, reviewed_at INTEGER, review_note TEXT,
-          UNIQUE(brand_id, bullet_hash))`);
-        db.run(`INSERT INTO flywheel_proposals_v2(id,brand_id,failure_class,scope,target_surface,target_ref,bullet,expected_effect,risk,evidence_turn_ids_json,state,bullet_hash,created_at,reviewed_at,review_note)
-          SELECT id,brand_id,failure_class,scope,target_surface,target_ref,bullet,expected_effect,risk,evidence_turn_ids_json,state,bullet_hash,created_at,reviewed_at,review_note FROM flywheel_proposals`);
-        db.run('DROP TABLE flywheel_proposals');
-        db.run('ALTER TABLE flywheel_proposals_v2 RENAME TO flywheel_proposals');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_proposals_brand ON flywheel_proposals(brand_id, state, created_at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_lessons(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL,
-          failure_class TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
-          target_surface TEXT NOT NULL,
-          mechanism TEXT NOT NULL CHECK(mechanism IN ('prompt_version','workbook_rule','knowledge_entry')),
-          bullet TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','reverted','superseded')),
-          applied_by TEXT NOT NULL, applied_at INTEGER NOT NULL, review_by INTEGER NOT NULL,
-          prompt_version_id TEXT, previous_version_id TEXT, workbook_rule TEXT, knowledge_source_id TEXT,
-          baseline_judged INTEGER NOT NULL DEFAULT 0, baseline_failures INTEGER NOT NULL DEFAULT 0,
-          gate_json TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
-          regression_suspected_at INTEGER, review_due_at INTEGER, reverted_at INTEGER, reverted_by TEXT)`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_brand ON flywheel_lessons(brand_id, state, applied_at)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_proposal ON flywheel_lessons(proposal_id)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_lesson_audit(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL, lesson_id TEXT,
-          action TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL)`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_audit_proposal ON flywheel_lesson_audit(proposal_id, at)');
-      },
-    }, {
-      version: 3,
-      name: 'flywheel-router-traces',
-      up: (db) => {
-        // #458 slice 3: router accounting, stage/handoff producers, grounding
-        // traces, router-preference lessons. Verdicts gain the inbound join
-        // key; lessons gain the router_preference mechanism (table rebuild
-        // widens the mechanism CHECK, preserving every row).
-        db.run('ALTER TABLE flywheel_verdicts ADD COLUMN inbound_message_id TEXT');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_verdicts_inbound ON flywheel_verdicts(brand_id, inbound_message_id)');
-        db.run(`CREATE TABLE flywheel_lessons_v3(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, proposal_id TEXT NOT NULL,
-          failure_class TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('brand','agent')),
-          target_surface TEXT NOT NULL,
-          mechanism TEXT NOT NULL CHECK(mechanism IN ('prompt_version','workbook_rule','knowledge_entry','router_preference')),
-          bullet TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','reverted','superseded')),
-          applied_by TEXT NOT NULL, applied_at INTEGER NOT NULL, review_by INTEGER NOT NULL,
-          prompt_version_id TEXT, previous_version_id TEXT, workbook_rule TEXT, knowledge_source_id TEXT,
-          router_preference_json TEXT,
-          baseline_judged INTEGER NOT NULL DEFAULT 0, baseline_failures INTEGER NOT NULL DEFAULT 0,
-          gate_json TEXT NOT NULL, evidence_turn_ids_json TEXT NOT NULL,
-          regression_suspected_at INTEGER, review_due_at INTEGER, reverted_at INTEGER, reverted_by TEXT)`);
-        db.run(`INSERT INTO flywheel_lessons_v3(id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json,regression_suspected_at,review_due_at,reverted_at,reverted_by)
-          SELECT id,brand_id,proposal_id,failure_class,scope,target_surface,mechanism,bullet,state,applied_by,applied_at,review_by,prompt_version_id,previous_version_id,workbook_rule,knowledge_source_id,baseline_judged,baseline_failures,gate_json,evidence_turn_ids_json,regression_suspected_at,review_due_at,reverted_at,reverted_by FROM flywheel_lessons`);
-        db.run('DROP TABLE flywheel_lessons');
-        db.run('ALTER TABLE flywheel_lessons_v3 RENAME TO flywheel_lessons');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_brand ON flywheel_lessons(brand_id, state, applied_at)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_lessons_proposal ON flywheel_lessons(proposal_id)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_route_records(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, inbound_message_id TEXT NOT NULL,
-          chat_id TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('trivial','standard','complex')),
-          role TEXT NOT NULL, selected_model TEXT NOT NULL, source TEXT NOT NULL,
-          confidence REAL NOT NULL, router_latency_ms INTEGER NOT NULL, turn_latency_ms INTEGER NOT NULL,
-          outcome TEXT NOT NULL CHECK(outcome IN ('matched','no_match','failed')),
-          preference_applied INTEGER NOT NULL DEFAULT 0, decided_at INTEGER NOT NULL,
-          UNIQUE(brand_id, inbound_message_id))`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_routes_brand ON flywheel_route_records(brand_id, decided_at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_turn_events(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, chat_id TEXT NOT NULL,
-          kind TEXT NOT NULL CHECK(kind IN ('stage_transition','handoff_started')),
-          from_stage TEXT, to_stage TEXT, source TEXT, inbound_message_id TEXT,
-          reason TEXT, outcome TEXT, resolved_at INTEGER, at INTEGER NOT NULL)`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_events_brand ON flywheel_turn_events(brand_id, kind, at)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_events_chat ON flywheel_turn_events(brand_id, chat_id, at)');
-        db.run(`CREATE TABLE IF NOT EXISTS flywheel_grounding_traces(
-          id TEXT PRIMARY KEY, brand_id TEXT NOT NULL, chat_id TEXT NOT NULL,
-          inbound_message_id TEXT NOT NULL, reply_message_id TEXT,
-          consult_state TEXT NOT NULL, consult_hits INTEGER NOT NULL, consult_truncated INTEGER NOT NULL DEFAULT 0,
-          knowledge_source_ids_json TEXT NOT NULL, fact_refs_json TEXT NOT NULL,
-          lesson_ids_json TEXT NOT NULL, prompt_version_id TEXT,
-          reply_hash TEXT NOT NULL, recorded_at INTEGER NOT NULL,
-          UNIQUE(brand_id, inbound_message_id))`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_flywheel_traces_reply ON flywheel_grounding_traces(brand_id, reply_message_id)');
-      },
-    }]);
+    migrateFlywheelSchema(this.db);
   }
 
   getVerdict(brandId: string, turnId: string, dimension: FlywheelDimension): FlywheelVerdict | undefined {

@@ -250,7 +250,7 @@ Use `bun run dev` for hot reloading. If you use `bun run cli pair` for offline p
 
 </details>
 
-[Full onboarding guide](docs/ONBOARDING.md) · [Troubleshooting and deployment drills](docs/runbooks/install-upgrade-rollback-drills.md)
+[Full onboarding guide](docs/ONBOARDING.md) · [Need-to-path table](docs/NEED_TO_PATH.md) · [Troubleshooting and deployment drills](docs/runbooks/install-upgrade-rollback-drills.md)
 
 ## Self-hosting with Docker & Redis
 
@@ -297,7 +297,7 @@ Model fallback is provider-specific and fails closed on authentication errors. T
 
 <div align="center">
 
-**248 tools in the full runtime profile**  
+**254 tools in the full runtime profile**  
 Chat, memory, CRM, sales, approved actions, knowledge, scheduling, and team workflows
 
 </div>
@@ -315,7 +315,7 @@ Connect the stdio server to an MCP client:
 }
 ```
 
-The full profile supports a registry exposing 248 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
+The full profile supports a registry exposing 254 tools; available tools depend on mode, transport, and configured services. The standalone runner defaults to read-only in owner mode. The scoped runtime-attach gateway uses explicit credentials and certificate pinning; writes and draft approval require owner opt-in.
 
 [Complete MCP catalog](docs/MCP_SYSTEM.md) · [Verified contract inventory](docs/architecture/mcp-contract-inventory.md) · [Runtime attach](docs/ENDPOINTS_AND_ENVIRONMENT.md#runtime-attach)
 
@@ -332,6 +332,7 @@ Fable provides owner authentication, delivery tracking and rate controls, scoped
 | I want to... | Where to go |
 | --- | --- |
 | Install and pair | [Onboarding](docs/ONBOARDING.md) |
+| Find the right guide for a task, and the evidence behind it | [Need-to-path table](docs/NEED_TO_PATH.md) |
 | Deploy and operate | [Deployment](DEPLOYMENT.md), [Runbooks](docs/runbooks/) |
 | Understand implementation | [Architecture](docs/ARCHITECTURE.md), [Implementation status](docs/IMPLEMENTATION_STATUS.md) |
 | Build integrations | [API and environment](docs/ENDPOINTS_AND_ENVIRONMENT.md), [MCP contracts](docs/MCP_SYSTEM.md) |
@@ -455,7 +456,7 @@ Limits of the standalone runner: it does not ingest new inbound messages or deli
 
 ### Available MCP tools
 
-The MCP server exposes 248 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
+The MCP server exposes 254 tools (`whatsapp_funnel_scatter_gather` is registered when a funnel engine is passed to `createWhatsAppMcpServer`). For the full domain-by-domain schema, parameter reference, and execution contracts, see the [MCP System Architecture](docs/MCP_SYSTEM.md).
 
 
 | Tool | Parameters | Description |
@@ -571,6 +572,7 @@ The MCP server exposes 248 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_audit_key_transparency` | `allowFallback?: boolean` | Audit WhatsApp E2EE Key Transparency log via Cloudflare Plexi (whatsapp.key-transparency.v1). |
 | `whatsapp_check_reply_window` | `chatId: string` | Check Meta 24-hour Customer Service Window eligibility for a WhatsApp chat. |
 | `whatsapp_get_usage_summary` | `accountId?: string` | Inspect AI token usage and micro-USD cost ledger summary. |
+| `whatsapp_get_budget_state` | none | Where each AI budget stands now: window spend from the durable ledger, what remains, status (ok, warning, exhausted) and when it resets. |
 | `whatsapp_query_sql_readonly` | `sql: string`, `maxRows?: number` | Execute a guardrailed, single-statement read-only SELECT query against allowlisted SQLite tables. |
 | `whatsapp_funnel_scatter_gather` | `method: string`, `payload?: object`, `queryParams?: object`, `timeoutMs?: number` | Execute concurrent scatter-gather or hedged race dispatch across multiple external APIs/ERPs/CRMs with automatic circuit breaking and telemetry receipt. |
 | `whatsapp_get_outbound_health` | *(none)* | Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget. |
@@ -708,6 +710,11 @@ The MCP server exposes 248 tools (`whatsapp_funnel_scatter_gather` is registered
 | `whatsapp_get_ai_traffic` | `limit?: number` | Inspect AI traffic radar telemetry and recent detections. |
 | `whatsapp_claim_backfill_status` | *(none)* | Historical claim-gate backfill audit: the run ledger plus a live pending scan (paired / ambiguous / unpaired / already-present counts). Writes nothing. |
 | `whatsapp_backfill_claim_traces` | `dryRun?: boolean`, `confirm?: boolean`, `batchSize?: number`, `cursor?: string` | Run one bounded batch of the historical claim-gate backfill: joins draft-held gate verdicts to sent replies only where pairing is provable (exact replyToId, exact sent-text match, or single-pending order); ambiguous pairs are refused and counted. Dry-run by default; set dryRun false with confirm true to write. Resume with the returned nextCursor. |
+| `whatsapp_list_integration_drafts` | `integrationId?: string`, `includeSuperseded?: boolean`, `offset?: number` | List imported integration manifest drafts newest first, with revision, manifest digest, blocked flag and risk counts; nothing is approved or activated (#221). |
+| `whatsapp_get_integration_draft` | `draftId: string` | Read one imported integration manifest draft: the parsed manifest, its digests, the static risk review, the latest sandbox verification (#222) and its approval state (#223). Read-only. |
+| `whatsapp_list_published_integration_tools` | *(none)* | List the tools of every active, unrevoked integration revision, with effect and approved manifest digest. Read-only (#223). |
+| `whatsapp_list_accounts` | `includeDeleted?: boolean` | List registered account instances (opaque id, transport, number served, own directories, status) and the account this process runs as; enabled false without a registry. Read-only (#217). |
+| `whatsapp_resolve_account` | `selector?: string` | Resolve an account id or alias, or the default; returns account_selection_required with the candidates instead of guessing. Read-only (#218). |
 
 Graph history recorded before the version-history migration cannot be reconstructed reliably. The migration establishes a baseline at upgrade time; knowledge-cutoff queries before that baseline omit those legacy rows. The HTTP memory-graph endpoint also accepts the optional `asOf` and `knownAt` cutoffs. The legacy PostgreSQL importer does not yet support these durable graph tables and refuses databases containing them rather than silently dropping history.
 

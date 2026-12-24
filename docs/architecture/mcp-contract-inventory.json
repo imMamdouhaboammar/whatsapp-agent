@@ -7,8 +7,8 @@
       "transport": null,
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154601,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -73,6 +73,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -89,6 +90,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -134,6 +136,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -151,9 +154,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -196,6 +201,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -265,8 +271,8 @@
       "transport": null,
       "authorization": "read-filter",
       "configuredOptionalServices": [],
-      "count": 114,
-      "toolListJsonBytes": 59213,
+      "count": 120,
+      "toolListJsonBytes": 62595,
       "names": [
         "whatsapp_audit_key_transparency",
         "whatsapp_catalog_sync_health",
@@ -287,6 +293,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -303,6 +310,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -332,6 +340,7 @@
         "whatsapp_group_join_requests",
         "whatsapp_group_metadata",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -349,9 +358,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -370,6 +381,7 @@
         "whatsapp_preview_broadcast_audience",
         "whatsapp_query_sql_readonly",
         "whatsapp_render_quick_reply",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_retrieve_brand_knowledge",
         "whatsapp_search_chat_memory",
@@ -411,8 +423,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 248,
-      "toolListJsonBytes": 155405,
+      "count": 254,
+      "toolListJsonBytes": 158787,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -478,6 +490,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -494,6 +507,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -539,6 +553,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -556,9 +571,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -601,6 +618,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -672,8 +690,8 @@
       "configuredOptionalServices": [
         "funnelEngine"
       ],
-      "count": 248,
-      "toolListJsonBytes": 155405,
+      "count": 254,
+      "toolListJsonBytes": 158787,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -739,6 +757,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -755,6 +774,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -800,6 +820,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -817,9 +838,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -862,6 +885,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -931,8 +955,8 @@
       "transport": "baileys",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154601,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -997,6 +1021,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -1013,6 +1038,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -1058,6 +1084,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -1075,9 +1102,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -1120,6 +1149,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -1189,8 +1219,8 @@
       "transport": "meta-cloud",
       "authorization": "full-list",
       "configuredOptionalServices": [],
-      "count": 247,
-      "toolListJsonBytes": 154601,
+      "count": 253,
+      "toolListJsonBytes": 157983,
       "names": [
         "whatsapp_acknowledge_webhook_alert",
         "whatsapp_add_brand_source",
@@ -1255,6 +1285,7 @@
         "whatsapp_get_booking_payments",
         "whatsapp_get_brand_quality",
         "whatsapp_get_broadcast",
+        "whatsapp_get_budget_state",
         "whatsapp_get_ceo_settings",
         "whatsapp_get_chat_folds",
         "whatsapp_get_chat_history_coverage",
@@ -1271,6 +1302,7 @@
         "whatsapp_get_flywheel_gaps",
         "whatsapp_get_flywheel_routes",
         "whatsapp_get_grounding_trace",
+        "whatsapp_get_integration_draft",
         "whatsapp_get_last_interaction",
         "whatsapp_get_learning_state",
         "whatsapp_get_memory_graph",
@@ -1316,6 +1348,7 @@
         "whatsapp_inbound_job_requeue",
         "whatsapp_join_waitlist",
         "whatsapp_label_sync_status",
+        "whatsapp_list_accounts",
         "whatsapp_list_agenda_consent_aliases",
         "whatsapp_list_agent_tools",
         "whatsapp_list_api_keys",
@@ -1333,9 +1366,11 @@
         "whatsapp_list_drafts",
         "whatsapp_list_external_mcp",
         "whatsapp_list_funnel_methods",
+        "whatsapp_list_integration_drafts",
         "whatsapp_list_meta_templates",
         "whatsapp_list_public_booking_pages",
         "whatsapp_list_public_waitlist",
+        "whatsapp_list_published_integration_tools",
         "whatsapp_list_quick_replies",
         "whatsapp_list_reminder_deliveries",
         "whatsapp_list_reminder_optouts",
@@ -1378,6 +1413,7 @@
         "whatsapp_reschedule_appointment",
         "whatsapp_reset_funnel_circuit_breaker",
         "whatsapp_reset_workspace",
+        "whatsapp_resolve_account",
         "whatsapp_resolve_contact",
         "whatsapp_resume_outbound",
         "whatsapp_resume_webhook",
@@ -1446,7 +1482,7 @@
     {
       "name": "whatsapp_acknowledge_webhook_alert",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -1708,7 +1744,7 @@
     {
       "name": "whatsapp_approve_draft",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "capabilities",
           "ceoSettings",
@@ -1755,7 +1791,7 @@
     {
       "name": "whatsapp_assign_conversation",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -1799,7 +1835,7 @@
     {
       "name": "whatsapp_audit_key_transparency",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [],
         "explicitlyRequiredServices": []
       },
@@ -2188,7 +2224,7 @@
     {
       "name": "whatsapp_chatwoot_redrive_dead",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -2219,7 +2255,7 @@
     {
       "name": "whatsapp_chatwoot_status",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -2251,7 +2287,7 @@
     {
       "name": "whatsapp_check_reply_window",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -2292,7 +2328,7 @@
     {
       "name": "whatsapp_check_temporal_freshness",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [],
         "explicitlyRequiredServices": []
       },
@@ -2531,7 +2567,7 @@
     {
       "name": "whatsapp_close_poll",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "memoryStore",
           "sse",
@@ -2611,7 +2647,7 @@
     {
       "name": "whatsapp_compress_context_now",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "moderatorAgent"
         ],
@@ -2651,7 +2687,7 @@
     {
       "name": "whatsapp_configure_public_booking_page",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -2766,6 +2802,8 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "accountId",
+          "accountRegistry",
           "transportMode",
           "whatsappClient"
         ],
@@ -2805,7 +2843,7 @@
     {
       "name": "whatsapp_consolidate_memory",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3031,7 +3069,7 @@
     {
       "name": "whatsapp_create_api_key",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3267,7 +3305,7 @@
     {
       "name": "whatsapp_create_quick_reply",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3363,7 +3401,7 @@
     {
       "name": "whatsapp_create_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3486,7 +3524,7 @@
     {
       "name": "whatsapp_decompress_fold",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3556,7 +3594,7 @@
     {
       "name": "whatsapp_delete_api_key",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3893,7 +3931,7 @@
     {
       "name": "whatsapp_delete_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -3977,6 +4015,8 @@
       "source": {
         "path": "src/mcp/tools/settings.ts",
         "directContextReferences": [
+          "accountId",
+          "accountRegistry",
           "transportMode",
           "whatsappClient"
         ],
@@ -4307,12 +4347,9 @@
     {
       "name": "whatsapp_funnel_scatter_gather",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
-          "funnelEngine",
-          "memoryStore",
-          "runtimeAttached",
-          "sse"
+          "funnelEngine"
         ],
         "explicitlyRequiredServices": []
       },
@@ -4359,7 +4396,7 @@
     {
       "name": "whatsapp_get_agenda_message_settings",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -4432,7 +4469,7 @@
     {
       "name": "whatsapp_get_booking_payments",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -4547,6 +4584,41 @@
       "category": "broadcasts"
     },
     {
+      "name": "whatsapp_get_budget_state",
+      "source": {
+        "path": "src/mcp/server-admin-tools.ts",
+        "directContextReferences": [
+          "budgetWorkspaceId",
+          "memoryStore",
+          "usageLedger"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_budget_state",
+        "description": "Where each AI budget stands now (#215): every active workspace, account and agent policy with its window, spend inside that window read from the durable usage ledger, reservations in flight, what remains, its status (ok, warning, exhausted, over_limit_warn_only), when it resets, and its open incidents. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "operations"
+    },
+    {
       "name": "whatsapp_get_ceo_settings",
       "source": {
         "path": "src/mcp/tools/workspace-and-ops.ts",
@@ -4583,7 +4655,7 @@
     {
       "name": "whatsapp_get_chat_folds",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -4805,7 +4877,7 @@
     {
       "name": "whatsapp_get_context_status",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "moderatorAgent"
         ],
@@ -4846,7 +4918,7 @@
     {
       "name": "whatsapp_get_conversation_lifecycle",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -4891,7 +4963,7 @@
     {
       "name": "whatsapp_get_conversation_metrics",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -4924,7 +4996,7 @@
     {
       "name": "whatsapp_get_crm_overview",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -4957,7 +5029,7 @@
     {
       "name": "whatsapp_get_current_time",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [],
         "explicitlyRequiredServices": []
       },
@@ -5187,6 +5259,46 @@
       "category": "learning"
     },
     {
+      "name": "whatsapp_get_integration_draft",
+      "source": {
+        "path": "src/mcp/tools/integrations.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_get_integration_draft",
+        "description": "Read one imported integration manifest draft by id: the parsed manifest, its digests, the static risk review, the latest sandbox verification of that exact manifest (null when none ran), and its approval state: approved, active, inactive or revoked (null when not approved). Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "draftId": {
+              "type": "string",
+              "description": "The draft id from whatsapp_list_integration_drafts"
+            }
+          },
+          "required": [
+            "draftId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
+    },
+    {
       "name": "whatsapp_get_last_interaction",
       "source": {
         "path": "src/mcp/tools/contact-retrieval.ts",
@@ -5263,7 +5375,7 @@
     {
       "name": "whatsapp_get_memory_graph",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -5387,7 +5499,7 @@
     {
       "name": "whatsapp_get_messages",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore",
           "readOnly",
@@ -5466,7 +5578,7 @@
       },
       "schema": {
         "name": "whatsapp_get_operation",
-        "description": "Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt and recent state history. Payload-free: message text and media are never returned.",
+        "description": "Durable handle for one send operation (send intent): state, terminal flag, whether it can still be cancelled, last attempt, recent state history, and a verdict saying why it is held (with the time it resumes) or stopped. Payload-free: message text and media are never returned.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -5499,12 +5611,14 @@
       "name": "whatsapp_get_outbound_health",
       "source": {
         "path": "src/mcp/tools/settings.ts",
-        "directContextReferences": [],
+        "directContextReferences": [
+          "outboundAccount"
+        ],
         "explicitlyRequiredServices": []
       },
       "schema": {
         "name": "whatsapp_get_outbound_health",
-        "description": "Get the number-health read model for the paired Baileys number: outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. Meta numbers are governed by Meta messaging tiers, not this budget.",
+        "description": "Get the number-health read model: on Baileys, outbound budget remaining per minute/hour/day, warm-up day and effective budgets, pause state, last refusal and held-send count. On Meta Cloud the number is governed by Meta messaging tiers, so the view adds metaTier: the tier Meta reports, distinct chats started in 24 hours, and what remains.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -5630,7 +5744,7 @@
     {
       "name": "whatsapp_get_poll_results",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "memoryStore",
           "whatsappClient"
@@ -5752,7 +5866,7 @@
     {
       "name": "whatsapp_get_reminder_channels",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -5993,7 +6107,7 @@
     {
       "name": "whatsapp_get_status",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "historyBackfill",
           "memoryStore",
@@ -6030,8 +6144,9 @@
     {
       "name": "whatsapp_get_usage_summary",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
+          "memoryStore",
           "usageLedger"
         ],
         "explicitlyRequiredServices": []
@@ -6100,7 +6215,7 @@
     {
       "name": "whatsapp_get_webhook_deliveries",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -6967,7 +7082,7 @@
     {
       "name": "whatsapp_inbound_archive_requeue",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7007,7 +7122,7 @@
     {
       "name": "whatsapp_inbound_archive_status",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7044,7 +7159,7 @@
     {
       "name": "whatsapp_inbound_job_requeue",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7186,9 +7301,47 @@
       "category": "integrations"
     },
     {
+      "name": "whatsapp_list_accounts",
+      "source": {
+        "path": "src/mcp/tools/accounts.ts",
+        "directContextReferences": [
+          "accountId",
+          "accountRegistry"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_accounts",
+        "description": "List the registered WhatsApp account instances, newest first: opaque id, label, transport, brand, the JID or phone number id it serves, its own data and session directory, and its status (active, suspended, pending_delete, deleted), plus which account this process runs as. Returns enabled false when no account registry is configured. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "includeDeleted": {
+              "type": "boolean",
+              "description": "Include deleted tombstones (default false)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
+    },
+    {
       "name": "whatsapp_list_agenda_consent_aliases",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -7260,7 +7413,7 @@
     {
       "name": "whatsapp_list_api_keys",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7339,7 +7492,7 @@
     {
       "name": "whatsapp_list_automations",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7613,7 +7766,7 @@
     {
       "name": "whatsapp_list_chats",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -7891,6 +8044,51 @@
       "category": "integrations"
     },
     {
+      "name": "whatsapp_list_integration_drafts",
+      "source": {
+        "path": "src/mcp/tools/integrations.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_integration_drafts",
+        "description": "List imported integration manifest drafts, newest first: id, integration id, name, revision, manifest digest, whether a blocking risk finding keeps it unapprovable, and risk counts. Pass integrationId for every revision of one integration. Read-only; nothing is approved or activated.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "integrationId": {
+              "type": "string",
+              "description": "Only this integration, every revision"
+            },
+            "includeSuperseded": {
+              "type": "boolean",
+              "description": "Include superseded revisions (default false)"
+            },
+            "offset": {
+              "type": "number",
+              "description": "Page offset (default 0, 20 per page)"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
+    },
+    {
       "name": "whatsapp_list_meta_templates",
       "source": {
         "path": "src/mcp/tools/broadcasts.ts",
@@ -7926,7 +8124,7 @@
     {
       "name": "whatsapp_list_public_booking_pages",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -7960,7 +8158,7 @@
     {
       "name": "whatsapp_list_public_waitlist",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -7992,9 +8190,41 @@
       "category": "agenda"
     },
     {
+      "name": "whatsapp_list_published_integration_tools",
+      "source": {
+        "path": "src/mcp/tools/integrations.ts",
+        "directContextReferences": [
+          "memoryStore"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_list_published_integration_tools",
+        "description": "List the integration tools that may run now: each tool of every active, unrevoked integration revision, with its effect and the manifest digest it was approved under. Read-only; approving, activating and revoking stay owner dashboard actions.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "integrations"
+    },
+    {
       "name": "whatsapp_list_quick_replies",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8027,7 +8257,7 @@
     {
       "name": "whatsapp_list_reminder_deliveries",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8066,7 +8296,7 @@
     {
       "name": "whatsapp_list_reminder_optouts",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8193,7 +8423,7 @@
     {
       "name": "whatsapp_list_shareable_sources",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "moderatorAgent"
         ],
@@ -8226,7 +8456,7 @@
     {
       "name": "whatsapp_list_tags",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8312,7 +8542,7 @@
     {
       "name": "whatsapp_list_webhook_alerts",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8344,7 +8574,7 @@
     {
       "name": "whatsapp_list_webhooks",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8376,7 +8606,7 @@
     {
       "name": "whatsapp_live_location_start",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -8451,7 +8681,7 @@
     {
       "name": "whatsapp_live_location_stop",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -8491,7 +8721,7 @@
     {
       "name": "whatsapp_live_location_update",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -8554,7 +8784,7 @@
     {
       "name": "whatsapp_manage_booking_payment",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -8604,7 +8834,7 @@
     {
       "name": "whatsapp_manage_contact_tags",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8660,7 +8890,7 @@
     {
       "name": "whatsapp_manage_memory",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -8719,7 +8949,7 @@
     {
       "name": "whatsapp_manage_reminder_suppression",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -9275,7 +9505,7 @@
     {
       "name": "whatsapp_query_sql_readonly",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -9489,7 +9719,7 @@
     {
       "name": "whatsapp_redrive_webhook_delivery",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -9570,7 +9800,7 @@
     {
       "name": "whatsapp_remove_public_booking_page",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -9611,7 +9841,7 @@
     {
       "name": "whatsapp_remove_public_waitlist_entry",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -9933,6 +10163,43 @@
       "category": "operations"
     },
     {
+      "name": "whatsapp_resolve_account",
+      "source": {
+        "path": "src/mcp/tools/accounts.ts",
+        "directContextReferences": [
+          "accountRegistry"
+        ],
+        "explicitlyRequiredServices": []
+      },
+      "schema": {
+        "name": "whatsapp_resolve_account",
+        "description": "Resolve an account by its opaque id or alias, or the default account when no selector is given. Returns the account, or outcome account_selection_required with a reason (no_default, unknown_selector, alias_retired, no_accounts) and the candidate accounts to pick from; it never guesses. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "selector": {
+              "type": "string",
+              "description": "An account id (acct_...) or alias; omit for the default account"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "observedModes": [
+        "standalone-managed",
+        "standalone-none",
+        "full-baileys",
+        "full-meta-cloud",
+        "core-minimal-baileys",
+        "core-minimal-meta-cloud"
+      ],
+      "effectHint": "read-filter-admitted",
+      "resultContract": "undeclared-tool-specific-output",
+      "category": "connection"
+    },
+    {
       "name": "whatsapp_resolve_contact",
       "source": {
         "path": "src/mcp/tools/contact-retrieval.ts",
@@ -10009,7 +10276,7 @@
     {
       "name": "whatsapp_resume_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -10182,7 +10449,7 @@
     {
       "name": "whatsapp_revoke_agenda_consent_alias",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -10362,7 +10629,7 @@
     {
       "name": "whatsapp_search_chat_memory",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -10425,7 +10692,7 @@
     {
       "name": "whatsapp_search_enterprise_memory",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-read-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -10663,7 +10930,7 @@
     {
       "name": "whatsapp_send_contact",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -10824,7 +11091,7 @@
     {
       "name": "whatsapp_send_interactive",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -10955,7 +11222,7 @@
     {
       "name": "whatsapp_send_location",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -11021,7 +11288,7 @@
     {
       "name": "whatsapp_send_message",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "runtimeAttached",
           "whatsappClient"
@@ -11075,7 +11342,7 @@
     {
       "name": "whatsapp_send_poll",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -11149,7 +11416,7 @@
     {
       "name": "whatsapp_send_reaction",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-send-tools.ts",
         "directContextReferences": [
           "whatsappClient"
         ],
@@ -11203,7 +11470,7 @@
     {
       "name": "whatsapp_send_shareable_contact",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "moderatorAgent",
           "whatsappClient"
@@ -11257,7 +11524,7 @@
     {
       "name": "whatsapp_send_shareable_location",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-share-tools.ts",
         "directContextReferences": [
           "moderatorAgent",
           "whatsappClient"
@@ -11369,7 +11636,7 @@
     {
       "name": "whatsapp_set_agenda_message_settings",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11432,7 +11699,7 @@
     {
       "name": "whatsapp_set_booking_payments",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11482,7 +11749,7 @@
     {
       "name": "whatsapp_set_chat_mode",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore",
           "moderatorAgent"
@@ -11533,7 +11800,7 @@
     {
       "name": "whatsapp_set_chat_style",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -11585,7 +11852,7 @@
     {
       "name": "whatsapp_set_conversation_status",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-ops-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -11694,7 +11961,7 @@
     {
       "name": "whatsapp_set_public_waitlist_urgency",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -11740,7 +12007,7 @@
     {
       "name": "whatsapp_set_reminder_channels",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -12502,7 +12769,7 @@
     {
       "name": "whatsapp_test_reminder_channel",
       "source": {
-        "path": "src/mcp/tools/agenda.ts",
+        "path": "src/mcp/tools/agenda-settings-tools.ts",
         "directContextReferences": [
           "ownerAgenda"
         ],
@@ -12548,7 +12815,7 @@
     {
       "name": "whatsapp_test_webhook",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -12700,7 +12967,7 @@
     {
       "name": "whatsapp_toggle_automation",
       "source": {
-        "path": "src/mcp/server.ts",
+        "path": "src/mcp/server-admin-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -13229,7 +13496,7 @@
     {
       "name": "whatsapp_update_webhook_events",
       "source": {
-        "path": "src/mcp/tools/crm-extended.ts",
+        "path": "src/mcp/tools/crm-webhook-tools.ts",
         "directContextReferences": [
           "memoryStore"
         ],
@@ -13504,6 +13771,7 @@
       "whatsapp_get_booking_payments",
       "whatsapp_get_brand_quality",
       "whatsapp_get_broadcast",
+      "whatsapp_get_budget_state",
       "whatsapp_get_ceo_settings",
       "whatsapp_get_chat_folds",
       "whatsapp_get_chat_history_coverage",
@@ -13520,6 +13788,7 @@
       "whatsapp_get_flywheel_gaps",
       "whatsapp_get_flywheel_routes",
       "whatsapp_get_grounding_trace",
+      "whatsapp_get_integration_draft",
       "whatsapp_get_last_interaction",
       "whatsapp_get_learning_state",
       "whatsapp_get_memory_graph",
@@ -13565,6 +13834,7 @@
       "whatsapp_inbound_job_requeue",
       "whatsapp_join_waitlist",
       "whatsapp_label_sync_status",
+      "whatsapp_list_accounts",
       "whatsapp_list_agenda_consent_aliases",
       "whatsapp_list_agent_tools",
       "whatsapp_list_api_keys",
@@ -13582,9 +13852,11 @@
       "whatsapp_list_drafts",
       "whatsapp_list_external_mcp",
       "whatsapp_list_funnel_methods",
+      "whatsapp_list_integration_drafts",
       "whatsapp_list_meta_templates",
       "whatsapp_list_public_booking_pages",
       "whatsapp_list_public_waitlist",
+      "whatsapp_list_published_integration_tools",
       "whatsapp_list_quick_replies",
       "whatsapp_list_reminder_deliveries",
       "whatsapp_list_reminder_optouts",
@@ -13627,6 +13899,7 @@
       "whatsapp_reschedule_appointment",
       "whatsapp_reset_funnel_circuit_breaker",
       "whatsapp_reset_workspace",
+      "whatsapp_resolve_account",
       "whatsapp_resolve_contact",
       "whatsapp_resume_outbound",
       "whatsapp_resume_webhook",

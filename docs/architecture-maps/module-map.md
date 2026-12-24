@@ -78,10 +78,10 @@ flowchart TD
 ### 3. `src/crm/` — Customer Relationship Management
 - **Responsibility**: Manages customer lifecycle pipelines, contact tags, deals, API keys, and triggers inbound keyword/lifecycle automations.
 - **Public Entry Points**:
-  - `src/crm/crm-store.ts:93` (`CrmStore`)
+  - `src/crm/crm-store.ts:44` (`CrmStore`)
   - `src/crm/inbound-automations.ts:22` (`runInboundAutomations`)
   - `src/crm/automation-engine.ts:10` (`CrmAutomationEngine`)
-  - `src/crm/crm-routes.ts:15` (`registerCrmRoutes`)
+  - `src/crm/crm-routes.ts:40` (`registerCrmRoutes`)
 - **Internal Dependencies**: `src/domain`, `src/server`
 - **Internal Dependents**: `src/agent`, `src/domain`, `src/index.ts`, `src/server`
 
@@ -160,7 +160,7 @@ flowchart TD
 - **Public Entry Points**:
   - `src/sales/sales-agent.ts:122` (`SalesAgent`)
   - `src/sales/catalog-store.ts:76` (`SalesCatalogStore`)
-  - `src/sales/pipeline-store.ts:30` (`SalesPipelineStore`)
+  - `src/sales/pipeline-store.ts:59` (`SalesPipelineStore`)
   - `src/sales/predictive-scorer.ts:25` (`PredictiveScorer`)
 - **Internal Dependencies**: `src/domain`, `src/mcp`, `src/agent`, `src/persistence`
 - **Internal Dependents**: `src/agent`, `src/domain`, `src/server`
@@ -187,7 +187,7 @@ flowchart TD
 - **Responsibility**: Manages raw Baileys WebSocket connection (`@whiskeysockets/baileys`) and Meta Cloud Graph API adapter with media upload/download and reconnection jitter.
 - **Public Entry Points**:
   - `src/transport/whatsapp-socket.ts:167` (`WhatsAppSocketClient`)
-  - `src/transport/meta-cloud-api.ts:264` (`MetaCloudApi`)
+  - `src/transport/meta-cloud-api.ts:56` (`MetaCloudApi`)
   - `src/transport/capabilities.ts:15` (`resolveTransportCapabilities`)
 - **Internal Dependencies**: `src/domain`, `src/agent`, `src/ai`, `src/observability`
 - **Internal Dependents**: `src/server`, `src/index.ts`

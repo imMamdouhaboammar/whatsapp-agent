@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
-import { OwnerAgenda, registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda';
-import { PublicBooking, registerPublicBookingRoutes } from '../src/agenda/public-booking';
+import { OwnerAgenda } from '../src/agenda/owner-agenda';
+import { registerOwnerAgendaRoutes } from '../src/agenda/owner-agenda-routes';
+import { PublicBooking } from '../src/agenda/public-booking';
+import { registerPublicBookingRoutes } from '../src/agenda/public-booking-routes';
 import { AGENDA_BINDING, AGENDA_SCHEDULE, FakeCalendar, fakeCalendarFactory } from './helpers/agenda-fakes';
 
 // #461 remainder: public booking page. Monday 2026-12-21 08:00 UTC; the

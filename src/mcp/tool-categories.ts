@@ -59,7 +59,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   connection: [
     'whatsapp_connect_whatsapp', 'whatsapp_disconnect_whatsapp', 'whatsapp_get_outbound_health',
     'whatsapp_get_pairing', 'whatsapp_get_runtime_capabilities', 'whatsapp_get_status',
-    'whatsapp_pause_outbound', 'whatsapp_resume_outbound',
+    'whatsapp_list_accounts', 'whatsapp_pause_outbound', 'whatsapp_resolve_account', 'whatsapp_resume_outbound',
   ],
   contacts: [
     'whatsapp_get_contact_chats', 'whatsapp_get_contact_dossier', 'whatsapp_get_contact_verification',
@@ -84,8 +84,9 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   integrations: [
     'whatsapp_acknowledge_webhook_alert', 'whatsapp_call_external_mcp_tool', 'whatsapp_chatwoot_redrive_dead',
     'whatsapp_chatwoot_status', 'whatsapp_connect_google_sheets', 'whatsapp_create_webhook',
-    'whatsapp_delete_webhook', 'whatsapp_funnel_scatter_gather', 'whatsapp_get_webhook_deliveries',
-    'whatsapp_label_sync_status', 'whatsapp_list_external_mcp', 'whatsapp_list_funnel_methods',
+    'whatsapp_delete_webhook', 'whatsapp_funnel_scatter_gather', 'whatsapp_get_integration_draft',
+    'whatsapp_get_webhook_deliveries', 'whatsapp_label_sync_status', 'whatsapp_list_external_mcp',
+    'whatsapp_list_funnel_methods', 'whatsapp_list_integration_drafts', 'whatsapp_list_published_integration_tools',
     'whatsapp_list_webhook_alerts', 'whatsapp_list_webhooks', 'whatsapp_reconcile_labels',
     'whatsapp_redrive_webhook_delivery', 'whatsapp_reset_funnel_circuit_breaker', 'whatsapp_resume_webhook',
     'whatsapp_test_webhook', 'whatsapp_update_webhook_events',
@@ -124,7 +125,7 @@ export const MCP_TOOL_CATEGORIES: Readonly<Record<McpToolCategory, readonly stri
   operations: [
     'whatsapp_audit_key_transparency', 'whatsapp_cancel_operation', 'whatsapp_check_temporal_freshness',
     'whatsapp_clean_workspace', 'whatsapp_create_api_key', 'whatsapp_delete_api_key',
-    'whatsapp_get_ai_traffic', 'whatsapp_get_current_time', 'whatsapp_get_operation',
+    'whatsapp_get_ai_traffic', 'whatsapp_get_budget_state', 'whatsapp_get_current_time', 'whatsapp_get_operation',
     'whatsapp_get_usage_summary', 'whatsapp_get_workspace_stats', 'whatsapp_inbound_archive_requeue',
     'whatsapp_inbound_archive_status', 'whatsapp_inbound_job_requeue', 'whatsapp_list_api_keys',
     'whatsapp_query_sql_readonly', 'whatsapp_reset_workspace',
