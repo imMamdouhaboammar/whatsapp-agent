@@ -19,6 +19,7 @@ import {
 import type { WhatsAppVerificationService } from '../domain/whatsapp-verification';
 import { releasePairingLease, takePairingLease } from '../accounts/pairing-gate';
 import { describeErrorDetail, logEvent } from '../observability/safe-log';
+import { resolveFlowsAvailability } from './meta-flow-routes';
 
 /** What the status and connection routes read from createApiServer. */
 export interface ConnectionStatusRoutesContext {
@@ -30,6 +31,9 @@ export interface ConnectionStatusRoutesContext {
   interactiveDelivery: () => SendIntentService | undefined;
   /** The service when native polls can be sent, otherwise undefined. */
   pollDelivery: () => SendIntentService | undefined;
+  /** The service when Meta WhatsApp Flows can be sent, otherwise undefined. */
+  flowDelivery?: () => SendIntentService | undefined;
+  flowsEnabled?: () => boolean;
   isVerifiedDashboardOwner: DashboardAuth;
   metaHealthPayload: RuntimeHealthReaders['metaHealthPayload'];
   metaTierInput: RuntimeHealthReaders['metaTierInput'];
@@ -41,7 +45,7 @@ type RuntimeHealthReaders = ReturnType<typeof registerRuntimeHealthRoutes>;
 
 /** Registers the outbound health, status, capability and connect routes; returns the account reader the MCP routes share. */
 export function registerConnectionStatusRoutes(app: Hono, deps: ApiDependencies, context: ConnectionStatusRoutesContext) {
-  const { currentDelivery, getDelivery, interactiveDelivery, isVerifiedDashboardOwner, metaHealthPayload, metaTierInput, pollDelivery, transportHealthFacts, verification } = context;
+  const { currentDelivery, getDelivery, interactiveDelivery, isVerifiedDashboardOwner, metaHealthPayload, metaTierInput, pollDelivery, flowDelivery, flowsEnabled, transportHealthFacts, verification } = context;
   // Status & Connection
   // #257: number-health read model + operator pause/resume. The live gate
   // on the send service is authoritative; the fallback gate reads the same
@@ -151,15 +155,23 @@ export function registerConnectionStatusRoutes(app: Hono, deps: ApiDependencies,
     const locationContactEnabled = isVerifiedDashboardOwner(c) && currentDelivery()?.locationContactAvailable === true;
     const liveLocationCapability = 'owner:live-location-send';
     const liveLocationEnabled = isVerifiedDashboardOwner(c) && deps.liveShares?.available === true;
+    const flowCapability = 'owner:flow-send';
+    const flowAvailability = resolveFlowsAvailability({
+      transportMode: deps.transportMode,
+      enabled: flowsEnabled?.() ?? false,
+      hasDelivery: flowDelivery?.() !== undefined,
+    });
+    const flowEnabled = isVerifiedDashboardOwner(c) && flowAvailability.available;
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       profile: deps.runtimeProfile ?? 'FULL',
       capabilities: [
-        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability && row.capability !== locationContactCapability && row.capability !== liveLocationCapability),
+        ...(deps.capabilityMatrix ?? []).filter((row) => row.capability !== capability && row.capability !== pollCapability && row.capability !== locationContactCapability && row.capability !== liveLocationCapability && row.capability !== flowCapability),
         { capability, enabled, reason: enabled ? 'configured owner delivery' : 'requires verified owner and configured Meta delivery' },
         { capability: pollCapability, enabled: pollEnabled, reason: pollEnabled ? 'configured owner delivery' : 'requires verified owner and the Baileys transport (Meta Cloud has no poll message type)' },
         { capability: locationContactCapability, enabled: locationContactEnabled, reason: locationContactEnabled ? 'configured owner delivery' : 'requires verified owner and a configured location/contact transport' },
-        { capability: liveLocationCapability, enabled: liveLocationEnabled, reason: liveLocationEnabled ? 'configured owner delivery' : 'requires verified owner and a Baileys live-location transport' }
+        { capability: liveLocationCapability, enabled: liveLocationEnabled, reason: liveLocationEnabled ? 'configured owner delivery' : 'requires verified owner and a Baileys live-location transport' },
+        { capability: flowCapability, enabled: flowEnabled, reason: flowEnabled ? 'configured owner delivery' : (flowAvailability.unavailableReason ?? 'requires verified owner') }
       ]
     });
   });

@@ -25,6 +25,7 @@ import { registerConnectionStatusRoutes } from './connection-status-routes';
 import { registerLiveRoutes } from './live-routes';
 import { registerOwnerSendRoutes } from './owner-send-routes';
 import { registerRichSendRoutes } from './rich-send-routes';
+import { isMetaFlowsEnabled, registerMetaFlowRoutes } from './meta-flow-routes';
 import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
@@ -181,6 +182,9 @@ export function createApiServer(deps: ApiDependencies): Hono {
   let delivery = deps.sendIntents;
   const interactiveDelivery = () =>
     deps.transportMode === 'meta-cloud' && delivery?.interactiveAvailable ? delivery : undefined;
+  const flowsEnabled = deps.flowsEnabled ?? (() => isMetaFlowsEnabled(process.env));
+  const flowDelivery = () =>
+    deps.transportMode === 'meta-cloud' && flowsEnabled() && delivery?.flowAvailable ? delivery : undefined;
   const getDelivery = () => delivery ??= new SendIntentService({
     memoryStore: deps.memoryStore,
     diagnostics: deps.diagnostics,
@@ -456,7 +460,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
 
   // #257: number health, status and connection (#270: own module).
   const { outboundAccount } = registerConnectionStatusRoutes(app, deps, {
-    currentDelivery: () => delivery, getDelivery, interactiveDelivery, pollDelivery, isVerifiedDashboardOwner,
+    currentDelivery: () => delivery, getDelivery, interactiveDelivery, pollDelivery, flowDelivery, flowsEnabled, isVerifiedDashboardOwner,
     metaHealthPayload, metaTierInput, transportHealthFacts, verification,
   });
 
@@ -478,6 +482,11 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerRichSendRoutes(app, deps, {
     isVerifiedDashboardOwner, idempotency, ownerScope, getDelivery, currentDelivery: () => delivery,
     interactiveDelivery, pollDelivery, supersedeHeldDraftsAfterHumanSend,
+  });
+
+  registerMetaFlowRoutes(app, deps, {
+    isVerifiedDashboardOwner, idempotency, ownerScope, flowDelivery, flowsEnabled,
+    metaClient: deps.metaClient, supersedeHeldDraftsAfterHumanSend,
   });
 
   registerPollLiveRoutes(app, deps, { isVerifiedDashboardOwner, idempotency, ownerScope, supersedeHeldDraftsAfterHumanSend });
