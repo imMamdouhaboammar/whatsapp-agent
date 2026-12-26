@@ -3,6 +3,7 @@ import { MessageCircle, Search, Users } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import { api, ApiError } from '../api/client';
 import { MessageSearchPanel } from './MessageSearchPanel';
+import { AssignmentQueuePanel } from './AssignmentQueuePanel';
 import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
@@ -18,7 +19,7 @@ type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
 export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingDraftChatIds, onSelectChat }: ChatListProps) {
   const { tr } = useLocale();
   // #578: the inbox column hosts both the chat list and global message search.
-  const [mode, setMode] = useState<'chats' | 'messages'>('chats');
+  const [mode, setMode] = useState<'chats' | 'messages' | 'queue'>('chats');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   // #501 slice 2: create-group form state.
@@ -160,9 +161,19 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           >
             {tr('بحث الرسائل', 'Message search')}
           </button>
+          <button
+            type="button"
+            className={'wa-filter ' + (mode === 'queue' ? 'is-active' : '')}
+            aria-pressed={mode === 'queue'}
+            onClick={() => setMode('queue')}
+          >
+            {tr('الطابور', 'Queue')}
+          </button>
         </fieldset>
         {mode === 'messages' ? (
           <MessageSearchPanel chats={chats} onSelectChat={onSelectChat} />
+        ) : mode === 'queue' ? (
+          <AssignmentQueuePanel onClaimed={(chatId) => { setMode('chats'); onSelectChat(chatId); }} />
         ) : (
           <>
         <label className="wa-search">
