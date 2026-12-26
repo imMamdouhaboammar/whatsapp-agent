@@ -351,6 +351,10 @@ export class MemoryStore extends MemoryStoreCore {
     return this.sqlite.getMetaTemplateStore();
   }
 
+  getMetaAnalyticsCache() {
+    return this.sqlite.getMetaAnalyticsCache();
+  }
+
   getCrmStore() {
     return this.sqlite.getCrmStore();
   }
