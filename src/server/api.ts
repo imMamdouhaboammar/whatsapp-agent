@@ -29,6 +29,7 @@ import { registerRuntimeHealthRoutes } from './runtime-health-routes';
 import { registerMediaRetrievalRoutes } from './media-retrieval-routes';
 import { registerDiagnosticsRoutes } from './diagnostics-routes';
 import { registerCallLogRoutes } from './call-log-routes';
+import { registerSettingsRegistryRoutes } from './settings-registry-routes';
 import { registerWorkspaceRoutes } from './workspace-routes';
 import { registerStickerStudioRoutes } from './sticker-studio-routes';
 import { registerMessageRoutes } from './message-routes';
@@ -506,6 +507,7 @@ export function createApiServer(deps: ApiDependencies): Hono {
   registerLearningRoutes(app, deps);
 
   registerPersonaRoutes(app, deps, isVerifiedDashboardOwner);
+  registerSettingsRegistryRoutes(app, deps, (c) => !dashboardToken.trim() || isVerifiedDashboardOwner(c));
 
   registerContactRoutes(app, deps, { idempotency, ownerScope });
 

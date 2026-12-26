@@ -26,6 +26,7 @@ import { CrmStore } from '../crm/crm-store';
 import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
 import { CallLogStore } from './call-log-store';
+import { SettingsRegistryStore } from './settings-registry-store';
 import { GroupStore } from './group-store';
 import { migrateMemoryCore } from './db-schema';
 import { DraftOutcomeStore } from './draft-outcomes';
@@ -104,6 +105,7 @@ export abstract class SqliteStoreCore {
   protected budgetPolicyStore: BudgetPolicyStore;
   protected idempotencyReceipts: IdempotencyReceiptStore;
   protected callLogStore: CallLogStore;
+  protected settingsRegistryStore: SettingsRegistryStore;
   protected groupStore: GroupStore;
   protected draftOutcomeStore: DraftOutcomeStore;
   protected brandId: string;
@@ -163,6 +165,7 @@ export abstract class SqliteStoreCore {
       this.budgetPolicyStore = new BudgetPolicyStore({ db: this.db });
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
+      this.settingsRegistryStore = new SettingsRegistryStore(this.db);
       this.groupStore = new GroupStore(this.db);
       this.draftOutcomeStore = new DraftOutcomeStore(this.db);
       this.brandId = options.brandId ?? 'default';

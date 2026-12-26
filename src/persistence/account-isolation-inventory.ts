@@ -399,7 +399,7 @@ export const ACCOUNT_ISOLATION_INVENTORY: readonly AccountIsolationScope[] = [
     id: 'auxiliary-stores',
     category: 'store',
     ownerPaths: [
-      'src/domain/assistant-settings-store.ts', 'src/domain/call-log-store.ts', 'src/domain/experience-ledger.ts',
+      'src/domain/assistant-settings-store.ts', 'src/domain/settings-registry-store.ts', 'src/domain/call-log-store.ts', 'src/domain/experience-ledger.ts',
       'src/domain/rsi-ledger.ts', 'src/domain/fable-patch-store.ts', 'src/domain/idempotency-receipts.ts',
       'src/domain/webhook-archive.ts', 'src/domain/meta-template-lifecycle.ts', 'src/prompts/prompt-versions.ts',
       'src/agent/quality-loop.ts', 'src/agent/task-switch-engine.ts', 'src/agent/tools.ts',

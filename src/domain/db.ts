@@ -30,6 +30,7 @@ import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
 import type { CallLogStore } from './call-log-store';
+import type { SettingsRegistryStore } from './settings-registry-store';
 import type { GroupStore } from './group-store';
 import type { WhatsAppVerificationStore } from './whatsapp-verification-store';
 import type { PollStore } from './poll-store';
@@ -225,6 +226,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
   /** #500: durable inbound call log. */
   getCallLogStore(): CallLogStore {
     return this.callLogStore;
+  }
+
+  /** #928: layered typed runtime settings registry store. */
+  getSettingsRegistryStore(): SettingsRegistryStore {
+    return this.settingsRegistryStore;
   }
 
   /** #501: durable group metadata + invite lifecycle store. */

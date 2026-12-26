@@ -309,7 +309,11 @@ export const SQLITE_TABLES: readonly TableSpec[] = [
     ['scope_id','integration_id','tool_name']),
   table('main', 'integration_audit',
     ['id','scope_id','integration_id','draft_id','action','actor','manifest_digest','detail','at'],
-    ['id'])
+    ['id']),
+  // #928: layered typed runtime settings registry.
+  table('main', 'runtime_settings',
+    ['key','layer','value_json','locked','updated_at','updated_by'],
+    ['key','layer'])
 ];
 
 export const AGENDA_TABLES = new Set([
@@ -336,6 +340,10 @@ export const INTEGRATION_VERIFICATION_TABLES = new Set([
 // #223: lifecycle tables arrived with the integrations.lifecycle store.
 export const INTEGRATION_LIFECYCLE_TABLES = new Set([
   'integration_revisions', 'integration_published_tools', 'integration_audit',
+]);
+// #928: runtime settings arrived with the domain.settings_registry store.
+export const RUNTIME_SETTINGS_TABLES = new Set([
+  'runtime_settings',
 ]);
 // #461 remainder: message-delivery tables arrived with the template
 // fallback (agenda.message_delivery), so an older source without them is

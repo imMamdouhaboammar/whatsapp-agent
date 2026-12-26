@@ -321,6 +321,7 @@ export const CONTACT_DATA_INVENTORY: Readonly<Record<string, TableEntry>> = {
   fast_decision_observations: none('Jev fast-decision verdicts, timing and cost only; no message text or chat id (#456)'),
   fast_decision_task_states: none('Jev fast-decision lifecycle states set by the owner (#456)'),
   schema_migrations: none('schema versions'),
+  runtime_settings: none('runtime owner settings registry (#928); no contact identifiers or messages'),
   transport_health: none('transport liveness timestamps and watchdog alert state, with no chat id'),
   transport_recycle_attempts: none('watchdog socket-recycle timestamps, with no chat id'),
   // agent-followups.sqlite

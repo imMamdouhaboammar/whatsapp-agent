@@ -17,6 +17,7 @@ import {
   PUBLIC_BOOKING_TABLES,
   PUBLIC_WAITLIST_TABLES,
   REMINDER_TABLES,
+  RUNTIME_SETTINGS_TABLES,
   SQLITE_TABLES,
   type TableSpec,
   quoted,
@@ -58,6 +59,7 @@ import {
   isPreReminderSource,
   isPreRuleTraceSource,
   isPreRuleWindowsSource,
+  isPreRuntimeSettingsSource,
   isPreStatusSource,
   isPreVerificationSource,
   sourceColumns,
@@ -161,7 +163,8 @@ const NUMERIC_COLUMNS: Record<string, readonly string[]> = {
   chatwoot_media_stage: ['byte_size','created_at','expires_at'],
   chatwoot_sync_audit: ['created_at'],
   chatwoot_live_sessions: ['last_sequence','mirrored_latitude','mirrored_longitude','last_latitude','last_longitude','last_mirrored_at','last_update_at','started_at','expires_at','ended_at','updated_at'],
-  live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at']
+  live_share_sessions: ['duration_seconds','started_at','expires_at','ended_at','last_sequence','last_client_sequence','last_latitude','last_longitude','last_sent_latitude','last_sent_longitude','last_sent_at','last_update_at','created_at','updated_at'],
+  runtime_settings: ['locked','updated_at']
 };
 function pgField(spec: TableSpec, column: string, value: unknown): unknown {
   if (typeof value === 'string' && NUMERIC_COLUMNS[spec.table]?.includes(column)) {
@@ -232,6 +235,7 @@ function* getSourceRows(db: Database, spec: TableSpec): Iterable<Record<string, 
   if (INTEGRATION_DRAFT_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationDraftSource(db)) return;
   if (INTEGRATION_VERIFICATION_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationVerificationSource(db)) return;
   if (INTEGRATION_LIFECYCLE_TABLES.has(spec.table) && existing.size === 0 && isPreIntegrationLifecycleSource(db)) return;
+  if (RUNTIME_SETTINGS_TABLES.has(spec.table) && existing.size === 0 && isPreRuntimeSettingsSource(db)) return;
   const columns = spec.columns.map((col) => {
     if (existing.has(col)) return quoted(col);
     // Pre-v4 reminder sources have no kind column: every legacy row is a
