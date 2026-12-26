@@ -1330,3 +1330,12 @@ export interface FablePatchGenerateResponse {
   patch: FablePatchDocumentDto;
   preview: FablePatchPreviewResponse;
 }
+
+export interface ConversationNoteView {
+  id: string;
+  chatId: string;
+  authorId: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
