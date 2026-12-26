@@ -6,6 +6,7 @@ import {
 import { AppShell } from './layout/AppShell';
 import { api } from '../api/client';
 import { ChatRequestCoordinator } from '../lib/chat-request-coordinator';
+import { clearDraftAfterSend, createSendLock, dropDraft, emptyDrafts, getDraft, stashDraft } from '../lib/composer-drafts';
 import { DashboardSync, type SyncHealth } from '../lib/dashboard-sync';
 import { featureEnabled, type CapabilityRow } from '../lib/capabilities';
 import type {
@@ -116,6 +117,12 @@ export function DashboardCockpit() {
   const selectedChatIdRef = useRef<string | undefined>(selectedChatId);
   // WA-020: generation-gated request cycles; stale responses never apply.
   const messageSyncRef = useRef(new ChatRequestCoordinator());
+  // #922: in-memory per-chat composer drafts and synchronous send lock (never persisted or logged).
+  const [composerDrafts, setComposerDrafts] = useState(emptyDrafts);
+  const [composerSendLock] = useState(createSendLock);
+  const handleDraftChange = useCallback((chatId: string, text: string) => {
+    setComposerDrafts((prev) => stashDraft(prev, chatId, text));
+  }, []);
   // WA-024: transport feature capabilities; unsupported actions are hidden.
   const [capabilityRows, setCapabilityRows] = useState<CapabilityRow[]>([]);
   useEffect(() => {
@@ -339,6 +346,7 @@ export function DashboardCockpit() {
       isCurrent: () => selectedChatIdRef.current === chatId,
       apply: setMessages
     });
+    setComposerDrafts((prev) => clearDraftAfterSend(prev, chatId, text));
   };
 
   const handleRetrySendIntent = async (intentId: string, clientMutationId: string) => {
@@ -396,6 +404,7 @@ export function DashboardCockpit() {
 
   const handleDeleteChat = async (chatId: string) => {
     await api.deleteChat(chatId);
+    setComposerDrafts((prev) => dropDraft(prev, chatId));
     setChats((prev) => prev.filter((c) => c.id !== chatId));
     if (selectedChatId === chatId) {
       setSelectedChatId(undefined);
@@ -646,7 +655,8 @@ export function DashboardCockpit() {
           )}
       <div className={'wa-workspace ' + (mobileView === 'list' ? 'is-list-view' : 'is-chat-view') + (!inspectorExpanded ? ' is-inspector-collapsed' : '')}>
         <ChatList chats={chats} selectedChatId={selectedChatId} pendingDraftChatIds={pendingDraftChatIds} onSelectChat={selectChat} />
-        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)} locationContactEnabled={featureEnabled(capabilityRows, 'owner:location-contact-send', false)} liveLocationEnabled={featureEnabled(capabilityRows, 'owner:live-location-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onBookAppointment={openAgendaForContact} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
+        <ChatThread key={selectedChatId || 'empty'} chat={selectedChat} messages={messages} pendingDraftCount={pendingDraftChatIds.filter(id => id === selectedChatId).length} initialDraft={getDraft(composerDrafts, selectedChatId)} onDraftChange={handleDraftChange} sendLock={composerSendLock} reactionsEnabled={featureEnabled(capabilityRows, 'feature:reactions', true)} interactiveEnabled={featureEnabled(capabilityRows, 'owner:interactive-send', false)} pollEnabled={featureEnabled(capabilityRows, 'owner:poll-send', false)}
+          locationContactEnabled={featureEnabled(capabilityRows, 'owner:location-contact-send', false)} liveLocationEnabled={featureEnabled(capabilityRows, 'owner:live-location-send', false)} onSendMessage={handleSendMessage} onRetrySendIntent={handleRetrySendIntent} onSendReaction={handleSendReaction} onChangeMode={handleChangeMode} onChangeGroupPolicy={handleChangeGroupPolicy} onChangeStatus={handleChangeStatus} onChangeAssignee={handleChangeAssignee} onBack={() => setMobileView('list')} onOpenInspector={() => openInspector('assistant')} onBookAppointment={openAgendaForContact} onDeleteChat={handleDeleteChat} onClearMessages={handleClearChatMessages} />
         <aside id="wa-agent-panel" className={'wa-agent-shell ' + (inspectorOpen ? 'is-open' : '')} aria-label={tr('لوحة المساعد الذكي', 'AI assistant panel')} aria-hidden={!inspectorVisible} inert={!inspectorVisible}>
           <button type="button" className="wa-inspector-close wa-icon-button" onClick={() => { closeInspector(); document.querySelector<HTMLButtonElement>('.wa-header-agent-trigger')?.focus(); }} aria-label={tr('إغلاق لوحة المساعد', 'Close assistant panel')}><X size={20} /></button>
           <ModeratorDrawer key={(selectedChatId || 'none') + inspectorView} view={inspectorView} assistantTab={assistantTab} onAssistantTabChange={setAssistantTab} drafts={drafts} latestThought={latestThought} persona={persona} selectedChatId={selectedChatId} selectedChatMode={selectedChat?.agentMode} onSelectChat={selectChat} onApproveDraft={handleApproveDraft} onRejectDraft={handleRejectDraft} contacts={draftContacts} />

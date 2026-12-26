@@ -54,6 +54,8 @@ import { ContextCompressionModal } from './ContextCompressionModal';
 import { ChatManageDialog } from './ChatManageDialog';
 import { QuickRepliesPanel } from './QuickRepliesPanel';
 import { ChatMessageRow } from './ChatMessageRow';
+import { useComposerDraft } from '../hooks/useComposerDraft';
+import type { SendLock } from '../lib/composer-drafts';
 
 interface ChatThreadProps {
   chat?: ChatSummary;
@@ -84,6 +86,10 @@ interface ChatThreadProps {
   onClearMessages?: (chatId: string) => Promise<void>;
   /** #461: opens the agenda booking surface prefilled with this contact. */
   onBookAppointment?: (chatId: string) => void;
+  /** #922: in-memory per-chat composer draft restored on mount. */
+  initialDraft?: string;
+  onDraftChange?: (chatId: string, text: string) => void;
+  sendLock?: SendLock;
 }
 
 const modeOptions = [
@@ -105,10 +111,14 @@ const groupPolicyOptions = [
   { value: 'off', ar: 'مايردش خالص', en: 'Never', descriptionAr: 'الرسايل تتحفظ من غير رد', descriptionEn: 'Messages are kept without a reply' },
 ] as const;
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, initialDraft = '', onDraftChange, sendLock, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { tr, direction } = useLocale();
-  const [inputText, setInputText] = useState('');
-  const [sending, setSending] = useState(false);
+  const { inputText, setInputText, sending, composerInputRef, runSend, isSendLocked } = useComposerDraft({
+    chatId: chat?.id,
+    initialDraft,
+    sendLock,
+    onDraftChange,
+  });
   const [changingMode, setChangingMode] = useState(false);
   const [changingGroupPolicy, setChangingGroupPolicy] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
@@ -128,17 +138,15 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
   const [quickReplyError, setQuickReplyError] = useState(false);
   const [pollOverrides, setPollOverrides] = useState<Record<string, PollSnapshot>>({});
   const [closingPollId, setClosingPollId] = useState<string | null>(null);
-  const sendMutationId = useRef(crypto.randomUUID());
   const retryMutationIds = useRef(new Map<string, string>());
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const composerInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const field = composerInputRef.current;
     if (!field) return;
     field.style.height = 'auto';
     field.style.height = Math.min(field.scrollHeight, 144) + 'px';
-  }, [inputText, chat?.id]);
+  }, [inputText, chat?.id, composerInputRef]);
 
   useEffect(() => {
     if (!chat?.id) {
@@ -206,25 +214,18 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
     } catch {
       setInputText(qr.contentText);
     }
-    sendMutationId.current = crypto.randomUUID();
     composerInputRef.current?.focus();
   };
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
-    if (!inputText.trim() || sending || (showQuickReplies && inputText.startsWith('/'))) return;
-    setSending(true);
+    if (!inputText.trim() || (showQuickReplies && inputText.startsWith('/'))) return;
     setError('');
-    try {
-      await onSendMessage(inputText.trim(), replyingTo?.id, sendMutationId.current);
-      sendMutationId.current = crypto.randomUUID();
-      setInputText('');
-      setReplyingTo(null);
-    } catch {
-      setError(tr('تعذّر إرسال الرسالة. حاول مرة تانية', 'Could not send the message. Try again'));
-    } finally {
-      setSending(false);
-    }
+    await runSend(
+      (text, clientMutationId) => onSendMessage(text, replyingTo?.id, clientMutationId),
+      () => setReplyingTo(null),
+      () => setError(tr('تعذّر إرسال الرسالة. حاول مرة تانية', 'Could not send the message. Try again')),
+    );
   };
 
   const retryIntent = async (intentId: string) => {
@@ -562,7 +563,6 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
             onChange={(event) => {
               const nextVal = event.target.value;
               setInputText(nextVal);
-              sendMutationId.current = crypto.randomUUID();
               if (nextVal.startsWith('/') && !showQuickReplies) {
                 void openQuickReplies();
               } else if (!nextVal.startsWith('/') && showQuickReplies && nextVal.length > 0) {
@@ -576,7 +576,7 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
               }
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                if (!showQuickReplies) event.currentTarget.form?.requestSubmit();
+                if (!showQuickReplies && !isSendLocked()) event.currentTarget.form?.requestSubmit();
               }
             }}
             placeholder={tr('اكتب رسالة...', 'Type a message...')}
