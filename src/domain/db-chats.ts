@@ -314,6 +314,10 @@ export abstract class SqliteStoreChats extends SqliteStoreCore {
     return this.conversationLifecycleStore.getConversationMetrics();
   }
 
+  getConversationSlaStore() {
+    return this.conversationSlaStore;
+  }
+
   setChatMode(id: string, mode: AgentMode) {
     this.db.run(`
       INSERT INTO chats (id, name, unread_count, is_group, agent_mode, group_policy)

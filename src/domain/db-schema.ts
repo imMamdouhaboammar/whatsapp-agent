@@ -5,6 +5,7 @@ import { LEGACY_EXECUTIVE_DRAFT_IDS, optionalText, textColumn } from './db-decod
 import { ensureDraftOutcomesSchema } from './draft-outcomes';
 import { createLiveShareSessionsTable } from './live-share-store';
 import { createMediaDescriptorTable } from './media-descriptor-store';
+import { createConversationSlaTables } from './conversation-sla-store';
 import { messageSearchBody } from './message-search';
 
 /**
@@ -345,6 +346,11 @@ export function migrateMemoryCore(database: Database): void {
     { version: 25, name: 'draft_voice_interactive', up: (db) => {
       addColumnIfMissing(db, 'drafts', 'send_as_voice_note', 'send_as_voice_note INTEGER');
       addColumnIfMissing(db, 'drafts', 'interactive_json', 'interactive_json TEXT');
+    } },
+    // #899: SLA escalation ladder settings, per-chat state, and notification dedup ledger.
+    // Mirrors PostgreSQL migration 041.
+    { version: 26, name: 'conversation_sla', up: (db) => {
+      createConversationSlaTables(db);
     } },
   ]);
 }
