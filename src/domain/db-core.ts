@@ -25,6 +25,7 @@ import { MetaTemplateStore } from './meta-template-lifecycle';
 import { CrmStore } from '../crm/crm-store';
 import { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import { IdempotencyReceiptStore } from './idempotency-receipts';
+import { SettingsAuditStore } from '../observability/settings-audit-store';
 import { CallLogStore } from './call-log-store';
 import { GroupStore } from './group-store';
 import { migrateMemoryCore } from './db-schema';
@@ -103,6 +104,7 @@ export abstract class SqliteStoreCore {
   protected usageLedger: AiUsageLedger;
   protected budgetPolicyStore: BudgetPolicyStore;
   protected idempotencyReceipts: IdempotencyReceiptStore;
+  protected settingsAuditStore: SettingsAuditStore;
   protected callLogStore: CallLogStore;
   protected groupStore: GroupStore;
   protected draftOutcomeStore: DraftOutcomeStore;
@@ -162,6 +164,7 @@ export abstract class SqliteStoreCore {
       this.usageLedger = new AiUsageLedger(undefined, { db: this.db });
       this.budgetPolicyStore = new BudgetPolicyStore({ db: this.db });
       this.idempotencyReceipts = new IdempotencyReceiptStore(this.db);
+      this.settingsAuditStore = new SettingsAuditStore(this.db);
       this.callLogStore = new CallLogStore(this.db);
       this.groupStore = new GroupStore(this.db);
       this.draftOutcomeStore = new DraftOutcomeStore(this.db);

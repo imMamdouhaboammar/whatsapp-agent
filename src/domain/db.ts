@@ -29,6 +29,7 @@ import type { MetaTemplateStore } from './meta-template-lifecycle';
 import type { CrmStore } from '../crm/crm-store';
 import type { ChatwootStore } from '../integrations/chatwoot/chatwoot-store';
 import type { IdempotencyReceiptStore } from './idempotency-receipts';
+import type { SettingsAuditStore } from '../observability/settings-audit-store';
 import type { CallLogStore } from './call-log-store';
 import type { GroupStore } from './group-store';
 import type { WhatsAppVerificationStore } from './whatsapp-verification-store';
@@ -220,6 +221,11 @@ export class SqliteStore extends SqliteStoreRetrieval {
 
   getIdempotencyReceipts(): IdempotencyReceiptStore {
     return this.idempotencyReceipts;
+  }
+
+  /** #903: append-only unified audit diffs for settings and operator resources. */
+  getSettingsAuditStore(): SettingsAuditStore {
+    return this.settingsAuditStore;
   }
 
   /** #500: durable inbound call log. */

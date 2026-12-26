@@ -31,13 +31,14 @@ import { OutboundHealthPanel } from './OutboundHealthPanel';
 import { ShareableSourcesSettings } from './ShareableSourcesSettings';
 import { PersonaCallLog, PersonaVerificationLog } from './PersonaActivityLogs';
 import { PersonaDataPanel } from './PersonaDataPanel';
+import { SettingsAuditPanel } from './SettingsAuditPanel';
 import {
   usePersonaWorkspaceActivity,
   type PersonaConfirmation,
 } from './persona-workspace-activity';
 import { GeneralSettingsPage, SettingsNavigation } from './PersonaSettingsSections';
 
-export type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'data';
+export type SettingsSection = 'general' | 'assistant' | 'models' | 'patches' | 'audit' | 'data';
 
 export interface PersonaSettingsPageProps {
   onClose: () => void;
@@ -68,6 +69,7 @@ const sectionFromPath = (): SettingsSection => {
   if (window.location.pathname === '/settings' || window.location.pathname === '/settings/' || window.location.pathname === '/settings/general') return 'general';
   if (window.location.pathname === '/settings/models') return 'models';
   if (window.location.pathname === '/settings/patches') return 'patches';
+  if (window.location.pathname === '/settings/audit') return 'audit';
   if (window.location.pathname === '/settings/data') return 'data';
   return 'assistant';
 };
@@ -270,7 +272,9 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
         ? tr('النماذج ومزودو الخدمة', 'Models & providers')
         : active === 'patches'
           ? tr('حزم الإعدادات (Fable-Patch)', 'Fable-Patch presets')
-          : tr('البيانات والخصوصية', 'Data & privacy');
+          : active === 'audit'
+            ? tr('سجل التعديلات', 'Audit log')
+            : tr('البيانات والخصوصية', 'Data & privacy');
   const pageIntro =
     active === 'assistant'
       ? tr('حدد شخصية المساعد وطريقة حديثه وتعليماته في محادثات واتساب', 'Shape how your agent speaks and handles WhatsApp conversations')
@@ -278,7 +282,9 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
         ? tr('اختر النموذج والصوت وطريقة الاستجابة للمحادثات', 'Choose the model, voice and response controls your agent uses')
         : active === 'patches'
           ? tr('صدّر إعداداتك كملف JSON غني، ولّد حزمًا بالذكاء الاصطناعي، أو استورد وعاين التغييرات بأمان', 'Export rich JSON presets, generate configurations with AI, or preview and apply imports safely')
-          : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
+          : active === 'audit'
+            ? tr('تتبّع من عدّل الإعدادات والأتمتة والردود السريعة والقوالب ومتى (سجل للقراءة فقط)', 'Track who changed settings, automations, quick replies, templates, and when (read-only)')
+            : tr('إدارة وتفريغ المحادثات، الذاكرة، تنظيف التخزين المؤقت، وإعادة ضبط النظام', 'Manage and clear conversations, memories, clean workspace cache, and factory reset');
 
   return (
     <main className={active === 'models' ? 'wa-premium-settings wa-ps-models' : 'wa-premium-settings'} dir={direction} aria-label={tr('الإعدادات', 'Settings')}>
@@ -377,6 +383,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                   />
                   <LearningCompactionPanel />
                   <EvolutionPanel />
+                  <SettingsAuditPanel resourceType="persona" resourceId="default" compact />
                 </>
               ) : active === 'models' ? (
                 <>
@@ -445,6 +452,8 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
                     onPatchApplied?.(updated);
                   }}
                 />
+              ) : active === 'audit' ? (
+                <SettingsAuditPanel />
               ) : (
                 <PersonaDataPanel workspace={workspace} />
               )}
@@ -512,7 +521,7 @@ function PersonaEditor({ initialPersona, personaConfigured = true, onClose, onOp
           </div>
           <div className="wa-ps-bottom-space" />
         </div>
-        {(active !== 'data' && active !== 'patches' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
+        {(active !== 'data' && active !== 'patches' && active !== 'audit' || dirty) && <footer className="wa-ps-edit-footer"><div className="wa-ps-header-actions">
             <output className={`wa-ps-save-status ${dirty ? 'is-unsaved' : ''}`}>{dirty ? tr('تغييرات غير محفوظة', 'Unsaved changes') : savedNotice ? tr('تم حفظ التغييرات', 'Changes saved') : tr('كل التغييرات محفوظة', 'All changes saved')}</output>
             <button type="button" className="wa-ps-button wa-ps-button-quiet" onClick={reset} disabled={!dirty || saving || voiceDesignBusy}><RotateCcw size={16} />{tr('تراجع', 'Discard')}</button>
             <button type="button" className="wa-ps-button wa-ps-button-primary" onClick={() => void save()} disabled={!savable || saving || voiceDesignBusy || !valid}><Save size={16} />{saving ? tr('جارٍ الحفظ', 'Saving') : tr('حفظ التغييرات', 'Save changes')}</button>
