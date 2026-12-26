@@ -23,6 +23,7 @@ import type { WhatsAppSocketClient } from '../transport/whatsapp-socket';
 import type { ProactiveCoordinator } from '../agent/proactive-coordinator';
 import type { ProactiveIntelligenceStore } from '../agent/proactive-intelligence-store';
 import type { MetaHealthTransition, MetaPhoneHealth } from '../transport/meta-error';
+import type { MetaBilledAnalyticsQuery, MetaBilledAnalyticsReport } from '../transport/meta-analytics';
 import type { SSEBroadcaster } from './sse';
 import type { FableFunnelEngine } from '../funnel';
 import type { TeamCoordinatorApprovalRoutes } from './team-coordinator-approval-routes';
@@ -189,6 +190,8 @@ export interface ApiDependencies {
   metaPhoneHealthPollMs?: number;
   /** #719: the Meta phone number id whose sends the outbound ledger records under `meta:<id>`. */
   metaPhoneNumberId?: string;
+  /** #904: read-only Meta billed analytics (meta-cloud mode only). */
+  metaBilledAnalytics?: (query: MetaBilledAnalyticsQuery) => Promise<MetaBilledAnalyticsReport>;
   /** #222: sandbox verifier for integration drafts; tests inject one with a fake transport. */
   integrationVerifier?: SandboxVerifier;
   /** #217: the shared account registry, when configured; owner routes answer 503 without it. */
