@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { ChatAvatar } from './ChatAvatar';
 import { InteractiveComposer } from './InteractiveComposer';
+import { FlowComposer } from './FlowComposer';
+import { canComposeFlow } from '../lib/flow-composer';
 import { GroupMetadataCard } from './GroupMetadataCard';
 import { PollComposer } from './PollComposer';
 import { canComposeInteractive } from '../lib/interactive-composer';
@@ -65,6 +67,9 @@ interface ChatThreadProps {
   /** WA-024: false when the active transport cannot send reactions. */
   reactionsEnabled?: boolean;
   interactiveEnabled?: boolean;
+  /** #900: owner WhatsApp Flows sending (Meta Cloud + META_FLOWS_ENABLED=1). */
+  flowEnabled?: boolean;
+  flowUnavailableReason?: string;
   /** #497: owner native-poll sending (Baileys transport capability). */
   pollEnabled?: boolean;
   /** #498: owner location/contact sends enabled by the capability row. */
@@ -105,7 +110,7 @@ const groupPolicyOptions = [
   { value: 'off', ar: 'مايردش خالص', en: 'Never', descriptionAr: 'الرسايل تتحفظ من غير رد', descriptionEn: 'Messages are kept without a reply' },
 ] as const;
 
-export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
+export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraftCount = 0, onSendMessage, onRetrySendIntent, onSendReaction, onChangeMode, onChangeGroupPolicy, onChangeStatus, onChangeAssignee, onBack, onOpenInspector, onDeleteChat, onClearMessages, onBookAppointment, reactionsEnabled = true, interactiveEnabled = false, flowEnabled = false, flowUnavailableReason, pollEnabled = false, locationContactEnabled = false, liveLocationEnabled = false }: ChatThreadProps) {
   const { tr, direction } = useLocale();
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -600,6 +605,9 @@ export const ChatThread = memo(function ChatThread({ chat, messages, pendingDraf
       </form>
       {canComposeInteractive(chat.id, chat.isGroup, interactiveEnabled) && (
         <InteractiveComposer key={chat.id} chatId={chat.id} />
+      )}
+      {!chat.isGroup && (
+        <FlowComposer key={`flow-${chat.id}`} chatId={chat.id} available={canComposeFlow(chat.id, chat.isGroup, flowEnabled)} unavailableReason={flowUnavailableReason} />
       )}
       {canComposePoll(chat.id, chat.isGroup, pollEnabled) && (
         <PollComposer key={'poll-' + chat.id} chatId={chat.id} />
