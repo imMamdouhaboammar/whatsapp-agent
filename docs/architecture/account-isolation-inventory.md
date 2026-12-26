@@ -13,9 +13,9 @@ and #215 (scoped admission and budgets).
 
 ## Verdict at baseline
 
-- Scopes inventoried: 37
+- Scopes inventoried: 38
 - Proven by negative test: 13
-- Blocking multiplexing (partial or unproven): 24
+- Blocking multiplexing (partial or unproven): 25
 
 Multiplexing (more than one WhatsApp account in one runtime) is **blocked**
 today: the session, credential, store, worker, and cache scopes below marked
@@ -63,6 +63,7 @@ whose denial is exercised by a test.
 | auxiliary-stores | store | partial | medium | blocked |
 | group-store | store | partial | medium | blocked |
 | voice-samples | store | partial | high | blocked |
+| settings-audit | store | partial | medium | blocked |
 
 ## Per-scope detail
 
@@ -323,6 +324,13 @@ whose denial is exercised by a test.
 - Owner: `src/ai/voice-sample-store.ts`
 - Scope key today: Retained voice-clone samples are encrypted per owner scope; AES-GCM additional data binds owner, voice id, and sample kind.
 - Migration risk: high — Biometric samples: multiplexing needs per-account store directories and key custody, with retention consent bound to the owning account; ciphertext must never replay across owners.
+- Proof: partial — no negative test yet; blocks multiplexing
+
+### settings-audit
+
+- Owner: `src/observability/settings-audit-store.ts`
+- Scope key today: Append-only settings_audit_log table inside the single process data directory; rows record actor, resource type/id, action, and allowlisted diffs with no account column.
+- Migration risk: medium — Safe under process-per-account isolation (#505); shared-database multiplexing needs an account column on settings_audit_log so operator audit feeds never mix accounts.
 - Proof: partial — no negative test yet; blocks multiplexing
 
 ## How to extend
