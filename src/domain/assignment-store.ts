@@ -181,7 +181,7 @@ export class AssignmentStore {
   }
 
   /** Ensures a chat has an opaque non-PII ticket id without exposing `chat_id` or contact info. */
-  private ensureTicket(chatId: string, nowMs: number): string {
+  private ensureTicket(chatId: string, createdAtMs: number): string {
     const existing = this.db.query<{ ticket_id: string }, [string]>(
       'SELECT ticket_id FROM assignment_queue_tickets WHERE chat_id = ?;',
     ).get(chatId);
@@ -190,7 +190,7 @@ export class AssignmentStore {
     this.db.run(
       `INSERT OR IGNORE INTO assignment_queue_tickets (chat_id, ticket_id, created_at)
        VALUES (?, ?, ?);`,
-      [chatId, ticketId, nowMs],
+      [chatId, ticketId, createdAtMs],
     );
     const saved = this.db.query<{ ticket_id: string }, [string]>(
       'SELECT ticket_id FROM assignment_queue_tickets WHERE chat_id = ?;',
@@ -204,7 +204,7 @@ export class AssignmentStore {
     return withImmediateTxn(this.db, () => {
       const rows = this.db.query<CandidateChatRow, [number]>(
         `SELECT c.id, c.conversation_status,
-                COALESCE(c.first_inbound_at, c.last_timestamp, c.status_changed_at, 0) AS waiting_since,
+                COALESCE(t.created_at, c.first_inbound_at, c.last_timestamp, c.status_changed_at, 0) AS waiting_since,
                 c.is_group, t.ticket_id
          FROM chats c
          LEFT JOIN assignment_queue_tickets t ON t.chat_id = c.id
@@ -213,7 +213,7 @@ export class AssignmentStore {
          LIMIT ?;`,
       ).all(bounded);
       return rows.map((row, index) => {
-        const ticketId = row.ticket_id ?? this.ensureTicket(row.id, nowMs);
+        const ticketId = row.ticket_id ?? this.ensureTicket(row.id, row.waiting_since > 0 ? row.waiting_since : nowMs);
         const status: 'open' | 'pending' = row.conversation_status === 'pending' ? 'pending' : 'open';
         return {
           ticketId,
@@ -234,6 +234,10 @@ export class AssignmentStore {
     actor: 'system' | 'owner',
     nowMs: number,
   ): void {
+    const maxRow = this.db.query<{ max_at: number | null }, []>(
+      'SELECT MAX(last_assigned_at) AS max_at FROM assignment_roster_state;',
+    ).get();
+    const effectiveAssignedAt = Math.max(nowMs, (maxRow?.max_at ?? 0) + 1);
     this.db.run(
       `INSERT INTO conversation_lifecycle_events (id, chat_id, kind, from_status, to_status, assignee, actor, created_at)
        VALUES (?, ?, 'assigned', NULL, NULL, ?, ?, ?);`,
@@ -243,7 +247,7 @@ export class AssignmentStore {
       `INSERT INTO assignment_roster_state (member_id, last_assigned_at, opted_out, updated_at)
        VALUES (?, ?, 0, ?)
        ON CONFLICT(member_id) DO UPDATE SET last_assigned_at = excluded.last_assigned_at, updated_at = excluded.updated_at;`,
-      [assignee, nowMs, nowMs],
+      [assignee, effectiveAssignedAt, nowMs],
     );
     this.db.run('DELETE FROM assignment_queue_tickets WHERE chat_id = ?;', [chatId]);
     this.crmStore.enqueueWebhookEvent('conversation.assigned', { chatId, assignee });
@@ -261,7 +265,7 @@ export class AssignmentStore {
          FROM chats c
          LEFT JOIN assignment_queue_tickets t ON t.chat_id = c.id
          WHERE c.conversation_status IN ('open', 'pending') AND c.assignee IS NULL
-         ORDER BY COALESCE(c.first_inbound_at, c.last_timestamp, c.status_changed_at, 0) ASC, c.rowid ASC
+         ORDER BY COALESCE(t.created_at, c.first_inbound_at, c.last_timestamp, c.status_changed_at, 0) ASC, c.rowid ASC
          LIMIT 25;`,
       ).all();
 
@@ -310,7 +314,8 @@ export class AssignmentStore {
         return { ok: true, assigned: false, strategy, reason: 'already_assigned' };
       }
       if (strategy === 'pick_next') {
-        this.ensureTicket(chatId, nowMs);
+        const initialWait = chat.firstInboundAt ?? chat.lastTimestamp ?? chat.statusChangedAt ?? nowMs;
+        this.ensureTicket(chatId, initialWait > 0 ? initialWait : nowMs);
         return { ok: true, assigned: false, strategy: 'pick_next', reason: 'queued_for_pick_next' };
       }
 

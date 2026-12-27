@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Clock, Hand, RefreshCw, Scale, Users } from 'lucide-react';
 import {
   assignmentApi,
@@ -6,12 +6,13 @@ import {
   type AssignmentStrategy,
   type BlindQueueTicket,
 } from '../api/assignment';
+import type { ChatSummary } from '../api/types';
 import { useLocale } from '../locale-context';
 
 export interface AssignmentQueuePanelProps {
   initialSettings?: AssignmentSettingsSnapshot;
   initialQueue?: BlindQueueTicket[];
-  onClaimed?: (chatId: string) => void;
+  onClaimed?: (chatId: string, chat?: ChatSummary) => void;
 }
 
 const STRATEGY_META: readonly {
@@ -67,84 +68,106 @@ export function AssignmentQueuePanel({ initialSettings, initialQueue, onClaimed 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const requestGenRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const refresh = useCallback(async () => {
-    setError(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refresh = useCallback(async (options?: { preserveMessages?: boolean }) => {
+    const gen = ++requestGenRef.current;
+    if (!options?.preserveMessages) setError(null);
     try {
       const [nextSettings, nextQueue] = await Promise.all([
         assignmentApi.getSettings(),
         assignmentApi.getQueue(),
       ]);
+      if (!mountedRef.current || gen !== requestGenRef.current) return;
       setSettings(nextSettings);
       setQueue(nextQueue);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr('تعذّر تحميل حالة الطابور.', 'Could not load queue state.'));
+      if (!mountedRef.current || gen !== requestGenRef.current) return;
+      if (!options?.preserveMessages) {
+        setError(err instanceof Error ? err.message : tr('تعذّر تحميل حالة الطابور.', 'Could not load queue state.'));
+      }
     }
   }, [tr]);
 
   useEffect(() => {
     if (initialSettings && initialQueue) return () => undefined;
-    let active = true;
+    const gen = ++requestGenRef.current;
     Promise.all([assignmentApi.getSettings(), assignmentApi.getQueue()])
       .then(([nextSettings, nextQueue]) => {
-        if (!active) return undefined;
+        if (!mountedRef.current || gen !== requestGenRef.current) return undefined;
         setSettings(nextSettings);
         setQueue(nextQueue);
         return undefined;
       })
       .catch((err) => {
-        if (!active) return undefined;
+        if (!mountedRef.current || gen !== requestGenRef.current) return undefined;
         setError(err instanceof Error ? err.message : tr('تعذّر تحميل حالة الطابور.', 'Could not load queue state.'));
         return undefined;
       });
-    return () => { active = false; };
+    return () => { requestGenRef.current += 1; };
   }, [initialQueue, initialSettings, tr]);
 
   const handleStrategy = async (strategy: AssignmentStrategy) => {
+    requestGenRef.current += 1;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const updated = await assignmentApi.setStrategy(strategy);
+      if (!mountedRef.current) return;
       setSettings(updated);
       setNotice(tr('تم تحديث استراتيجية الإسناد.', 'Assignment strategy updated.'));
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : tr('تعذّر تحديث الاستراتيجية.', 'Could not update strategy.'));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleToggleOptOut = async (memberId: string, nextOptOut: boolean) => {
+    requestGenRef.current += 1;
     setBusy(true);
     setError(null);
     try {
       await assignmentApi.setOptOut(memberId, nextOptOut);
       await refresh();
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : tr('تعذّر تحديث التوافر.', 'Could not update availability.'));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleClaimNext = async () => {
+    requestGenRef.current += 1;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const outcome = await assignmentApi.claimNext(assignee);
+      if (!mountedRef.current) return;
       if (outcome.claimed && outcome.chatId) {
         setNotice(tr('تم استلام المحادثة التالية.', 'Claimed the next conversation.'));
-        await refresh();
-        onClaimed?.(outcome.chatId);
+        await refresh({ preserveMessages: true });
+        if (mountedRef.current) onClaimed?.(outcome.chatId, outcome.chat);
       } else {
         setNotice(tr('لا توجد محادثات في الانتظار حاليًا.', 'No unassigned conversations waiting.'));
+        await refresh({ preserveMessages: true });
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : tr('تعذّر استلام المحادثة.', 'Could not claim conversation.'));
+      await refresh({ preserveMessages: true });
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 

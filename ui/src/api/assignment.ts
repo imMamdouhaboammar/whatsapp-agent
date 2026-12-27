@@ -1,3 +1,6 @@
+import { chatSummary } from './response-contract-chat-shapes';
+import type { ChatSummary } from './types';
+
 export type AssignmentStrategy = 'manual' | 'round_robin' | 'load_balanced' | 'pick_next';
 
 export interface AssignmentRosterMember {
@@ -35,6 +38,7 @@ export interface ClaimNextOutcome {
   readonly assignee?: string;
   readonly ticketId?: string;
   readonly chatId?: string;
+  readonly chat?: ChatSummary;
   readonly reason?: string;
 }
 
@@ -144,12 +148,15 @@ export const assignmentApi = {
       throw new Error(msg);
     }
     if (!isRecord(body)) return { claimed: false };
-    const chatId = isRecord(body.chat) && typeof body.chat.id === 'string' ? body.chat.id : undefined;
+    const rawChat = body.chat;
+    const chat = chatSummary(rawChat) ? rawChat : undefined;
+    const chatId = chat?.id ?? (isRecord(rawChat) && typeof rawChat.id === 'string' ? rawChat.id : undefined);
     return {
       claimed: body.claimed === true,
       assignee: typeof body.assignee === 'string' ? body.assignee : undefined,
       ticketId: typeof body.ticketId === 'string' ? body.ticketId : undefined,
       chatId,
+      chat,
       reason: typeof body.reason === 'string' ? body.reason : undefined,
     };
   },

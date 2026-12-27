@@ -11,7 +11,7 @@ interface ChatListProps {
   chats: ChatSummary[];
   selectedChatId?: string;
   pendingDraftChatIds: string[];
-  onSelectChat: (chatId: string) => void;
+  onSelectChat: (chatId: string, chat?: ChatSummary) => void;
 }
 
 type ChatFilter = 'all' | 'unread' | 'review' | 'attention' | 'resolved';
@@ -172,9 +172,7 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
         </fieldset>
         {mode === 'messages' ? (
           <MessageSearchPanel chats={chats} onSelectChat={onSelectChat} />
-        ) : mode === 'queue' ? (
-          <AssignmentQueuePanel onClaimed={(chatId) => { setMode('chats'); onSelectChat(chatId); }} />
-        ) : (
+        ) : mode === 'queue' ? null : (
           <>
         <label className="wa-search">
           <Search size={19} aria-hidden="true" />
@@ -214,6 +212,12 @@ export const ChatList = memo(function ChatList({ chats, selectedChatId, pendingD
           </>
         )}
       </div>
+
+      {mode === 'queue' && (
+        <div className="wa-chat-list">
+          <AssignmentQueuePanel onClaimed={(chatId, claimedChat) => { setMode('chats'); onSelectChat(chatId, claimedChat); }} />
+        </div>
+      )}
 
       {mode === 'chats' && (
       <div className="wa-chat-list">

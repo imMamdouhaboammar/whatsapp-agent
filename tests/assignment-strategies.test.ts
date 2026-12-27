@@ -510,4 +510,88 @@ describe('assignment REST API (#902)', () => {
     expect(rollback.status).toBe(200);
     expect((await readJson(rollback)).strategy).toBe('manual');
   });
+
+  it('removes ticket rows on deleteChat and clearAllChats so recreated chats get fresh tickets', () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    memoryStores.push(memory);
+    const store = memory.getAssignmentStore();
+    memory.saveChat({ id: CHAT_1, name: 'Temp 1', unreadCount: 1, isGroup: false, agentMode: 'human', lastTimestamp: 1000 });
+    const firstTicket = store.getBlindQueue(10, 2000)[0]?.ticketId;
+    expect(firstTicket).toBeDefined();
+
+    memory.deleteChat(CHAT_1);
+    memory.saveChat({ id: CHAT_1, name: 'Temp 1 recreated', unreadCount: 1, isGroup: false, agentMode: 'human', lastTimestamp: 3000 });
+    const secondTicket = store.getBlindQueue(10, 4000)[0]?.ticketId;
+    expect(secondTicket).toBeDefined();
+    expect(secondTicket).not.toBe(firstTicket);
+
+    memory.clearAllChats();
+    memory.saveChat({ id: CHAT_1, name: 'Temp 1 after clear', unreadCount: 1, isGroup: false, agentMode: 'human', lastTimestamp: 5000 });
+    const thirdTicket = store.getBlindQueue(10, 6000)[0]?.ticketId;
+    expect(thirdTicket).toBeDefined();
+    expect(thirdTicket).not.toBe(secondTicket);
+  });
+
+  it('preserves FIFO queue order when saveChat updates lastTimestamp on a chat without firstInboundAt', () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    memoryStores.push(memory);
+    const store = memory.getAssignmentStore();
+    memory.saveChat({ id: CHAT_1, name: 'A', unreadCount: 1, isGroup: false, agentMode: 'human', lastTimestamp: 1000 });
+    memory.saveChat({ id: CHAT_2, name: 'B', unreadCount: 1, isGroup: false, agentMode: 'human', lastTimestamp: 2000 });
+
+    const before = store.getBlindQueue(10, 2500);
+    expect(before.length).toBe(2);
+    const ticketA = before[0]?.ticketId;
+    if (!ticketA) throw new Error('Expected ticketA');
+    expect(before[0]?.waitingSince).toBe(1000);
+
+    // Mutate only A's lastTimestamp to be newer than B.
+    memory.saveChat({ id: CHAT_1, name: 'A', unreadCount: 2, isGroup: false, agentMode: 'human', lastTimestamp: 9000 });
+    const after = store.getBlindQueue(10, 9500);
+    expect(after[0]?.ticketId).toBe(ticketA);
+    expect(after[0]?.waitingSince).toBe(1000);
+
+    const claimed = store.claimNextConversation(MEMBER_A, 9600);
+    expect(claimed.ok && claimed.chat.id).toBe(CHAT_1);
+  });
+
+  it('advances round-robin rotation deterministically across equal timestamps', () => {
+    const memory = new MemoryStore({ dataDir: ':memory:' });
+    memoryStores.push(memory);
+    const store = memory.getAssignmentStore();
+    store.setStrategy('round_robin');
+    const candidates = [
+      makeCandidate({ id: MEMBER_A, workStartHour: 0, workEndHour: 24 }),
+      makeCandidate({ id: MEMBER_B, workStartHour: 0, workEndHour: 24 }),
+    ];
+    const sameNow = 1_700_000_000_000;
+    const assigned: string[] = [];
+    for (const chatId of [CHAT_1, CHAT_2, CHAT_3, CHAT_4]) {
+      memory.saveChat({ id: chatId, name: chatId, unreadCount: 1, isGroup: false, agentMode: 'human' });
+      const res = store.autoAssignConversation(chatId, { candidates, nowMs: sameNow, timeZone: 'UTC' });
+      expect(res.ok && res.assigned).toBe(true);
+      if (res.ok && res.assigned) assigned.push(res.assignee);
+    }
+    expect(assigned).toEqual([MEMBER_A, MEMBER_B, MEMBER_A, MEMBER_B]);
+  });
+
+  it('returns 413 on oversized assignment request bodies before JSON parsing (FL-072)', async () => {
+    const { app } = createTestApi({ withRoster: true });
+    const huge = JSON.stringify({ strategy: 'manual', pad: 'x'.repeat(20_000) });
+
+    const s = await app.request('/api/assignment/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: huge,
+    });
+    expect(s.status).toBe(413);
+
+    const o = await app.request(`/api/assignment/roster/${MEMBER_A}/opt-out`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: huge,
+    });
+    expect(o.status).toBe(413);
+
+    const c = await app.request('/api/assignment/queue/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: huge,
+    });
+    expect(c.status).toBe(413);
+  });
 });

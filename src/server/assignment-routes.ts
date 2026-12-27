@@ -6,7 +6,8 @@
  * support-agent seats. The queue endpoint deliberately omits all contact
  * identifiers, names, phone numbers, and message text before claim.
  */
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
+import { MediaTooLargeError, readRequestBodyTextWithCap } from '../agent/media-bounds';
 import {
   DEFAULT_ASSIGNMENT_STRATEGY,
   isCandidateAvailable,
@@ -16,6 +17,27 @@ import {
 import { isValidAssignee } from '../domain/conversation-lifecycle';
 import { isRecord } from '../domain/sqlite-values';
 import type { ApiDependencies } from './api';
+
+const ASSIGNMENT_BODY_MAX_BYTES = 8_192;
+
+async function readBoundedJson(
+  c: Context,
+): Promise<{ ok: true; body: unknown } | { ok: false; status: 400 | 413; error: string }> {
+  let raw: string;
+  try {
+    raw = await readRequestBodyTextWithCap(c.req.raw, ASSIGNMENT_BODY_MAX_BYTES);
+  } catch (err) {
+    if (err instanceof MediaTooLargeError) {
+      return { ok: false, status: 413, error: 'Request body too large' };
+    }
+    return { ok: false, status: 400, error: 'Invalid request body' };
+  }
+  try {
+    return { ok: true, body: JSON.parse(raw) };
+  } catch {
+    return { ok: true, body: null };
+  }
+}
 
 export type AssignmentRouteDeps = Pick<ApiDependencies, 'whatsappClient' | 'memoryStore' | 'sse' | 'ceoSettings'>;
 
@@ -89,7 +111,9 @@ export function registerAssignmentRoutes(app: Hono, deps: AssignmentRouteDeps): 
   });
 
   app.put('/api/assignment/settings', async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = await readBoundedJson(c);
+    if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
     const strategy = parseAssignmentStrategy(isRecord(body) ? body.strategy : undefined);
     if (!strategy) {
       return c.json({ error: 'strategy must be one of manual, round_robin, load_balanced, pick_next' }, 400);
@@ -111,7 +135,9 @@ export function registerAssignmentRoutes(app: Hono, deps: AssignmentRouteDeps): 
     if (!isValidAssignee(memberId)) {
       return c.json({ error: 'memberId must be owner or a roster member id' }, 400);
     }
-    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = await readBoundedJson(c);
+    if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
     if (!isRecord(body) || typeof body.optedOut !== 'boolean') {
       return c.json({ error: 'optedOut boolean is required' }, 400);
     }
@@ -133,7 +159,9 @@ export function registerAssignmentRoutes(app: Hono, deps: AssignmentRouteDeps): 
   });
 
   app.post('/api/assignment/queue/claim', async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = await readBoundedJson(c);
+    if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
     const assignee = isRecord(body) && typeof body.assignee === 'string' ? body.assignee : '';
     if (!isValidAssignee(assignee)) {
       return c.json({ error: 'assignee must be owner or a roster member id' }, 400);
