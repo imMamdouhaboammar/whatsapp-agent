@@ -171,7 +171,13 @@ Thumbs.db
 .aegis/
 .bugkiller/
 .unslop/
-.agents/
+# Track shared .agents/ config, excluding symlinks (FL-020) and large assets
+.agents/agents/gate0-sentinel
+.agents/skills/failure-lessons
+.agents/skills/gate0-init
+.agents/skills/repo-clean-sync-release
+.agents/skills/session-learnings
+.agents/skills/design-taste-frontend/
 .claude/
 .gemini/
 .amazonq/

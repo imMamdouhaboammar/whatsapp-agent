@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "gate0": {
+      "command": "bun",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/server.js"
+      ]
+    }
+  }
+}

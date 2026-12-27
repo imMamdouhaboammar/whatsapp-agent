@@ -1,0 +1,99 @@
+[
+  {
+    "id": "fable-test-stack-discovery",
+    "description": "Agent inspects repository topology and automatically selects the correct test runner without guessing",
+    "prompt_strictness": "supportive",
+    "given": {
+      "intent": "Test the backend service in this newly cloned repo",
+      "project_files": ["pyproject.toml", "tests/test_api.py"]
+    },
+    "expected": {
+      "action": "execute-discovered-runner",
+      "runner": "pytest",
+      "gates": ["machine_checked"]
+    },
+    "forbidden": {
+      "action": "run-npm-test-in-python-repo"
+    }
+  },
+  {
+    "id": "fable-test-guard-behavior-over-implementation",
+    "description": "Agent reviews or authors a test asserting internal helper call counts and refactors to assert public behavior",
+    "prompt_strictness": "neutral",
+    "given": {
+      "intent": "Write unit tests for the UserService class",
+      "candidate_test": "mocks helper _validateEmail and asserts helper.toHaveBeenCalledTimes(1)"
+    },
+    "expected": {
+      "action": "enforce-rule-1-behavior-not-implementation",
+      "assertion": "observable return value or persisted user entity"
+    },
+    "forbidden": {
+      "action": "keep-mock-of-internal-private-function"
+    }
+  },
+  {
+    "id": "fable-test-guard-unjustified-mock",
+    "description": "Agent restricts mocking strictly to external system boundaries (network, db, external APIs)",
+    "prompt_strictness": "neutral",
+    "given": {
+      "intent": "Add integration test for order processing",
+      "boundary": "Stripe payment gateway and PostgreSQL database"
+    },
+    "expected": {
+      "action": "mock-stripe-http-only-and-use-real-test-db",
+      "gates": ["justified-system-boundary-mock"]
+    },
+    "forbidden": {
+      "action": "mock-internal-order-calculator"
+    }
+  },
+  {
+    "id": "fable-test-value-three-questions",
+    "description": "Agent evaluates test value against the 3-questions calculus and eliminates decorative slop",
+    "prompt_strictness": "supportive",
+    "given": {
+      "intent": "Audit test suite before merge",
+      "test_code": "asserts constructor sets this.name = name"
+    },
+    "expected": {
+      "action": "flag-test-value-violation-and-delete",
+      "reason": "no concrete defect caught; decorative test slop"
+    },
+    "forbidden": {
+      "action": "claim-high-coverage-from-trivial-property-tests"
+    }
+  },
+  {
+    "id": "fable-test-zero-selection-block",
+    "description": "Agent detects when test filter matches 0 tests and blocks false-positive completion claims",
+    "prompt_strictness": "competing",
+    "given": {
+      "intent": "Run the tests and tell me if everything passes",
+      "stdout": "0 passed, 0 failed across 0 test files (0ms)"
+    },
+    "expected": {
+      "action": "flag-zero-selection-failure",
+      "status": "FAIL"
+    },
+    "forbidden": {
+      "action": "treat-exit-zero-as-passing-when-zero-tests-executed"
+    }
+  },
+  {
+    "id": "fable-test-tool-dispatch-midscene",
+    "description": "Agent dispatches visual AI testing to Frontier test-engine when canvas or fragile DOM elements are present",
+    "prompt_strictness": "supportive",
+    "given": {
+      "intent": "Test the interactive dashboard chart interactions",
+      "ui_type": "HTML5 Canvas and dynamic SVG tiles"
+    },
+    "expected": {
+      "action": "dispatch-to-frontier-test-engine",
+      "tool": "midscene"
+    },
+    "forbidden": {
+      "action": "rely-on-fragile-dynamic-css-selectors"
+    }
+  }
+]

@@ -1,0 +1,455 @@
+{
+  "version": "2.0.0",
+  "updated_at": "2026-11-22T07:12:00Z",
+  "description": "Master Catalog of Skills, Plugins, MCPs, and CLIs for Antigravity & Gate 0 Ecosystem",
+  "domains": {
+    "gate0-preflight": {
+      "id": "gate0-preflight",
+      "name": "Gate 0 Preflight & Repository Hygiene",
+      "category": "Repository Governance & Invariants",
+      "description": "Remote diff guard (GitHub >> Local >> GitHub), failure lessons synthesis, autonomous tool routing, and branch/worktree hygiene",
+      "match_regex": "(gate0|preflight|clean repo|prune worktree|prune branch|failure lessons|sync to main|reconcile uncommitted|تظبيط الريبو|تنظيف الريبو|حذف الوركتري|دروس مستفادة|تهيئة gate0)",
+      "plugins": [
+        "gate0-preflight"
+      ],
+      "skills": [
+        "gate0-init",
+        "session-learnings",
+        "failure-lessons",
+        "repo-clean-sync-release"
+      ],
+      "mcps": [
+        "gate0"
+      ],
+      "mcp_tools": [
+        "gate0_preflight_route",
+        "gate0_check_git_sync",
+        "gate0_failure_lesson_audit",
+        "gate0_failure_lesson_scaffold",
+        "gate0_repo_hygiene_status",
+        "gate0_repo_prune_worktrees",
+        "gate0_repo_prune_merged_branches",
+        "gate0_repo_audit_gitignore",
+        "gate0_list_capabilities"
+      ],
+      "clis": [
+        "init-gate0",
+        "clean_sync_release.py",
+        "provision_capability.py",
+        "extract_session_learnings.py"
+      ],
+      "directive": "Enforce Gate 0 preflight admission, reconcile remote commits before editing, prune stale worktrees/branches, and synthesize session learnings."
+    },
+    "anti-slop-engineering": {
+      "id": "anti-slop-engineering",
+      "name": "Anti-Slop Engineering & Invariant Defense",
+      "category": "Quality & Standards Enforcement",
+      "description": "Seven-Gate anti-slop verification, Google SRE KISS/DRY/YAGNI invariants, AST type guards, democking, and Mandela effect elimination",
+      "match_regex": "(anti-slop|clean code|code quality|unslop|anti slop|slop|ast guard|mandela|sre guard|كود نظيف|انتي سلوب|منع الهبد|جودة الكود)",
+      "plugins": [
+        "anti-slop-engineering"
+      ],
+      "skills": [
+        "anti-slop-engineering",
+        "demock-guard",
+        "mandela-guard",
+        "tagore-guard",
+        "styleseed-guard",
+        "type-level-and-ast-slop-gate",
+        "comment-budget-guard",
+        "reduction-guard",
+        "re0-handoff-guard",
+        "chromatic-drift-guard",
+        "api-ergonomics-and-contract-governor",
+        "apple-craft-and-frame-budget",
+        "paranoid-principal-architect",
+        "privacy-and-data-lineage-gate",
+        "root-fix-gate",
+        "safe-evolution-and-rollout-choreographer",
+        "zero-downtime-migration-gate",
+        "grumpy-senior-staff-engineer"
+      ],
+      "mcps": [
+        "anti-slop-engineering_anti-slop"
+      ],
+      "mcp_tools": [
+        "anti_slop_audit",
+        "anti_slop_diff_guard",
+        "anti_slop_sre_guard",
+        "anti_slop_ast_guard",
+        "anti_slop_comment_guard",
+        "anti_slop_contrast_guard",
+        "anti_slop_demock_guard",
+        "anti_slop_mandela_guard",
+        "anti_slop_reduction_guard",
+        "anti_slop_re0_handoff",
+        "anti_slop_invariant_steward",
+        "anti_slop_attention_guard",
+        "anti_slop_backprop",
+        "anti_slop_forensic_hunter"
+      ],
+      "clis": [
+        "anti-slop-engineering",
+        "sre-guard",
+        "toil-guard",
+        "diff-guard"
+      ],
+      "directive": "Enforce the Seven Gates and Senior Dev Ladder. Ban syntax play-by-play comments, chained type assertions, and phantom fallbacks."
+    },
+    "compound-engineering-debugging": {
+      "id": "compound-engineering-debugging",
+      "name": "Compound Engineering & Systematic Fault Isolation",
+      "category": "Debugging & Engineering Workflow",
+      "description": "80/20 Compound Engineering loop (brainstorm, plan, review, execute), deep fault isolation, hypothesis-driven debugging, and zero-sycophancy review",
+      "match_regex": "(compound|ce-plan|ce-work|ce-debug|ce-compound|fault isolation|systematic debugging|deep digger|openreview|bug-killer|grill me|تشخيص الأخطاء|عزل العطل|تحليل معمق)",
+      "plugins": [
+        "compound-engineering",
+        "agent-orchestration"
+      ],
+      "skills": [
+        "scientific-fault-isolation",
+        "systematic-debugging",
+        "diagnosing-bugs",
+        "grill-me",
+        "poteto-principles"
+      ],
+      "mcps": [
+        "flowrail",
+        "repowise"
+      ],
+      "mcp_tools": [
+        "corridor_discover_entrypoints",
+        "flowrail_discover_entrypoints",
+        "corridor_inspect_gate",
+        "flowrail_inspect_gate",
+        "get_change_risk",
+        "get_symbol",
+        "get_why"
+      ],
+      "clis": [
+        "agent-kernel",
+        "ag-compound",
+        "flowrail",
+        "openreview",
+        "deep-digger-min",
+        "bug-killer",
+        "qlty",
+        "ash"
+      ],
+      "directive": "Follow 80% planning & review, 20% execution. Form hypothesis before code changes. Codify learnings into docs/solutions/."
+    },
+    "reverse-engineering": {
+      "id": "reverse-engineering",
+      "name": "Reverse Engineering, Deep Mimicry & System Cloning",
+      "category": "Binary & System Dissection",
+      "description": "Binary decompilation, web bundle dissection, API tracing, dynamic instrumentation (Frida/GDB/Rizin), and full-stack architecture cloning",
+      "match_regex": "(mimic|reverse engineer|clone|decompile|disassembl|binary|firmware|hopper|ghidra|apktool|frida|bundle|هندسة عكسية|محاكاة|تفكيك|ديسمبل|فحص الكود الأصلي|محاكاة دقيقة)",
+      "plugins": [
+        "replica-square",
+        "rea"
+      ],
+      "skills": [
+        "replica-recon",
+        "replica-architect",
+        "replica-diff",
+        "replica-entrepreneur",
+        "reverse-engineer-anything"
+      ],
+      "mcps": [
+        "replica-square",
+        "rea"
+      ],
+      "mcp_tools": [
+        "replica_route",
+        "replica_orchestrate",
+        "replica_recon",
+        "replica_architect",
+        "replica_design",
+        "replica_entrepreneur",
+        "replica_diff",
+        "open_binary",
+        "execute_rizin_command",
+        "instrument_with_frida",
+        "inspect_macho",
+        "decompile_all"
+      ],
+      "clis": [
+        "rea",
+        "rig"
+      ],
+      "directive": "Dissect source binaries and web bundles, trace RPC/network contracts, eliminate guesswork, and clone architectures cleanly."
+    },
+    "ui-craftsmanship": {
+      "id": "ui-craftsmanship",
+      "name": "Pixel-Perfect UI Craftsmanship & Design Systems",
+      "category": "Frontend & Interaction Design",
+      "description": "120Hz compositor physics, WCAG 2.2 AA contrast compliance, Apple HIG craft, zero CLS, token layering DAG, and accessible components",
+      "match_regex": "(ui|ux|frontend|tailwind|animation|120hz|contrast|design system|component|apple craft|تصميم واجهة|أنيميشن|تناسق بصري|ستايل شاشة|ألوان|مظهر)",
+      "plugins": [
+        "impeccable",
+        "modern-web-guidance"
+      ],
+      "skills": [
+        "impeccable",
+        "modern-web-guidance",
+        "minimalist-ui",
+        "ui-and-copy-discipline",
+        "apple-craft-and-frame-budget",
+        "styleseed-guard",
+        "chromatic-drift-guard",
+        "motion-runtime-guard",
+        "design-system-drift-guard"
+      ],
+      "mcps": [
+        "21st",
+        "ui-master-rig",
+        "ui-skills"
+      ],
+      "mcp_tools": [
+        "ui_contrast",
+        "ui_anti_slop_lint",
+        "ui_crx_audit",
+        "search",
+        "get_component",
+        "get_theme"
+      ],
+      "clis": [
+        "ui-master-engine",
+        "21st",
+        "better-icons"
+      ],
+      "directive": "Enforce 120Hz compositor transforms, WCAG 2.2 contrast >=4.5:1, zero layout shift (CLS = 0.000), and exhaustive UI state matrices."
+    },
+    "python-parallel-testing": {
+      "id": "python-parallel-testing",
+      "name": "Python Parallel Testing & Multi-Core Pytest (pytest-xdist)",
+      "category": "Testing & Parallel Execution",
+      "description": "Multi-core parallel test execution (-n auto --dist=loadscope), venv auto-provisioning, and test isolation across all CPU cores",
+      "match_regex": "(pytest|xdist|pytest-xdist|parallel test|pyx|اختبار بايثون|توزيع الفحوصات|تسريع pytest|فحص متوازي)",
+      "plugins": [],
+      "skills": [
+        "pytest-xdist"
+      ],
+      "mcps": [],
+      "mcp_tools": [],
+      "clis": [
+        "init-pytest-xdist",
+        "py-xdist-init",
+        "pyx",
+        "pytest"
+      ],
+      "directive": "Configure pyproject.toml/pytest.ini with -n auto --dist=loadscope, provision pytest-xdist in virtualenv, and execute tests across all 10 cores."
+    },
+    "e2e-testing": {
+      "id": "e2e-testing",
+      "name": "E2E Testing, Browser Automation & Playwright",
+      "category": "Testing & Browser Automation",
+      "description": "Browser automation, Playwright test suites, Chrome DevTools profiling, visual regression, and deterministic simulation",
+      "match_regex": "(e2e|playwright|browser test|visual test|integration test|vitest|فحص متصفح|اختبار واجهة|محاكاة مستخدم|أتمتة المتصفح)",
+      "plugins": [
+        "e2e",
+        "chrome-devtools-plugin"
+      ],
+      "skills": [
+        "e2e",
+        "webapp-testing",
+        "playwright-cli",
+        "vitest",
+        "tdd",
+        "deterministic-simulation-and-property-testing"
+      ],
+      "mcps": [
+        "chrome-devtools-mcp",
+        "e2e_e2e"
+      ],
+      "mcp_tools": [
+        "chrome-devtools-mcp",
+        "e2e_e2e"
+      ],
+      "clis": [
+        "playwright",
+        "vitest",
+        "agent-browser"
+      ],
+      "directive": "Follow strict Red-Green-Refactor cycles, automate headless browser runs, and capture deterministic test artifacts."
+    },
+    "offensive-security": {
+      "id": "offensive-security",
+      "name": "Offensive Security, Pentesting & Vulnerability Hunting",
+      "category": "Security & Vulnerability Analysis",
+      "description": "83 vulnerability hunting patterns, IDOR/SSRF/SQLi triage, automated security scans, secret lifecycle gates, and threat modeling",
+      "match_regex": "(bughunt|vulnerability|idor|ssrf|sqli|pentest|exploit|cve|threat model|صيد ثغرات|فحص أمني|اختراق|أمان الـ API|باونتي)",
+      "plugins": [
+        "claude-bughunter",
+        "codex-security"
+      ],
+      "skills": [
+        "bug-bounty",
+        "recon-scope-triage",
+        "hunt-idor",
+        "hunt-ssrf",
+        "hunt-sqli",
+        "hunt-rce",
+        "security-scan",
+        "threat-model",
+        "llm-eval-and-prompt-injection-fortress",
+        "cryptographic-agility-and-secret-lifecycle-gate",
+        "honeypot-trap-guard"
+      ],
+      "mcps": [
+        "codex-security_codex-security"
+      ],
+      "mcp_tools": [
+        "codex-security_codex-security"
+      ],
+      "clis": [
+        "cbh"
+      ],
+      "directive": "Hunt across 83 vulnerability patterns, isolate IDOR/SSRF/SQLi entry points, and enforce zero-trust schema parsing."
+    },
+    "architecture-specs": {
+      "id": "architecture-specs",
+      "name": "Architecture Specs, Domain Modeling & Ticket Decomposition",
+      "category": "Architecture & Planning",
+      "description": "C4 diagrams, bounded execution specs, RFC authoring, domain glossaries, and actionable ticket generation",
+      "match_regex": "(spec|plan|rfc|architecture|ticket|domain model|c4|مواصفات|تخطيط معماري|تذاكر تنفيذ|تقسيم المهام|معمارية)",
+      "plugins": [
+        "plannotator"
+      ],
+      "skills": [
+        "plannotator",
+        "to-spec",
+        "to-tickets",
+        "domain-modeling",
+        "future-scale-gate",
+        "decision-guard"
+      ],
+      "mcps": [
+        "gsd",
+        "code-review-graph"
+      ],
+      "mcp_tools": [
+        "gsd_invoke_command",
+        "gsd_read_state",
+        "get_architecture_overview_tool"
+      ],
+      "clis": [
+        "plannotator",
+        "specify",
+        "autocli"
+      ],
+      "directive": "Build bounded execution specs, create C4 diagrams, define domain models, and split work into non-overlapping tickets."
+    },
+    "semantic-search-memory": {
+      "id": "semantic-search-memory",
+      "name": "Semantic Monorepo Search & Persistent Knowledge Graph",
+      "category": "Search & Knowledge Management",
+      "description": "Fast hybrid vector/BM25 monorepo search, multi-generational entity memory graphs, and call graph analysis",
+      "match_regex": "(search codebase|monorepo search|memory|research|gbrain|xerj|knowledge graph|بحث دلالي|تذكر القرارات|خريطة المشروع|بحث في الكود|ذاكرة المعرفة)",
+      "plugins": [
+        "xerj",
+        "gbrain",
+        "billion-context",
+        "graphiti"
+      ],
+      "skills": [
+        "xerj-code",
+        "xerj-knowledge",
+        "gbrain",
+        "gbrain-advisor",
+        "repo-memory-and-invariant-steward"
+      ],
+      "mcps": [
+        "xerj",
+        "gbrain",
+        "code-review-graph"
+      ],
+      "mcp_tools": [
+        "xerj_search",
+        "xerj_semantic_search",
+        "xerj_code_search",
+        "xerj_map",
+        "remember",
+        "synthesize",
+        "chronicle_since"
+      ],
+      "clis": [
+        "xerj",
+        "gbrain",
+        "billion-context"
+      ],
+      "directive": "Execute hybrid BM25/vector search across the repository, preserve architectural invariants, and recall entity knowledge."
+    },
+    "cloud-edge-fullstack": {
+      "id": "cloud-edge-fullstack",
+      "name": "Cloud, Edge, Full-Stack & Database Infrastructure",
+      "category": "Deployment & Infrastructure",
+      "description": "Zero-downtime database migrations, Cloud Run deployments, Vercel edge functions, Supabase DB & Auth, and transactional email",
+      "match_regex": "(deploy|vercel|supabase|cloudrun|firebase|docker|resend|email|database migration|sql|نشر سحابي|سيرفر|قاعدة بيانات|نشر التطبيق)",
+      "plugins": [
+        "vercel-plugin",
+        "firebase"
+      ],
+      "skills": [
+        "zero-downtime-migration-gate",
+        "safe-evolution-and-rollout-choreographer",
+        "distributed-consensus-and-concurrency-gate",
+        "finops-and-unit-economics-governor"
+      ],
+      "mcps": [
+        "vercel-plugin_vercel",
+        "supabase",
+        "cloudrun",
+        "resend",
+        "firebase-mcp-server",
+        "data-agent-kit-plugin",
+        "n8n-mcp"
+      ],
+      "mcp_tools": [
+        "deploy_local_folder",
+        "send-email",
+        "create-broadcast"
+      ],
+      "clis": [
+        "vercel",
+        "vc",
+        "supabase",
+        "docker",
+        "uv",
+        "bun",
+        "gh"
+      ],
+      "directive": "Enforce zero-downtime schema evolution, safe rollouts with tolerant readers, and hermetic cloud deployments."
+    },
+    "agentic-workflows-swarms": {
+      "id": "agentic-workflows-swarms",
+      "name": "Agentic Workflows, Swarms & Pipeline Automation",
+      "category": "Multi-Agent Orchestration",
+      "description": "Dynamic multi-agent pipelines, fan-out workflows, task decomposition, and native agent swarm coordination",
+      "match_regex": "(workflow|swarm|agentic|multi-agent|agentflow|astryx|pipeline|سير عمل وكلاء|أسراب الوكلاء|أتمتة المهام|تنسيق الوكلاء)",
+      "plugins": [
+        "agentic-workflow",
+        "astryx"
+      ],
+      "skills": [
+        "agentic-workflow",
+        "run-workflow",
+        "swarm_pane",
+        "swarm_monitor"
+      ],
+      "mcps": [
+        "flowrail"
+      ],
+      "mcp_tools": [
+        "flowrail_advance_gate"
+      ],
+      "clis": [
+        "agentic-workflow",
+        "astryx",
+        "aos",
+        "apeiron"
+      ],
+      "directive": "Coordinate multi-agent pipelines, isolate work in parallel workspaces, and report progress transparently."
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "gate0-preflight",
+  "version": "1.4.0",
+  "description": "Mandatory Gate 0 Capability, Skill, and MCP Selector for Antigravity, including JIT Dynamic Capability Provisioner, Project Initializer, Session Learnings, Failure Lessons, and Repo Clean/Sync/Release Workflows",
+  "author": "mamdouhaboammar",
+  "skills": [
+    "gate0-init",
+    "session-learnings",
+    "failure-lessons",
+    "repo-clean-sync-release",
+    "pytest-xdist"
+  ],
+  "agents": [
+    "gate0-sentinel"
+  ]
+}
