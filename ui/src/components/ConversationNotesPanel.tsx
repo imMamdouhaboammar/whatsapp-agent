@@ -9,7 +9,7 @@ const MAX_NOTE_CHARS = 4_000;
 export type NotesPanelState =
   | { kind: 'loading' }
   | { kind: 'error' }
-  | { kind: 'loaded'; notes: ConversationNoteView[]; currentActorId: string };
+  | { kind: 'loaded'; notes: ConversationNoteView[]; currentActorId: string; nextCursor?: string | null };
 
 interface ConversationNotesPanelProps {
   chatId: string;
@@ -37,6 +37,7 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
   const [state, setState] = useState<NotesPanelState>(initialState ?? { kind: 'loading' });
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [actionError, setActionError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -48,7 +49,12 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
     try {
       const res = await api.listChatNotes(chatId, { signal });
       if (!signal?.aborted) {
-        setState({ kind: 'loaded', notes: res.notes, currentActorId: res.currentActorId });
+        setState({
+          kind: 'loaded',
+          notes: res.notes,
+          currentActorId: res.currentActorId,
+          nextCursor: res.nextCursor ?? null,
+        });
       }
     } catch {
       if (!signal?.aborted) setState({ kind: 'error' });
@@ -62,7 +68,12 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
       try {
         const res = await api.listChatNotes(chatId, { signal: controller.signal });
         if (!controller.signal.aborted) {
-          setState({ kind: 'loaded', notes: res.notes, currentActorId: res.currentActorId });
+          setState({
+            kind: 'loaded',
+            notes: res.notes,
+            currentActorId: res.currentActorId,
+            nextCursor: res.nextCursor ?? null,
+          });
         }
       } catch {
         if (!controller.signal.aborted) setState({ kind: 'error' });
@@ -114,7 +125,31 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
     }
   };
 
+  const handleLoadMore = async () => {
+    if (state.kind !== 'loaded' || !state.nextCursor || loadingMore || saving) return;
+    setLoadingMore(true);
+    setActionError('');
+    try {
+      const res = await api.listChatNotes(chatId, { before: state.nextCursor });
+      setState((prev) => {
+        if (prev.kind !== 'loaded') return prev;
+        const existing = new Set(prev.notes.map((item) => item.id));
+        const older = res.notes.filter((item) => !existing.has(item.id));
+        return {
+          ...prev,
+          notes: [...prev.notes, ...older],
+          nextCursor: res.nextCursor ?? null,
+        };
+      });
+    } catch {
+      setActionError(tr('تعذّر تحميل ملاحظات أقدم', 'Could not load older notes'));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const handleDelete = async (noteId: string) => {
+    if (saving) return;
     if (confirmDeleteId !== noteId) {
       setConfirmDeleteId(noteId);
       return;
@@ -233,6 +268,7 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
                           <button
                             type="button"
                             className="wa-internal-notes-btn"
+                            disabled={saving}
                             onClick={() => { setEditingId(null); setEditDraft(''); }}
                           >
                             <X size={13} aria-hidden="true" />
@@ -255,6 +291,7 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
                                 type="button"
                                 className="wa-internal-note-icon-btn"
                                 data-note-action="edit"
+                                disabled={saving}
                                 aria-label={tr('تعديل الملاحظة', 'Edit note')}
                                 onClick={() => { setEditingId(note.id); setEditDraft(note.body); setConfirmDeleteId(null); }}
                               >
@@ -264,6 +301,7 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
                                 type="button"
                                 className="wa-internal-note-icon-btn"
                                 data-note-action="delete"
+                                disabled={saving}
                                 aria-label={confirmDeleteId === note.id
                                   ? tr('تأكيد حذف الملاحظة', 'Confirm delete note')
                                   : tr('حذف الملاحظة', 'Delete note')}
@@ -283,6 +321,20 @@ export function ConversationNotesPanel({ chatId, onClose, initialState }: Conver
                 );
               })}
             </ul>
+          )}
+
+          {state.nextCursor && (
+            <button
+              type="button"
+              className="wa-internal-notes-btn"
+              data-note-action="load-more"
+              disabled={loadingMore || saving}
+              onClick={() => void handleLoadMore()}
+            >
+              {loadingMore
+                ? tr('جارٍ التحميل…', 'Loading…')
+                : tr('تحميل ملاحظات أقدم', 'Load older notes')}
+            </button>
           )}
         </>
       )}

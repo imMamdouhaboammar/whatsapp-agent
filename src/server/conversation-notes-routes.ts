@@ -11,6 +11,7 @@ import {
   DEFAULT_NOTES_LIMIT,
   MAX_NOTES_LIMIT,
   MAX_NOTE_BODY_CHARS,
+  parseNoteCursor,
 } from '../domain/conversation-notes-store';
 import { isRecord } from '../domain/sqlite-values';
 import { hashChatId, logEvent } from '../observability/safe-log';
@@ -81,8 +82,19 @@ export function registerConversationNotesRoutes(
       return c.json({ error: 'Chat not found' }, 404);
     }
     const limit = boundedQueryInt(c.req.query('limit'), DEFAULT_NOTES_LIMIT, 1, MAX_NOTES_LIMIT);
-    const notes = deps.memoryStore.getConversationNotesStore().listNotes(chatId, { limit });
-    return c.json({ chatId, notes, currentActorId: resolveActor(c) });
+    const before = c.req.query('before');
+    if (before !== undefined && before !== '' && !parseNoteCursor(before)) {
+      return c.json({ error: 'Invalid pagination cursor' }, 400);
+    }
+    const page = deps.memoryStore
+      .getConversationNotesStore()
+      .listNotesPage(chatId, { limit, before: before || undefined });
+    return c.json({
+      chatId,
+      notes: page.notes,
+      currentActorId: resolveActor(c),
+      nextCursor: page.nextCursor,
+    });
   });
 
   app.post('/api/chats/:chatId/notes', async (c) => {

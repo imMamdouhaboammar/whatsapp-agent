@@ -159,6 +159,67 @@ describe('ConversationNotesStore (#905)', () => {
     expect(notes.listNotes(CHAT_A)).toEqual([]);
     expect(notes.listNotes(CHAT_B).map((n) => n.id)).toEqual([bobNote.note.id]);
   });
+
+  it('preserves operator notes when clearChatMessages clears only messages', () => {
+    const memory = freshStore();
+    memory.saveChat({ id: CHAT_A, name: 'Alice', unreadCount: 0, isGroup: false, agentMode: 'copilot' });
+    memory.addMessage({
+      id: 'm-clear-905',
+      chatId: CHAT_A,
+      sender: CHAT_A,
+      text: 'Customer message',
+      timestamp: 1000,
+      isFromMe: false,
+      type: 'text',
+    });
+    const created = memory.getConversationNotesStore().createNote({
+      chatId: CHAT_A,
+      authorId: 'owner',
+      body: 'Keep this internal note',
+      now: 1500,
+    });
+    if (!created.ok) throw new Error('Expected note to be created');
+
+    expect(memory.clearChatMessages(CHAT_A)).toBe(true);
+    expect(memory.getMessages(CHAT_A)).toEqual([]);
+    expect(memory.getConversationNotesStore().listNotes(CHAT_A).map((n) => n.id)).toEqual([created.note.id]);
+  });
+
+  it('paginates older notes with a keyset cursor past the 200-note page cap', () => {
+    const memory = freshStore();
+    memory.saveChat({ id: CHAT_A, name: 'Alice', unreadCount: 0, isGroup: false, agentMode: 'copilot' });
+    const notes = memory.getConversationNotesStore();
+    const ids: string[] = [];
+    for (let i = 0; i < 205; i++) {
+      const created = notes.createNote({
+        chatId: CHAT_A,
+        authorId: 'owner',
+        body: `Note ${i}`,
+        now: i === 0 ? 999 : 1000 + Math.floor(i / 2),
+      });
+      if (!created.ok) throw new Error(`Expected note ${i} to be created`);
+      ids.push(created.note.id);
+    }
+
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const res = notes.listNotesPage(CHAT_A, { limit: 200, before });
+      seen.push(...res.notes.map((n) => n.id));
+      if (!res.nextCursor) {
+        before = undefined;
+        break;
+      }
+      before = res.nextCursor;
+    }
+
+    expect(before).toBeUndefined();
+    expect(seen.length).toBe(205);
+    expect(new Set(seen).size).toBe(205);
+    const oldestId = ids[0];
+    if (!oldestId) throw new Error('Expected oldest note id');
+    expect(seen[seen.length - 1]).toBe(oldestId);
+  });
 });
 
 describe('conversation notes HTTP routes (#905)', () => {
@@ -276,6 +337,32 @@ describe('conversation notes HTTP routes (#905)', () => {
     expect(deleteRes.status).toBe(403);
 
     expect(memoryStore.getConversationNotesStore().getNote(CHAT_A, createdNote.id)?.body).toBe('Created by actor one');
+  });
+
+  it('paginates GET /api/chats/:chatId/notes via before cursor and rejects malformed cursors', async () => {
+    const memoryStore = freshStore();
+    memoryStore.saveChat({ id: CHAT_A, name: 'Alice', unreadCount: 0, isGroup: false, agentMode: 'copilot' });
+    const store = memoryStore.getConversationNotesStore();
+    const n1 = store.createNote({ chatId: CHAT_A, authorId: 'owner', body: 'First', now: 1000 });
+    const n2 = store.createNote({ chatId: CHAT_A, authorId: 'owner', body: 'Second', now: 2000 });
+    const n3 = store.createNote({ chatId: CHAT_A, authorId: 'owner', body: 'Third', now: 3000 });
+    if (!n1.ok || !n2.ok || !n3.ok) throw new Error('Expected notes');
+
+    const app = new Hono();
+    registerConversationNotesRoutes(app, { memoryStore, sse: new SSEBroadcaster() });
+
+    const badRes = await app.request(`/api/chats/${encodeURIComponent(CHAT_A)}/notes?before=bad-cursor`);
+    expect(badRes.status).toBe(400);
+
+    const p1 = await readJson(await app.request(`/api/chats/${encodeURIComponent(CHAT_A)}/notes?limit=2`));
+    expect(Array.isArray(p1.notes) && p1.notes.map((n) => (isRecord(n) ? n.id : null))).toEqual([n3.note.id, n2.note.id]);
+    expect(typeof p1.nextCursor).toBe('string');
+
+    const p2 = await readJson(
+      await app.request(`/api/chats/${encodeURIComponent(CHAT_A)}/notes?limit=2&before=${encodeURIComponent(String(p1.nextCursor))}`),
+    );
+    expect(Array.isArray(p2.notes) && p2.notes.map((n) => (isRecord(n) ? n.id : null))).toEqual([n1.note.id]);
+    expect(p2.nextCursor).toBeNull();
   });
 });
 

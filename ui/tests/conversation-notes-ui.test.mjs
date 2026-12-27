@@ -100,3 +100,32 @@ await test('#905 notes panel renders empty and error states cleanly', () => {
   assert.match(errorHtml, /Could not load internal notes/);
   assert.match(errorHtml, /Retry/);
 });
+
+await test('#905 notes panel renders load-more button only when nextCursor is present', () => {
+  for (const language of ['ar', 'en']) {
+    const withMore = render(language, ConversationNotesPanel, {
+      chatId: chat.id,
+      onClose: noop,
+      initialState: {
+        kind: 'loaded',
+        notes: sampleNotes,
+        currentActorId: 'owner',
+        nextCursor: '1700000000000:n-own',
+      },
+    });
+    assert.match(withMore, /data-note-action="load-more"/);
+    assert.match(withMore, language === 'en' ? /Load older notes/ : /تحميل ملاحظات أقدم/);
+
+    const withoutMore = render(language, ConversationNotesPanel, {
+      chatId: chat.id,
+      onClose: noop,
+      initialState: {
+        kind: 'loaded',
+        notes: sampleNotes,
+        currentActorId: 'owner',
+        nextCursor: null,
+      },
+    });
+    assert.doesNotMatch(withoutMore, /data-note-action="load-more"/);
+  }
+});

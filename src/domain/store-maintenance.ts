@@ -152,7 +152,6 @@ export class StoreMaintenance {
       this.db.prepare('DELETE FROM history_coverage WHERE chat_id = ?').run(chatId);
       // #419: a cleared thread starts a fresh lifecycle measurement; mode and assignee stay.
       this.db.prepare('DELETE FROM conversation_lifecycle_events WHERE chat_id = ?').run(chatId);
-      this.db.prepare('DELETE FROM conversation_notes WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM rule_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare('DELETE FROM claim_gate_traces WHERE chat_id = ?').run(chatId);
       this.db.prepare(

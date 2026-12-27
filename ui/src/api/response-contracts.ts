@@ -498,7 +498,12 @@ export const responseContracts = {
   }),
   circuitBreakerReset: fields({ success: boolean, targetId: string }),
   contactMemories: fields({ memories: array(contactMemory) }),
-  conversationNotes: fields({ chatId: string, notes: array(conversationNote), currentActorId: string }),
+  conversationNotes: fields({
+    chatId: string,
+    notes: array(conversationNote),
+    currentActorId: string,
+    nextCursor: optional(nullable(string)),
+  }),
   conversationNote: fields({ note: conversationNote }),
   conversationNoteDeleted: fields({ deleted: boolean, id: string }),
   savedMemory: fields({ status: string, message: optionalString, memories: optional(array(contactMemory)) }),

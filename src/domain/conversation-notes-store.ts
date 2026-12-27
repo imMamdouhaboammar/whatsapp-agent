@@ -77,27 +77,77 @@ function normalizeAuthorId(raw: string): string | undefined {
   return trimmed;
 }
 
+export interface ConversationNotePage {
+  readonly notes: ConversationNote[];
+  readonly nextCursor: string | null;
+}
+
+export interface ParsedNoteCursor {
+  readonly createdAt: number;
+  readonly id: string;
+}
+
+export function encodeNoteCursor(note: Pick<ConversationNote, 'createdAt' | 'id'>): string {
+  return `${note.createdAt}:${note.id}`;
+}
+
+export function parseNoteCursor(raw: string): ParsedNoteCursor | undefined {
+  const sep = raw.indexOf(':');
+  if (sep <= 0 || sep === raw.length - 1) return undefined;
+  const createdAtRaw = raw.slice(0, sep);
+  const id = raw.slice(sep + 1);
+  if (!/^\d+$/.test(createdAtRaw) || !id) return undefined;
+  const createdAt = Number(createdAtRaw);
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) return undefined;
+  return { createdAt, id };
+}
+
 export class ConversationNotesStore {
   constructor(
     private readonly db: Database,
     private readonly getChat: (chatId: string) => ChatSummary | undefined,
   ) {}
 
-  listNotes(chatId: string, options: { limit?: number } = {}): ConversationNote[] {
+  listNotesPage(
+    chatId: string,
+    options: { limit?: number; before?: string } = {},
+  ): ConversationNotePage {
     const rawLimit = options.limit ?? DEFAULT_NOTES_LIMIT;
     const bounded = Number.isFinite(rawLimit)
       ? Math.max(1, Math.min(MAX_NOTES_LIMIT, Math.floor(rawLimit)))
       : DEFAULT_NOTES_LIMIT;
-    return this.db
-      .query(
-        `SELECT id, chat_id, author_id, body, created_at, updated_at
-         FROM conversation_notes
-         WHERE chat_id = ?
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?;`,
-      )
-      .all(chatId, bounded)
-      .map(decodeNote);
+    const cursor = options.before ? parseNoteCursor(options.before) : undefined;
+    const rows = cursor
+      ? this.db
+        .query(
+          `SELECT id, chat_id, author_id, body, created_at, updated_at
+           FROM conversation_notes
+           WHERE chat_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))
+           ORDER BY created_at DESC, id DESC
+           LIMIT ?;`,
+        )
+        .all(chatId, cursor.createdAt, cursor.createdAt, cursor.id, bounded + 1)
+      : this.db
+        .query(
+          `SELECT id, chat_id, author_id, body, created_at, updated_at
+           FROM conversation_notes
+           WHERE chat_id = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT ?;`,
+        )
+        .all(chatId, bounded + 1);
+    const decoded = rows.map(decodeNote);
+    const hasMore = decoded.length > bounded;
+    const page = hasMore ? decoded.slice(0, bounded) : decoded;
+    const last = hasMore ? page[page.length - 1] : undefined;
+    return {
+      notes: page,
+      nextCursor: last ? encodeNoteCursor(last) : null,
+    };
+  }
+
+  listNotes(chatId: string, options: { limit?: number; before?: string } = {}): ConversationNote[] {
+    return this.listNotesPage(chatId, options).notes;
   }
 
   getNote(chatId: string, noteId: string): ConversationNote | undefined {

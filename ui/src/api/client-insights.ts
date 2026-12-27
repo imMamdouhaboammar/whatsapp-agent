@@ -146,9 +146,15 @@ export const apiInsights = {
     return handleResponse(res, 'Failed to fetch rule windows', responseContracts.ruleWindows);
   },
 
-  async listChatNotes(chatId: string, options?: { limit?: number; signal?: AbortSignal }): Promise<{ chatId: string; notes: ConversationNoteView[]; currentActorId: string }> {
-    const q = options?.limit ? `?limit=${options.limit}` : '';
-    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes${q}`, { cache: 'no-store', signal: options?.signal });
+  async listChatNotes(
+    chatId: string,
+    options?: { limit?: number; before?: string; signal?: AbortSignal },
+  ): Promise<{ chatId: string; notes: ConversationNoteView[]; currentActorId: string; nextCursor?: string | null }> {
+    const params = new URLSearchParams();
+    if (options?.limit) params.set('limit', String(options.limit));
+    if (options?.before) params.set('before', options.before);
+    const qs = params.toString();
+    const res = await fetch(`${BASE_URL}/chats/${encodeURIComponent(chatId)}/notes${qs ? `?${qs}` : ''}`, { cache: 'no-store', signal: options?.signal });
     return handleResponse(res, 'Failed to fetch internal notes', responseContracts.conversationNotes);
   },
 
