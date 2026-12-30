@@ -1,4 +1,4 @@
-import { cleanStr, clampLimit, normalizeOriginUrl, type ConnectorRuntime } from './runtime';
+import { clampLimit, clampPage, cleanStr, normalizeOriginUrl, PAGE_PROPERTY, type ConnectorRuntime } from './runtime';
 
 export function buildWooCommerceRuntime(cfg: Record<string, string>): ConnectorRuntime {
   const storeUrl = cleanStr(cfg.storeUrl);
@@ -18,7 +18,7 @@ export function buildWooCommerceRuntime(cfg: Record<string, string>): ConnectorR
       {
         name: 'search_products',
         description: 'Search WooCommerce products by keyword.',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
+        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' }, page: PAGE_PROPERTY } },
         annotations: { readOnlyHint: true },
       },
       {
@@ -30,7 +30,7 @@ export function buildWooCommerceRuntime(cfg: Record<string, string>): ConnectorR
       {
         name: 'list_orders',
         description: 'List recent WooCommerce orders.',
-        inputSchema: { type: 'object', properties: { status: { type: 'string' }, search: { type: 'string' }, limit: { type: 'number' } } },
+        inputSchema: { type: 'object', properties: { status: { type: 'string' }, search: { type: 'string' }, limit: { type: 'number' }, page: PAGE_PROPERTY } },
         annotations: { readOnlyHint: true },
       },
       {
@@ -43,7 +43,7 @@ export function buildWooCommerceRuntime(cfg: Record<string, string>): ConnectorR
     execute: (tool, args, httpGet) => {
       switch (tool) {
         case 'search_products':
-          return httpGet('/products', { search: cleanStr(args.query) || undefined, per_page: clampLimit(args.limit) });
+          return httpGet('/products', { search: cleanStr(args.query) || undefined, per_page: clampLimit(args.limit), page: clampPage(args.page) });
         case 'get_product':
           return httpGet(`/products/${encodeURIComponent(cleanStr(args.productId))}`);
         case 'list_orders':
@@ -51,6 +51,7 @@ export function buildWooCommerceRuntime(cfg: Record<string, string>): ConnectorR
             status: cleanStr(args.status) || undefined,
             search: cleanStr(args.search) || undefined,
             per_page: clampLimit(args.limit),
+            page: clampPage(args.page),
           });
         case 'get_order':
           return httpGet(`/orders/${encodeURIComponent(cleanStr(args.orderId))}`);

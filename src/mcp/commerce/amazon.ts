@@ -1,4 +1,4 @@
-import { cleanStr, clampLimit, type ConnectorRuntime } from './runtime';
+import { clampLimit, cleanCursor, cleanStr, type ConnectorRuntime } from './runtime';
 
 const AMAZON_REGION_HOSTS: Record<string, string> = {
   eu: 'https://sellingpartnerapi-eu.amazon.com',
@@ -27,7 +27,7 @@ export function buildAmazonRuntime(cfg: Record<string, string>): ConnectorRuntim
       {
         name: 'list_orders',
         description: 'List recent Amazon orders created after an ISO timestamp.',
-        inputSchema: { type: 'object', properties: { createdAfter: { type: 'string' }, orderStatuses: { type: 'string' }, limit: { type: 'number' } } },
+        inputSchema: { type: 'object', properties: { createdAfter: { type: 'string' }, orderStatuses: { type: 'string' }, limit: { type: 'number' }, nextToken: { type: 'string', description: 'The NextToken from the previous answer, for the next page.' } } },
         annotations: { readOnlyHint: true },
       },
       {
@@ -52,6 +52,7 @@ export function buildAmazonRuntime(cfg: Record<string, string>): ConnectorRuntim
             CreatedAfter: cleanStr(args.createdAfter) || new Date(Date.now() - 7 * 86_400_000).toISOString(),
             OrderStatuses: cleanStr(args.orderStatuses) || undefined,
             MaxResultsPerPage: clampLimit(args.limit, 10, 25),
+            NextToken: cleanCursor(args.nextToken),
           });
         case 'get_order':
           return httpGet(`/orders/v0/orders/${encodeURIComponent(cleanStr(args.orderId))}`);

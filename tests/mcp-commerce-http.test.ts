@@ -88,4 +88,16 @@ describe('commerce connector HTTP (#1048)', () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('Reconnect the store');
   });
+
+  test('list tools page: Salla sends page, Shopify sends only the cursor and the limit', async () => {
+    const salla = scripted([json({ data: [] })]);
+    await createBuiltinConnectorClient({ name: 's', presetId: 'salla', transport: 'builtin', connectorConfig: { accessToken: TOKEN } }, salla.fetcher)
+      .callTool({ name: 'list_orders', arguments: { status: 'completed', page: 3 } });
+    expect(new URL(salla.calls[0] ?? '').searchParams.get('page')).toBe('3');
+    const shop = scripted([json({ orders: [] })]);
+    await createBuiltinConnectorClient({ name: 'p', presetId: 'shopify', transport: 'builtin', connectorConfig: { storeDomain: 'demo.myshopify.com', accessToken: TOKEN } }, shop.fetcher)
+      .callTool({ name: 'list_orders', arguments: { status: 'open', pageInfo: 'eyJsYXN0X2lkIjo0fQ', limit: 5 } });
+    const params = new URL(shop.calls[0] ?? '').searchParams;
+    expect([...params.keys()].toSorted()).toEqual(['limit', 'page_info']);
+  });
 });

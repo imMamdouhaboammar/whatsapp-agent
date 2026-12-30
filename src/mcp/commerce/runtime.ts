@@ -27,6 +27,20 @@ export function cleanStr(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+/** A 1-based page number the model may pass; undefined means the first page. */
+export function clampPage(val: unknown): number | undefined {
+  const num = Number(val);
+  return Number.isSafeInteger(num) && num > 1 ? Math.min(num, 1000) : undefined;
+}
+
+/** An opaque cursor a store handed back; anything else is dropped. */
+export function cleanCursor(val: unknown): string | undefined {
+  const text = cleanStr(val);
+  return /^[A-Za-z0-9_=+/.:-]{1,512}$/.test(text) ? text : undefined;
+}
+
+export const PAGE_PROPERTY = { type: 'number', description: 'Page number, starting at 1.' } as const;
+
 export function clampLimit(val: unknown, fallback = 10, max = 25): number {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return fallback;

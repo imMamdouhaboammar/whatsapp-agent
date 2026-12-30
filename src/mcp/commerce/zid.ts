@@ -1,4 +1,4 @@
-import { cleanStr, clampLimit, type ConnectorRuntime } from './runtime';
+import { clampLimit, clampPage, cleanStr, PAGE_PROPERTY, type ConnectorRuntime } from './runtime';
 
 export function buildZidRuntime(cfg: Record<string, string>): ConnectorRuntime {
   const authorization = cleanStr(cfg.authorization);
@@ -22,7 +22,7 @@ export function buildZidRuntime(cfg: Record<string, string>): ConnectorRuntime {
       {
         name: 'search_products',
         description: 'Search products in the Zid KSA store.',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
+        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' }, page: PAGE_PROPERTY } },
         annotations: { readOnlyHint: true },
       },
       {
@@ -34,7 +34,7 @@ export function buildZidRuntime(cfg: Record<string, string>): ConnectorRuntime {
       {
         name: 'list_orders',
         description: 'List recent orders in the Zid KSA store.',
-        inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' } } },
+        inputSchema: { type: 'object', properties: { status: { type: 'string' }, limit: { type: 'number' }, page: PAGE_PROPERTY } },
         annotations: { readOnlyHint: true },
       },
       {
@@ -47,13 +47,14 @@ export function buildZidRuntime(cfg: Record<string, string>): ConnectorRuntime {
     execute: (tool, args, httpGet) => {
       switch (tool) {
         case 'search_products':
-          return httpGet('/products/', { name: cleanStr(args.query) || undefined, page_size: clampLimit(args.limit) });
+          return httpGet('/products/', { name: cleanStr(args.query) || undefined, page_size: clampLimit(args.limit), page: clampPage(args.page) });
         case 'get_product':
           return httpGet(`/products/${encodeURIComponent(cleanStr(args.productId))}/`);
         case 'list_orders':
           return httpGet('/managers/store/orders', {
             order_status: cleanStr(args.status) || undefined,
             per_page: clampLimit(args.limit),
+            page: clampPage(args.page),
           });
         case 'get_order':
           return httpGet(`/managers/store/orders/${encodeURIComponent(cleanStr(args.orderId))}/view`);
