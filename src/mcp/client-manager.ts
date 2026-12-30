@@ -162,7 +162,7 @@ export class McpClientManager {
     if (this.customClientFactory) return this.customClientFactory(server);
     if (server.transport === 'builtin') {
       return createBuiltinConnectorClient(server, this.guardedFetch, this.dnsLookupImpl, {
-        onCredentialsRotated: rotatedCredentialsSaver(server, this.store),
+        rotatedCredentials: rotatedCredentialsSaver(server, this.store),
       });
     }
     return createDefaultSdkClient();

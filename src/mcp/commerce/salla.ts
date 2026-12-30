@@ -1,9 +1,9 @@
 import { clampLimit, clampPage, cleanStr, PAGE_PROPERTY, type ConnectorRuntime } from './runtime';
-import { createSallaTokenSource, type SallaRotatedConfig } from './salla-oauth';
+import { createSallaTokenSource, type SallaPersist } from './salla-oauth';
 
 /** The auth half of the runtime: a refreshed token when the app credentials are saved, else the pasted token. */
 function sallaAuth(
-  cfg: Record<string, string>, fetcher: typeof fetch, onRotated?: (config: SallaRotatedConfig) => void,
+  cfg: Record<string, string>, fetcher: typeof fetch, persist?: { key: string; save: SallaPersist },
 ): Pick<ConnectorRuntime, 'headers' | 'authHeaders' | 'onAuthRejected'> {
   const accessToken = cleanStr(cfg.accessToken);
   const refreshToken = cleanStr(cfg.refreshToken);
@@ -15,7 +15,7 @@ function sallaAuth(
       refreshToken, clientId, clientSecret,
       accessToken: accessToken || undefined,
       accessTokenExpiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : undefined,
-    }, { fetch: fetcher, onRotated });
+    }, { fetch: fetcher, persistKey: persist?.key, persist: persist?.save });
     return {
       headers: { Accept: 'application/json' },
       authHeaders: async () => ({ Authorization: `Bearer ${await source.token()}` }),
@@ -27,12 +27,12 @@ function sallaAuth(
 }
 
 export function buildSallaRuntime(
-  cfg: Record<string, string>, fetcher: typeof fetch = fetch, onRotated?: (config: SallaRotatedConfig) => void,
+  cfg: Record<string, string>, fetcher: typeof fetch = fetch, persist?: { key: string; save: SallaPersist },
 ): ConnectorRuntime {
   return {
     presetId: 'salla',
     baseUrl: 'https://api.salla.dev/admin/v2',
-    ...sallaAuth(cfg, fetcher, onRotated),
+    ...sallaAuth(cfg, fetcher, persist),
     pingPath: '/store/info',
     tools: [
       {

@@ -19,28 +19,41 @@ import { buildShopifyRuntime } from './commerce/shopify';
 import { buildWooCommerceRuntime } from './commerce/woocommerce';
 import { buildZidRuntime } from './commerce/zid';
 
+export interface RotatedCredentialsSaver {
+  /** One saver per saved connection, so clients built for it share one persister slot. */
+  key: string;
+  /** Save rotated connector config over `replacedRefreshToken`; throws when worth trying again. */
+  save: (patch: Record<string, string>, replacedRefreshToken: string) => void;
+}
+
 export interface BuiltinConnectorOptions {
-  /** Called with connector config values a platform rotated (Salla's single-use refresh token), to save them. */
-  onCredentialsRotated?: (patch: Record<string, string>) => void;
+  /** Saves values a platform rotated (Salla's single-use refresh token). */
+  rotatedCredentials?: RotatedCredentialsSaver;
 }
 
 /**
- * The saver a manager hands a built-in client: rotated values go into the live config, so a
- * reconnect in this process uses them, and into the sealed store, so a restart does too.
+ * The saver a manager hands a built-in client for a saved connection. The write only lands while
+ * the stored refresh token is still the one the refresh replaced, so a refresh from credentials
+ * the owner has since replaced cannot overwrite them. A store error is thrown so the token source
+ * tries the same pair again on the next call.
  */
 export function rotatedCredentialsSaver(
   server: McpServerConfig, store: McpConnectionStoreLike | undefined,
-): (patch: Record<string, string>) => void {
-  return (patch) => {
-    server.connectorConfig = { ...server.connectorConfig, ...patch };
-    if (!server.id || !store?.mergeConnectorConfig) return;
-    try {
-      if (!store.mergeConnectorConfig(server.id, patch)) {
-        logEvent('warn', 'mcp_connector_rotated_credentials_not_saved', { serverId: server.id });
+): RotatedCredentialsSaver | undefined {
+  const id = server.id;
+  if (!id || !store?.mergeConnectorConfig) return undefined;
+  return {
+    key: id,
+    save: (patch, replacedRefreshToken) => {
+      try {
+        if (!store.mergeConnectorConfig?.(id, patch, { refreshToken: replacedRefreshToken })) {
+          logEvent('info', 'mcp_connector_rotated_credentials_skipped', { serverId: id });
+        }
+      } catch (err) {
+        logEvent('warn', 'mcp_connector_rotated_credentials_not_saved', { serverId: id, error: describeError(err) });
+        throw err;
       }
-    } catch (err) {
-      logEvent('warn', 'mcp_connector_rotated_credentials_not_saved', { serverId: server.id, error: describeError(err) });
-    }
+    },
   };
 }
 
@@ -48,7 +61,7 @@ function resolveRuntime(server: McpServerConfig, guardedFetch: typeof fetch, opt
   const cfg = server.connectorConfig ?? {};
   switch (server.presetId) {
     case 'salla':
-      return buildSallaRuntime(cfg, guardedFetch, options.onCredentialsRotated);
+      return buildSallaRuntime(cfg, guardedFetch, options.rotatedCredentials);
     case 'zid':
       return buildZidRuntime(cfg);
     case 'shopify':
