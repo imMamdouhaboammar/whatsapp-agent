@@ -487,7 +487,7 @@ export const salesAgentApi = {
     return brandRequest(scope, brandPath(scope, `/sales/catalog?limit=${limit}`), (v): v is { items: SalesCatalogItemDto[] } => isRecordObj(v) && Array.isArray(v.items));
   },
   listStoreConnections(scope: BrandScope) {
-    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connections: StoreConnectionDto[] } => isRecordObj(v) && Array.isArray(v.connections));
+    return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connections: StoreConnectionDto[]; providers?: string[] } => isRecordObj(v) && Array.isArray(v.connections));
   },
   createStoreConnection(scope: BrandScope, provider: string, secret: string) {
     return brandRequest(scope, brandPath(scope, '/sales/store/connections'), (v): v is { connection: StoreConnectionDto; webhookPath: string } => isRecordObj(v) && isRecordObj(v.connection), 'POST', { provider, secret });
