@@ -100,4 +100,21 @@ describe('commerce connector HTTP (#1048)', () => {
     const params = new URL(shop.calls[0] ?? '').searchParams;
     expect([...params.keys()].toSorted()).toEqual(['limit', 'page_info']);
   });
+
+  test('review follow-ups: the cursor leads the answer, a bad cursor is refused, Amazon search pages', async () => {
+    const link = '<https://demo.myshopify.com/admin/api/2026-07/orders.json?page_info=abc123>; rel="next"';
+    const h = http([json({ orders: [], nextPageInfo: 'stale' }, { headers: { link } })]);
+    const text = JSON.stringify(await h.client.get('/orders.json'));
+    expect(text.startsWith('{"nextPageInfo":"abc123"')).toBe(true);
+    expect(text).not.toContain('stale');
+    const shop = scripted([]);
+    const bad = await createBuiltinConnectorClient({ name: 'p', presetId: 'shopify', transport: 'builtin', connectorConfig: { storeDomain: 'demo.myshopify.com', accessToken: TOKEN } }, shop.fetcher)
+      .callTool({ name: 'list_orders', arguments: { pageInfo: 'not a cursor' } });
+    expect(bad.isError).toBe(true);
+    expect(shop.calls).toHaveLength(0);
+    const amz = scripted([json({ items: [] })]);
+    await createBuiltinConnectorClient({ name: 'a', presetId: 'amazon', transport: 'builtin', connectorConfig: { accessToken: TOKEN } }, amz.fetcher)
+      .callTool({ name: 'search_catalog_items', arguments: { keywords: 'oud', pageToken: 'tok-2' } });
+    expect(new URL(amz.calls[0] ?? '').searchParams.get('pageToken')).toBe('tok-2');
+  });
 });

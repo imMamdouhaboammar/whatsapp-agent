@@ -7,6 +7,7 @@
  * Shopify-style `Link: rel="next"` cursor is handed back as `nextPageInfo`.
  */
 import { readRequestBodyTextWithCap } from '../../agent/media-bounds';
+import { isRecord } from '../records';
 import type { ConnectorRuntime } from './runtime';
 
 /** Commerce API answers are small JSON pages; anything bigger is refused, not buffered. */
@@ -125,5 +126,9 @@ function parseBody(text: string, pageInfo: string | undefined): unknown {
     body = { raw: text };
   }
   if (!pageInfo) return body;
-  return body && typeof body === 'object' && !Array.isArray(body) ? { ...body, nextPageInfo: pageInfo } : { data: body, nextPageInfo: pageInfo };
+  // The cursor goes first, so an output cap that keeps only the start of a big page still keeps it.
+  if (!isRecord(body)) return { nextPageInfo: pageInfo, data: body };
+  const paged: Record<string, unknown> = { nextPageInfo: pageInfo, ...body };
+  paged.nextPageInfo = pageInfo;
+  return paged;
 }

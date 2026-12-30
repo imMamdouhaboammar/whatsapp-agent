@@ -33,10 +33,17 @@ export function clampPage(val: unknown): number | undefined {
   return Number.isSafeInteger(num) && num > 1 ? Math.min(num, 1000) : undefined;
 }
 
-/** An opaque cursor a store handed back; anything else is dropped. */
+/**
+ * An opaque cursor a store handed back. Absent or blank means the first page; a cursor
+ * that is not one the store could have sent is refused, so a bad one never re-reads page one.
+ */
 export function cleanCursor(val: unknown): string | undefined {
   const text = cleanStr(val);
-  return /^[A-Za-z0-9_=+/.:-]{1,512}$/.test(text) ? text : undefined;
+  if (!text) return undefined;
+  if (!/^[A-Za-z0-9_=+/.:-]{1,2048}$/.test(text)) {
+    throw new Error('The page cursor is not valid. Pass the value from the previous answer unchanged.');
+  }
+  return text;
 }
 
 export const PAGE_PROPERTY = { type: 'number', description: 'Page number, starting at 1.' } as const;

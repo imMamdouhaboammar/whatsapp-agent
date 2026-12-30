@@ -21,7 +21,7 @@ export function buildAmazonRuntime(cfg: Record<string, string>): ConnectorRuntim
       {
         name: 'search_catalog_items',
         description: 'Search Amazon SP-API catalog items by keywords.',
-        inputSchema: { type: 'object', properties: { keywords: { type: 'string' }, pageSize: { type: 'number' } }, required: ['keywords'] },
+        inputSchema: { type: 'object', properties: { keywords: { type: 'string' }, pageSize: { type: 'number' }, pageToken: { type: 'string', description: 'The pagination.nextToken from the previous answer, with the same keywords.' } }, required: ['keywords'] },
         annotations: { readOnlyHint: true },
       },
       {
@@ -45,6 +45,7 @@ export function buildAmazonRuntime(cfg: Record<string, string>): ConnectorRuntim
             marketplaceIds: marketplaceId,
             includedData: 'summaries,attributes',
             pageSize: clampLimit(args.pageSize, 10, 20),
+            pageToken: cleanCursor(args.pageToken),
           });
         case 'list_orders':
           return httpGet('/orders/v0/orders', {

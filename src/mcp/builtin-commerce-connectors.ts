@@ -64,7 +64,8 @@ export function createBuiltinConnectorClient(
       if (!deliverable.ok) {
         throw new Error(`Built-in connector '${server.name}' URL blocked by SSRF guard: ${deliverable.message}`);
       }
-      await httpGet(runtime.pingPath);
+      // One probe, no retries: a retry wait could finish after the manager's connect deadline released this client.
+      await http.ping(timeoutMs);
     },
     async ping(options) {
       await http.ping(options?.timeout ?? 5_000);
