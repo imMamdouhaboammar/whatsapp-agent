@@ -395,6 +395,21 @@ export class McpConnectionStore {
     );
   }
 
+  /**
+   * Merge new values into a built-in connector's sealed config, for a platform that rotates its
+   * refresh token on every use (#1047). Other secrets and the row's settings stay as they are.
+   */
+  mergeConnectorConfig(idOrName: string, patch: Record<string, string>): boolean {
+    const existing = this.getConnection(idOrName);
+    if (!existing || existing.secretsUnreadable) return false;
+    const merged = mergeConnectionSecrets(existing.secrets, { connectorConfig: patch }, false);
+    this.db.run(
+      'UPDATE mcp_connections SET sealed_secrets = ?, updated_at = ? WHERE id = ?;',
+      [sealSecretJson(this.secretBox, `${existing.id}:secrets`, merged), Date.now(), existing.id],
+    );
+    return true;
+  }
+
   updateSessionResume(idOrName: string, sessionId?: string, lastEventId?: string): void {
     const existing = this.getConnection(idOrName);
     if (!existing) return;
