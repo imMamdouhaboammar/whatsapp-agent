@@ -1,12 +1,38 @@
 import { clampLimit, clampPage, cleanStr, PAGE_PROPERTY, type ConnectorRuntime } from './runtime';
+import { createSallaTokenSource, type SallaRotatedConfig } from './salla-oauth';
 
-export function buildSallaRuntime(cfg: Record<string, string>): ConnectorRuntime {
-  const token = cleanStr(cfg.accessToken);
-  if (!token) throw new Error('Salla connector requires accessToken');
+/** The auth half of the runtime: a refreshed token when the app credentials are saved, else the pasted token. */
+function sallaAuth(
+  cfg: Record<string, string>, fetcher: typeof fetch, onRotated?: (config: SallaRotatedConfig) => void,
+): Pick<ConnectorRuntime, 'headers' | 'authHeaders' | 'onAuthRejected'> {
+  const accessToken = cleanStr(cfg.accessToken);
+  const refreshToken = cleanStr(cfg.refreshToken);
+  const clientId = cleanStr(cfg.clientId);
+  const clientSecret = cleanStr(cfg.clientSecret);
+  if (refreshToken && clientId && clientSecret) {
+    const expiresAt = Number(cleanStr(cfg.accessTokenExpiresAt));
+    const source = createSallaTokenSource({
+      refreshToken, clientId, clientSecret,
+      accessToken: accessToken || undefined,
+      accessTokenExpiresAt: Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : undefined,
+    }, { fetch: fetcher, onRotated });
+    return {
+      headers: { Accept: 'application/json' },
+      authHeaders: async () => ({ Authorization: `Bearer ${await source.token()}` }),
+      onAuthRejected: () => source.invalidate(),
+    };
+  }
+  if (!accessToken) throw new Error('Salla connector requires accessToken (or refreshToken, clientId and clientSecret)');
+  return { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } };
+}
+
+export function buildSallaRuntime(
+  cfg: Record<string, string>, fetcher: typeof fetch = fetch, onRotated?: (config: SallaRotatedConfig) => void,
+): ConnectorRuntime {
   return {
     presetId: 'salla',
     baseUrl: 'https://api.salla.dev/admin/v2',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    ...sallaAuth(cfg, fetcher, onRotated),
     pingPath: '/store/info',
     tools: [
       {
