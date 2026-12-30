@@ -165,6 +165,9 @@ export interface SalesOrderDto {
   updatedAt: number;
 }
 
+/** #1044: the store providers an older server supports, before it lists its own. */
+export const DEFAULT_STORE_PROVIDERS = ['generic', 'nuvemshop', 'tiendanube'];
+
 export interface StoreConnectionDto {
   id: string;
   provider: string;

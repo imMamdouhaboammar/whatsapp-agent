@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ImageOff, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  salesAgentApi,
+  DEFAULT_STORE_PROVIDERS, salesAgentApi,
   type BrandScope,
   type CatalogFeedSourceDto,
   type CatalogSyncHealthDto,
@@ -51,8 +51,6 @@ interface PhotoRow {
   id: string;
   url: string;
 }
-
-const DEFAULT_STORE_PROVIDERS = ['generic', 'nuvemshop', 'tiendanube'];
 
 /**
  * #464 catalog dashboard: feed sources with dry-run diff preview and apply,
