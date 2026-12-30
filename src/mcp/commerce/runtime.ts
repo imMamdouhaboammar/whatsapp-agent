@@ -10,9 +10,12 @@ export interface ConnectorRuntime {
   presetId: string;
   baseUrl: string;
   headers: Record<string, string>;
+  /** Headers minted per request (a short-lived token), merged over `headers`. */
+  authHeaders?: () => Promise<Record<string, string>>;
+  /** Called on a 401/403 so a minted token is dropped before the next call. */
+  onAuthRejected?: () => void;
   pingPath: string;
   tools: ToolListEntry[];
-  extraQuery?: Record<string, string>;
   execute: (
     toolName: string,
     args: Record<string, unknown>,

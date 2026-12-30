@@ -8,18 +8,15 @@
  * redirect rejection apply identically to remote MCP servers (FL-091).
  */
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { readRequestBodyTextWithCap } from '../agent/media-bounds';
 import { checkOutboundUrlDeliverable, type DnsLookup } from '../security/ssrf-guard';
 import type { McpClientLike, McpServerConfig } from './mcp-client-types';
 import { buildAmazonRuntime } from './commerce/amazon';
+import { createCommerceHttp } from './commerce/http';
 import type { ConnectorRuntime, ResourceListEntry } from './commerce/runtime';
 import { buildSallaRuntime } from './commerce/salla';
 import { buildShopifyRuntime } from './commerce/shopify';
 import { buildWooCommerceRuntime } from './commerce/woocommerce';
 import { buildZidRuntime } from './commerce/zid';
-
-/** Commerce API answers are small JSON pages; anything bigger is refused, not buffered. */
-const COMMERCE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 
 function resolveRuntime(server: McpServerConfig): ConnectorRuntime {
   const cfg = server.connectorConfig ?? {};
@@ -47,28 +44,8 @@ export function createBuiltinConnectorClient(
   const runtime = resolveRuntime(server);
   const timeoutMs = server.timeoutMs ?? 15_000;
 
-  const httpGet = async (path: string, query?: Record<string, string | number | undefined>): Promise<unknown> => {
-    const url = new URL(`${runtime.baseUrl}${path.startsWith('/') ? path : `/${path}`}`);
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
-    }
-    const response = await guardedFetch(url.toString(), {
-      method: 'GET',
-      headers: runtime.headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    // The store's answer is read with a cap, so a huge or endless body cannot exhaust memory.
-    const text = await readRequestBodyTextWithCap(response, COMMERCE_RESPONSE_MAX_BYTES);
-    if (!response.ok) {
-      throw new Error(`${runtime.presetId} API returned HTTP ${response.status}`);
-    }
-    try {
-      return text ? JSON.parse(text) : {};
-    } catch {
-      return { raw: text };
-    }
-  };
+  const http = createCommerceHttp({ runtime, guardedFetch, timeoutMs });
+  const httpGet = http.get;
 
   const overviewResource: ResourceListEntry = {
     uri: `connector://${runtime.presetId}/overview`,
@@ -90,16 +67,7 @@ export function createBuiltinConnectorClient(
       await httpGet(runtime.pingPath);
     },
     async ping(options) {
-      const url = `${runtime.baseUrl}${runtime.pingPath}`;
-      const response = await guardedFetch(url, {
-        method: 'GET',
-        headers: runtime.headers,
-        redirect: 'error',
-        signal: AbortSignal.timeout(options?.timeout ?? 5_000),
-      });
-      if (!response.ok) {
-        throw new Error(`${runtime.presetId} ping returned HTTP ${response.status}`);
-      }
+      await http.ping(options?.timeout ?? 5_000);
     },
     async listTools() {
       return { tools: runtime.tools };
