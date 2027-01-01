@@ -68,12 +68,10 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-const pieces = raw.split(/<!-- ([a-z0-9]+) -->/);
+import { parseFounderSections } from "../copy/parse-founder";
+
 export const founder: Record<string, string> = Object.fromEntries(
-  pieces.slice(1).reduce<[string, string][]>((out, s, i, all) => {
-    if (i % 2 === 0) out.push([s, (all[i + 1] ?? "").trim()]);
-    return out;
-  }, []),
+  parseFounderSections(raw),
 );
 function getCopy(name: string): string {
   const value = founder[name];

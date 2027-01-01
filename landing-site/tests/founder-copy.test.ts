@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
+import { parseFounderSections } from "../src/copy/parse-founder";
 const source = await Bun.file(
   new URL("../src/copy/founder.md", import.meta.url),
 ).text();
 test("founder copy has all sections and original commercial terms", () => {
-  const sections = [...source.matchAll(/<!-- ([a-z0-9]+) -->/g)].map(
-    (m) => m[1],
-  );
+  const sections = parseFounderSections(source).map(([key]) => key);
   expect(sections).toHaveLength(38);
   expect(new Set(sections).size).toBe(sections.length);
   for (const key of [
