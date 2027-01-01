@@ -26,23 +26,26 @@ const DEFAULT_MIN_COOLDOWN_TURNS = 3;
 const DEFAULT_MAX_CALLBACKS = 1;
 const DEFAULT_MAX_CHARS = 160;
 
-function sanitizeFact(raw: string | undefined, maxLen: number): string | undefined {
+function sanitizeFact(raw: string | undefined, maxLen: number, allowTruncate = true): string | undefined {
   if (!raw) return undefined;
   const escaped = raw.replaceAll('<', '').replaceAll('>', '').replaceAll('\n', ' ').replaceAll('\r', ' ').trim();
   if (!escaped) return undefined;
-  return escaped.length > maxLen ? escaped.slice(0, maxLen).trim() : escaped;
+  if (escaped.length > maxLen) {
+    return allowTruncate ? escaped.slice(0, maxLen).trim() : undefined;
+  }
+  return escaped;
 }
 
 export function buildCappedMemoryCallbacks(input: MemoryCallbackInput): MemoryCallbackResult {
   const cooldown = Math.max(1, Math.floor(input.minCooldownTurns ?? DEFAULT_MIN_COOLDOWN_TURNS));
   const maxCallbacks = Math.max(0, Math.floor(input.maxCallbacks ?? DEFAULT_MAX_CALLBACKS));
-  const maxChars = Math.max(20, Math.floor(input.maxChars ?? DEFAULT_MAX_CHARS));
-  if (maxCallbacks === 0 || input.turnsSinceLastCallback < cooldown) {
+  const maxChars = Math.max(0, Math.floor(input.maxChars ?? DEFAULT_MAX_CHARS));
+  if (maxCallbacks === 0 || maxChars === 0 || input.turnsSinceLastCallback < cooldown) {
     return { callbacks: [], promptHint: '' };
   }
 
   const candidates: string[] = [];
-  const lastOrderRef = sanitizeFact(input.facts.lastOrderRef, 40);
+  const lastOrderRef = sanitizeFact(input.facts.lastOrderRef, 40, false);
   if (lastOrderRef) {
     candidates.push(`Previous verified order: ${lastOrderRef}`);
   }

@@ -37,4 +37,21 @@ describe('capped dossier memory callbacks (#1040 item 10)', () => {
     expect(result.callbacks[0]).not.toContain('<');
     expect(result.callbacks[0]).not.toContain('>');
   });
+
+  it('omits overlong order refs instead of truncating a verified identifier', () => {
+    const result = buildCappedMemoryCallbacks({
+      facts: { lastOrderRef: 'ORDER-550e8400-e29b-41d4-a716-446655440000', displayName: 'Omar' },
+      turnsSinceLastCallback: 4,
+    });
+    expect(result.callbacks).toEqual(['Customer name: Omar']);
+  });
+
+  it('strictly honors maxChars budgets below 20', () => {
+    const result = buildCappedMemoryCallbacks({
+      facts: { displayName: 'Omar' },
+      turnsSinceLastCallback: 3,
+      maxChars: 18,
+    });
+    expect(result).toEqual({ callbacks: [], promptHint: '' });
+  });
 });
