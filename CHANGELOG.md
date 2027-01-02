@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.13.2](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.13.1...v1.13.2) (2027-01-02)
+
+
+### Documentation
+
+* refresh the implementation status facts ([a0af300](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/a0af30071f4d976d8de0494c24348da4c1859f32))
+* refresh the implementation status facts ([00f374f](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/00f374f77c25022e302b6c81a48db1e05a5eb447))
+* **release:** classify the issues open after 1.13.1 and drop closed entries ([480d57c](https://github.com/imMamdouhaboammar/whatsapp-agent/commit/480d57cfc3ba58b4fe82455fc4877f47122e3799))
+
 ## [1.13.1](https://github.com/imMamdouhaboammar/whatsapp-agent/compare/v1.13.0...v1.13.1) (2027-01-02)
 
 
